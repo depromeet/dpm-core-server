@@ -110,6 +110,12 @@ attendance:
     absent-after-start-minutes: ${ATTENDANCE_ABSENT_AFTER_START_MINUTES:30}
 member:
   default-team-id: ${DEFAULT_TEAM_ID:0}
+rolling-paper:
+  # 크리스마스 이벤트 기간(오프셋 포함 ISO-8601). 기간 미정이라 임시값이며 확정 시 교체한다.
+  # start < end 가 아니면 기동에 실패한다(RollingPaperEventProperties).
+  event:
+    start-at: ${ROLLING_PAPER_EVENT_START_AT:2026-12-20T00:00:00+09:00}
+    end-at: ${ROLLING_PAPER_EVENT_END_AT:2026-12-26T00:00:00+09:00}
 image:
   # 이미지 저장소 선택: oci(기본) | r2
   provider: ${IMAGE_STORAGE_PROVIDER:oci}

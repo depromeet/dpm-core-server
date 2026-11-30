@@ -1,0 +1,35 @@
+package core.application.rollingPaper.application.exception
+
+import core.application.common.exception.ExceptionCode
+import org.springframework.http.HttpStatus
+
+enum class RollingPaperExceptionCode(
+    @JvmField val status: HttpStatus,
+    @JvmField val code: String,
+    @JvmField val message: String,
+) : ExceptionCode {
+    CONTENT_REQUIRED(HttpStatus.BAD_REQUEST, "ROLLING_PAPER-400-01", "내용을 입력해주세요"),
+    CONTENT_TOO_LONG(HttpStatus.BAD_REQUEST, "ROLLING_PAPER-400-02", "내용은 200자 이내여야 합니다"),
+    EVENT_NOT_OPEN(HttpStatus.BAD_REQUEST, "ROLLING_PAPER-400-03", "롤링페이퍼 작성 기간이 아닙니다"),
+    SELF_WRITE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "ROLLING_PAPER-403-01", "본인에게는 작성할 수 없습니다"),
+    REPORT_OWN_NOT_ALLOWED(HttpStatus.FORBIDDEN, "ROLLING_PAPER-403-02", "본인이 쓴 글은 신고할 수 없습니다"),
+    RECEIVER_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-01", "받는 사람을 찾을 수 없습니다"),
+    ROLLING_PAPER_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-02", "롤링페이퍼를 찾을 수 없습니다"),
+    DUPLICATE_REQUEST(
+        HttpStatus.CONFLICT,
+        "ROLLING_PAPER-409-01",
+        "같은 requestKey 재요청. 이미 전송된 것이므로 FE는 성공으로 처리",
+    ),
+    NOT_IMPLEMENTED(
+        HttpStatus.NOT_IMPLEMENTED,
+        "ROLLING_PAPER-501-01",
+        "명세만 제공하는 API입니다. 기능 구현 후 사용할 수 있습니다",
+    ),
+    ;
+
+    override fun getStatus(): HttpStatus = status
+
+    override fun getCode(): String = code
+
+    override fun getMessage(): String = message
+}
