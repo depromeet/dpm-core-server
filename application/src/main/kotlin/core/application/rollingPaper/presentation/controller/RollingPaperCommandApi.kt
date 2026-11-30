@@ -17,12 +17,11 @@ import io.swagger.v3.oas.annotations.tags.Tag
 interface RollingPaperCommandApi {
     @Operation(
         summary = "롤링페이퍼 작성",
-        description =
-            "상대 디퍼에게 작성한다. 같은 사람에게 여러 장 가능. requestKey 로 중복 전송을 막는다. 현재는 명세만 제공한다(501).",
+        description = "상대 디퍼에게 작성한다. 같은 사람에게 여러 장 가능. requestKey 로 중복 전송을 막는다.",
     )
     @ApiResponses(
         value = [
-            ApiResponse(responseCode = "200", description = "작성 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "201", description = "작성 성공", useReturnTypeSchema = true),
             ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-01~03 내용·기간 오류"),
             ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-01 본인 작성 금지 / 권한 없음"),
             ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-01 받는 사람 없음"),
@@ -30,7 +29,6 @@ interface RollingPaperCommandApi {
                 responseCode = "409",
                 description = "ROLLING_PAPER-409-01 같은 requestKey 재요청 (이미 전송됨 — FE는 성공 처리)",
             ),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
         ],
     )
     fun write(
