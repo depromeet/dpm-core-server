@@ -9,6 +9,12 @@ import core.domain.rollingPaper.aggregate.RollingPaper
 interface RollingPaperPersistencePort {
     fun save(rollingPaper: RollingPaper): RollingPaper
 
+    /** 중복 전송 선조회. 정상적인 재요청에서 DB 오류 로그가 쌓이지 않도록 저장 전에 먼저 거른다. */
+    fun existsBySenderIdAndRequestKey(
+        senderId: Long,
+        requestKey: String,
+    ): Boolean
+
     fun findByIdOrNull(id: Long): RollingPaper?
 
     /** 두 사람 사이(양방향) 가장 최근 1건. 답장 판정용. created_at 동률이면 id 로 2차 정렬한다. */

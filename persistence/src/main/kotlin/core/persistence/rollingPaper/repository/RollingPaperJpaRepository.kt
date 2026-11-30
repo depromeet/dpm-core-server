@@ -7,6 +7,11 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 
 interface RollingPaperJpaRepository : JpaRepository<RollingPaperEntity, Long> {
+    fun existsBySenderIdAndRequestKey(
+        senderId: Long,
+        requestKey: String,
+    ): Boolean
+
     fun findByIdAndDeletedAtIsNull(id: Long): RollingPaperEntity?
 
     /**

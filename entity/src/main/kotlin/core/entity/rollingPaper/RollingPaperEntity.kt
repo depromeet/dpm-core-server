@@ -11,11 +11,24 @@ import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
+import jakarta.persistence.Index
 import jakarta.persistence.Table
+import jakarta.persistence.UniqueConstraint
 import java.time.Instant
 
 @Entity
-@Table(name = "rolling_papers")
+@Table(
+    name = "rolling_papers",
+    // 마이그레이션 SQL 과 동일하게 선언한다. 운영은 SQL 이 소스이고, 통합 테스트(ddl-auto=create)에서 이 선언으로 제약이 재현된다.
+    uniqueConstraints = [
+        UniqueConstraint(name = "uk_rolling_papers_sender_request", columnNames = ["sender_id", "request_key"]),
+    ],
+    indexes = [
+        Index(name = "idx_rolling_papers_receiver", columnList = "receiver_id, created_at"),
+        Index(name = "idx_rolling_papers_sender", columnList = "sender_id, created_at"),
+        Index(name = "idx_rolling_papers_reply", columnList = "sender_id, receiver_id, created_at"),
+    ],
+)
 class RollingPaperEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
