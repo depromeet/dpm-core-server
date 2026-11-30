@@ -53,7 +53,8 @@ class RollingPaper(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is RollingPaper) return false
-        return id == other.id
+        // 저장 전(id == null) 서로 다른 인스턴스는 참조 동일성(this === other)으로만 같다고 본다.
+        return id != null && id == other.id
     }
 
     override fun hashCode(): Int = id?.hashCode() ?: 0
