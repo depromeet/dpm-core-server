@@ -13,6 +13,11 @@ class RollingPaperRepository(
     override fun save(rollingPaper: RollingPaper): RollingPaper =
         rollingPaperJpaRepository.save(RollingPaperEntity.from(rollingPaper)).toDomain()
 
+    override fun existsBySenderIdAndRequestKey(
+        senderId: Long,
+        requestKey: String,
+    ): Boolean = rollingPaperJpaRepository.existsBySenderIdAndRequestKey(senderId, requestKey)
+
     override fun findByIdOrNull(id: Long): RollingPaper? =
         rollingPaperJpaRepository.findByIdAndDeletedAtIsNull(id)?.toDomain()
 
