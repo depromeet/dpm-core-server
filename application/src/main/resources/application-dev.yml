@@ -38,3 +38,8 @@ apple:
   team-id: ${DEV_APPLE_TEAM_ID:${APPLE_TEAM_ID:}}
   private-key: ${DEV_APPLE_PRIVATE_KEY:${APPLE_PRIVATE_KEY:}}
   redirect-uri: ${DEV_APPLE_REDIRECT_URI:${APPLE_REDIRECT_URI:}}
+rolling-paper:
+  # dev 테스트용 임시 기간(오늘 포함 → OPEN). 실제 기간 확정 시 ROLLING_PAPER_EVENT_* 환경변수로 교체.
+  event:
+    start-at: ${ROLLING_PAPER_EVENT_START_AT:2026-11-24T00:00:00+09:00}
+    end-at: ${ROLLING_PAPER_EVENT_END_AT:2026-12-26T00:00:00+09:00}
