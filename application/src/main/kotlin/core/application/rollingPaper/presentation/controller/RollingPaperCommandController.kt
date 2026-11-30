@@ -9,6 +9,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperWriteResp
 import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
+import jakarta.validation.Valid
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -28,7 +29,7 @@ class RollingPaperCommandController(
     @PostMapping("/v3/rolling-papers")
     override fun write(
         @CurrentMemberId memberId: MemberId,
-        @RequestBody request: RollingPaperWriteRequest,
+        @Valid @RequestBody request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse> {
         val rollingPaperId =
             rollingPaperCommandService.write(

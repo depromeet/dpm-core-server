@@ -50,6 +50,8 @@ class RollingPaperCommandService(
             throw BusinessException(RollingPaperExceptionCode.EVENT_NOT_OPEN)
         }
 
+        // 발신자의 현재 기수 소속 검증은 @PreAuthorize(read:member) + CurrentCohortRoleResolver(활성 기수 소속·ACTIVE 요구)가 담당한다.
+        // 예외인 cohort-less MASTER(신뢰된 관리자)는 의도적으로 허용한다. 수신자 검증은 아래에서 그대로 적용한다.
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         validateReceiver(receiverId, cohortId)
 

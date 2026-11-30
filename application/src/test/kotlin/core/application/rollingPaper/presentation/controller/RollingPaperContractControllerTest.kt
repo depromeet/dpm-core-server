@@ -107,6 +107,12 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
+    fun `작성 API는 requestKey 가 UUID 형식이 아니면 저장 전에 400 이다`() {
+        mvc.perform(authenticated(json(post("/v3/rolling-papers"), INVALID_KEY_BODY), "read:member"))
+            .andExpect(status().isBadRequest)
+    }
+
+    @Test
     fun `현재 기수 역할이 없으면 모든 API가 403 이다`() {
         allEndpoints().forEach { request ->
             mvc.perform(authenticated(request)).andExpect(status().isForbidden)
@@ -219,6 +225,8 @@ class RollingPaperContractControllerTest {
     private companion object {
         const val WRITE_BODY =
             """{"receiverId":2,"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"11111111-1111-1111-1111-111111111111"}"""
+        const val INVALID_KEY_BODY =
+            """{"receiverId":2,"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"not-a-uuid"}"""
         const val REPORT_BODY = """{"reason":"SPAM","detail":null}"""
     }
 }
