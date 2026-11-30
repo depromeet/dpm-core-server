@@ -1,0 +1,58 @@
+package core.application.rollingPaper.presentation.controller
+
+import core.application.common.exception.CustomResponse
+import core.application.rollingPaper.application.exception.RollingPaperNotImplementedException
+import core.application.rollingPaper.presentation.response.MemberRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
+import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
+import core.application.rollingPaper.presentation.response.RollingPaperSummaryResponse
+import core.application.security.annotation.CurrentMemberId
+import core.domain.member.vo.MemberId
+import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RestController
+
+/**
+ * 롤링페이퍼 조회 API. 현재는 전부 명세만 제공하는 스텁이라 501(ROLLING_PAPER-501-01)을 던진다.
+ * 각 기능 구현 PR에서 해당 메서드의 던짐을 실제 서비스 호출로 바꾸고 계약 테스트의 501을 제거한다.
+ */
+@RestController
+class RollingPaperQueryController : RollingPaperQueryApi {
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/rolling-papers/event")
+    override fun getEvent(): CustomResponse<RollingPaperEventResponse> = throw RollingPaperNotImplementedException()
+
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/rolling-papers/me/summary")
+    override fun getMySummary(
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<RollingPaperSummaryResponse> = throw RollingPaperNotImplementedException()
+
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/rolling-papers/recipients")
+    override fun getRecipients(
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<RollingPaperRecipientsResponse> = throw RollingPaperNotImplementedException()
+
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/members/{memberId}/rolling-papers")
+    override fun getMemberRollingPapers(
+        @PathVariable(name = "memberId") targetMemberId: MemberId,
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<MemberRollingPapersResponse> = throw RollingPaperNotImplementedException()
+
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/rolling-papers/me/received")
+    override fun getMyReceived(
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<MyReceivedRollingPapersResponse> = throw RollingPaperNotImplementedException()
+
+    @PreAuthorize("hasAuthority('read:member')")
+    @GetMapping("/v3/rolling-papers/me/sent")
+    override fun getMySent(
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<MySentRollingPapersResponse> = throw RollingPaperNotImplementedException()
+}
