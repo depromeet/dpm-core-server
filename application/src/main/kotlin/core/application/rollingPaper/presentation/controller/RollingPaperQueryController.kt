@@ -39,7 +39,10 @@ class RollingPaperQueryController(
     @GetMapping("/v3/rolling-papers/recipients")
     override fun getRecipients(
         @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<RollingPaperRecipientsResponse> = throw RollingPaperNotImplementedException()
+    ): CustomResponse<RollingPaperRecipientsResponse> =
+        CustomResponse.ok(
+            rollingPaperQueryService.getRecipients(memberId),
+        )
 
     @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v3/members/{memberId}/rolling-papers")

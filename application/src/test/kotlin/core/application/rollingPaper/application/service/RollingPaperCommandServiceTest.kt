@@ -9,16 +9,16 @@ import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
 import core.domain.member.aggregate.Member
-import core.domain.member.aggregate.MemberCohort
 import core.domain.member.enums.MemberStatus
 import core.domain.member.port.inbound.MemberQueryUseCase
-import core.domain.member.port.outbound.MemberCohortPersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.event.RollingPaperWrittenEvent
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
+import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.vo.RollingPaperId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -101,6 +101,20 @@ class RollingPaperCommandServiceTest {
         // 현재 기수 미소속
         val notInCohort = fixture(now = open, memberships = setOf(1L to cohort))
         assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { notInCohort.first.writeDefault() }
+
+        // 기수 소속은 있지만 현재 기수 역할이 없음(타입 미배정) → read:member 가 없어 받은 롤페를 못 보므로 404
+        val noRole = fixture(now = open, rolesInCohort = setOf(1L))
+        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { noRole.first.writeDefault() }
+    }
+
+    @Test
+    fun `QA 계정(@dpm_test)도 현재 기수 ACTIVE 소속이면 받을 수 있다(QA 숨김은 목록 표시용이라 수신 자격엔 영향 없음)`() {
+        val qa =
+            fixture(
+                now = open,
+                members = mapOf(MemberId(1) to member(1), MemberId(2) to member(2, signupEmail = "qa@dpm.test")),
+            )
+        assertThat(qa.first.writeDefault()).isGreaterThan(0)
     }
 
     // --- 본인 금지 ---
@@ -145,12 +159,14 @@ class RollingPaperCommandServiceTest {
         now: Instant,
         members: Map<MemberId, Member> = mapOf(MemberId(1) to member(1), MemberId(2) to member(2)),
         memberships: Set<Pair<Long, Long>> = setOf(1L to cohort, 2L to cohort),
+        // 현재 기수 역할(DEEPER/ORGANIZER/CORE)을 가진 회원 id. 기본값은 모두 보유(기존 테스트 영향 없음).
+        rolesInCohort: Set<Long> = members.keys.map { it.value }.toSet(),
     ): Pair<RollingPaperCommandService, CapturingPublisher> {
         val publisher = CapturingPublisher()
         val service =
             RollingPaperCommandService(
                 rollingPaperPersistencePort = FakeRollingPaperPersistencePort(),
-                memberCohortPersistencePort = FakeMemberCohortPersistencePort(memberships),
+                recipientPersistencePort = FakeRollingPaperRecipientPersistencePort(members, memberships, rolesInCohort, cohort),
                 memberQueryUseCase = FakeMemberQueryUseCase(members),
                 cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
                 eventProperties =
@@ -200,11 +216,12 @@ class RollingPaperCommandServiceTest {
         id: Long,
         status: MemberStatus = MemberStatus.ACTIVE,
         deletedAt: Instant? = null,
+        signupEmail: String = "member-$id@dpm.io",
     ): Member =
         Member(
             id = MemberId(id),
             name = "member-$id",
-            signupEmail = "member-$id@dpm.io",
+            signupEmail = signupEmail,
             status = status,
             deletedAt = deletedAt,
         )
@@ -273,23 +290,38 @@ class RollingPaperCommandServiceTest {
                 }
                 .sortedWith(compareByDescending<RollingPaper> { it.createdAt }.thenByDescending { it.id?.value })
                 .firstOrNull()
+
+        override fun findWrittenReceiverIds(senderId: Long): Set<Long> = store.filter { it.deletedAt == null && it.senderId.value == senderId }.map { it.receiverId.value }.toSet()
     }
 
-    private class FakeMemberCohortPersistencePort(
+    /**
+     * 현재 기수 롤페 대상 '자격'(ACTIVE·현재 기수 소속·삭제 아님)을 fake 로 재현한다.
+     * QA(@dpm.test) 제외는 목록 표시용 필터라 수신 자격(isRecipient)엔 넣지 않는다(실제 RollingPaperRecipientRepository.eligibleCondition 과 일치).
+     */
+    private class FakeRollingPaperRecipientPersistencePort(
+        private val members: Map<MemberId, Member>,
         private val memberships: Set<Pair<Long, Long>>,
-    ) : MemberCohortPersistencePort {
-        override fun existsByMemberIdAndCohortId(
-            memberId: Long,
-            cohortId: Long,
-        ): Boolean = (memberId to cohortId) in memberships
+        private val rolesInCohort: Set<Long>,
+        private val cohort: Long,
+    ) : RollingPaperRecipientPersistencePort {
+        override fun isRecipient(
+            memberId: MemberId,
+            cohortId: CohortId,
+        ): Boolean {
+            val member = members[memberId] ?: return false
+            if (member.deletedAt != null || member.status != MemberStatus.ACTIVE) return false
+            if (cohortId.value != cohort) return false
+            if ((memberId.value to cohortId.value) !in memberships) return false
+            // 현재 기수 역할이 없으면(타입 미배정) 제외
+            return memberId.value in rolesInCohort
+        }
 
-        override fun save(memberCohort: MemberCohort): Unit = throw NotImplementedError("테스트 미사용")
+        override fun findRecipients(cohortId: CohortId): List<RollingPaperRecipient> = throw NotImplementedError("작성 경로 미사용")
 
-        override fun deleteByMemberId(memberId: Long): Unit = throw NotImplementedError("테스트 미사용")
-
-        override fun findCohortIdsByMemberId(memberId: Long): List<Long> = throw NotImplementedError("테스트 미사용")
-
-        override fun findCohortIdsByMemberIds(memberIds: List<Long>): Map<Long, List<Long>> = throw NotImplementedError("테스트 미사용")
+        override fun findTeamNumber(
+            memberId: MemberId,
+            cohortId: CohortId,
+        ): Int? = throw NotImplementedError("작성 경로 미사용")
     }
 
     private class FakeMemberQueryUseCase(

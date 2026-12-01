@@ -37,12 +37,17 @@ interface RollingPaperQueryApi {
     )
     fun getMySummary(memberId: MemberId): CustomResponse<RollingPaperSummaryResponse>
 
-    @Operation(summary = "보낼 수 있는 디퍼 목록", description = "본인·QA 계정 제외, 이름순. 검색·필터는 FE. 현재는 명세만 제공한다(501).")
+    @Operation(
+        summary = "보낼 수 있는 디퍼 목록",
+        description =
+            "현재 기수 롤페 대상 회원(ACTIVE·현재 기수 소속·현재 기수 역할 보유), 본인·QA 계정 제외. " +
+                "정렬: 팀 번호 오름차순 → 같은 팀 안에서 이름 가나다순(팀 미배정은 맨 뒤). 검색·팀/파트 다중 필터는 FE. " +
+                "teamNumber·part 가 null 이면 미배정. alreadyWritten 은 내가 이미 한 장이라도 쓴 사람(숨겨진/삭제된 글 제외, ‘작성함’ 표시).",
+    )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
         ],
     )
     fun getRecipients(memberId: MemberId): CustomResponse<RollingPaperRecipientsResponse>

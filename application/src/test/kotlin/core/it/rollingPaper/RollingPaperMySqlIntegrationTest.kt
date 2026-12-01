@@ -51,10 +51,27 @@ class RollingPaperMySqlIntegrationTest {
         assertThat(rollingPapers.findLatestBetween(sender, receiver)).isNotNull
     }
 
+    @Test
+    fun `findWrittenReceiverIds 는 보낸 수신자를 중복 없이 주고 숨김(삭제)된 글은 뺀다`() {
+        val sender = 3_000_000_001L
+        val r1 = 4_000_000_001L
+        val r2 = 4_000_000_002L
+        val r3 = 4_000_000_003L
+
+        rollingPapers.save(paper(sender, r1, requestKey = "w-1"))
+        rollingPapers.save(paper(sender, r1, requestKey = "w-2")) // 같은 수신자에게 여러 장이어도 한 번만
+        rollingPapers.save(paper(sender, r2, requestKey = "w-3"))
+        rollingPapers.save(paper(sender, r3, requestKey = "w-4", deletedAt = Instant.now())) // 숨김 글은 제외
+
+        assertThat(rollingPapers.findWrittenReceiverIds(sender)).containsExactlyInAnyOrder(r1, r2)
+        assertThat(rollingPapers.findWrittenReceiverIds(9_999_999L)).isEmpty()
+    }
+
     private fun paper(
         sender: Long,
         receiver: Long,
         requestKey: String,
+        deletedAt: Instant? = null,
     ): RollingPaper =
         RollingPaper(
             senderId = MemberId(sender),
@@ -66,6 +83,7 @@ class RollingPaperMySqlIntegrationTest {
             isReply = false,
             requestKey = requestKey,
             createdAt = Instant.now(),
+            deletedAt = deletedAt,
         )
 
     companion object {

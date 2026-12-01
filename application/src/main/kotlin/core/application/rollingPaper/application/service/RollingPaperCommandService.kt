@@ -1,14 +1,10 @@
 package core.application.rollingPaper.application.service
 
 import core.application.common.exception.BusinessException
-import core.application.member.application.exception.MemberNotFoundException
 import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.domain.cohort.port.inbound.CohortQueryUseCase
-import core.domain.cohort.vo.CohortId
-import core.domain.member.enums.MemberStatus
 import core.domain.member.port.inbound.MemberQueryUseCase
-import core.domain.member.port.outbound.MemberCohortPersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.enums.RollingPaperStationery
@@ -16,6 +12,7 @@ import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.event.RollingPaperWrittenEvent
 import core.domain.rollingPaper.port.inbound.command.RollingPaperWriteCommand
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -24,14 +21,14 @@ import java.time.Clock
 
 /**
  * 롤링페이퍼 작성.
- * 검증 순서: 이벤트 기간 → 받는 사람(현재 기수 소속·탈퇴 아님) → 본인 금지 → 내용 → 요청 키 중복.
+ * 검증 순서: 이벤트 기간 → 받는 사람(현재 기수 롤페 대상) → 본인 금지 → 내용 → 요청 키 중복.
  * 답장 여부는 두 사람 사이 가장 최근 글의 방향으로 판정해 저장하고, 작성 후 알림 이벤트를 발행한다.
  */
 @Service
 @Transactional
 class RollingPaperCommandService(
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
-    private val memberCohortPersistencePort: MemberCohortPersistencePort,
+    private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val memberQueryUseCase: MemberQueryUseCase,
     private val cohortQueryUseCase: CohortQueryUseCase,
     private val eventProperties: RollingPaperEventProperties,
@@ -51,9 +48,14 @@ class RollingPaperCommandService(
         }
 
         // 발신자의 현재 기수 소속 검증은 @PreAuthorize(read:member) + CurrentCohortRoleResolver(활성 기수 소속·ACTIVE 요구)가 담당한다.
-        // 예외인 cohort-less MASTER(신뢰된 관리자)는 의도적으로 허용한다. 수신자 검증은 아래에서 그대로 적용한다.
+        // 예외인 cohort-less MASTER(신뢰된 관리자)는 의도적으로 허용한다.
         val cohortId = cohortQueryUseCase.getActiveCohortId()
-        validateReceiver(receiverId, cohortId)
+
+        // 받는 사람은 현재 기수 롤페 대상(ACTIVE·현재 기수 소속·현재 기수 역할 보유)이어야 한다. 아니면 404.
+        // 받는 사람 목록(#770)·프로필(#776)과 같은 자격 기준을 공유한다(QA 숨김은 목록 표시용이라 수신 자격엔 영향 없음).
+        if (!recipientPersistencePort.isRecipient(receiverId, cohortId)) {
+            throw BusinessException(RollingPaperExceptionCode.RECEIVER_NOT_FOUND)
+        }
 
         if (senderId == receiverId) throw BusinessException(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED)
 
@@ -100,25 +102,6 @@ class RollingPaperCommandService(
         )
 
         return requireNotNull(saved.id).value
-    }
-
-    /** 받는 사람은 현재 기수 소속이고 탈퇴·삭제되지 않아야 한다. 아니면 404. */
-    private fun validateReceiver(
-        receiverId: MemberId,
-        cohortId: CohortId,
-    ) {
-        val receiver =
-            try {
-                memberQueryUseCase.getMemberById(receiverId)
-            } catch (_: MemberNotFoundException) {
-                throw BusinessException(RollingPaperExceptionCode.RECEIVER_NOT_FOUND)
-            }
-        if (receiver.deletedAt != null || receiver.status == MemberStatus.WITHDRAWN) {
-            throw BusinessException(RollingPaperExceptionCode.RECEIVER_NOT_FOUND)
-        }
-        if (!memberCohortPersistencePort.existsByMemberIdAndCohortId(receiverId.value, cohortId.value)) {
-            throw BusinessException(RollingPaperExceptionCode.RECEIVER_NOT_FOUND)
-        }
     }
 
     private fun validateContent(content: String) {
