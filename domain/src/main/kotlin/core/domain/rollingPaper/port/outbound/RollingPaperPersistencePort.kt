@@ -22,4 +22,10 @@ interface RollingPaperPersistencePort {
         memberAId: Long,
         memberBId: Long,
     ): RollingPaper?
+
+    /**
+     * 발신자가 보낸 롤페의 수신자 id 집합(삭제·숨김 `deleted_at IS NULL` 제외).
+     * 받는 사람 목록의 alreadyWritten 을 한 번에 계산하는 용도(수신자별 개별 조회 N+1 방지).
+     */
+    fun findWrittenReceiverIds(senderId: Long): Set<Long>
 }
