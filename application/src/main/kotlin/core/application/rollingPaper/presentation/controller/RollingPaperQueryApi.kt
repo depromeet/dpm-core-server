@@ -13,7 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(name = "Rolling Paper Query", description = "롤링페이퍼 조회 API (명세 — 구현 전까지 501)")
+@Tag(name = "Rolling Paper Query", description = "롤링페이퍼 조회 API (이벤트·받는 사람 목록 구현 완료, 나머지는 명세 스텁 501)")
 interface RollingPaperQueryApi {
     @Operation(
         summary = "이벤트 기간·상태 조회",
