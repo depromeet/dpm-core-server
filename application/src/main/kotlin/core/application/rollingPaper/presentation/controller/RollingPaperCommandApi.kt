@@ -13,7 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(name = "Rolling Paper Command", description = "롤링페이퍼 작성·읽음·신고 API (명세 — 구현 전까지 501)")
+@Tag(name = "Rolling Paper Command", description = "롤링페이퍼 작성·읽음·신고 API (작성 구현 완료, 읽음·신고는 명세 스텁 501)")
 interface RollingPaperCommandApi {
     @Operation(
         summary = "롤링페이퍼 작성",
@@ -24,7 +24,10 @@ interface RollingPaperCommandApi {
             ApiResponse(responseCode = "201", description = "작성 성공", useReturnTypeSchema = true),
             ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-01~03 내용·기간 오류"),
             ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-01 본인 작성 금지 / 권한 없음"),
-            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-01 받는 사람 없음"),
+            ApiResponse(
+                responseCode = "404",
+                description = "ROLLING_PAPER-404-01 받는 사람이 현재 기수 롤페 대상이 아님(없음·탈퇴·미소속·역할 없음 등)",
+            ),
             ApiResponse(
                 responseCode = "409",
                 description = "ROLLING_PAPER-409-01 같은 requestKey 재요청 (이미 전송됨 — FE는 성공 처리)",

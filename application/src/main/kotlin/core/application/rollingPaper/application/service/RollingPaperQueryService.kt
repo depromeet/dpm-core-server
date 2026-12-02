@@ -2,12 +2,25 @@ package core.application.rollingPaper.application.service
 
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperRecipientInfo
+import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
+import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
+import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.text.Collator
 import java.time.Clock
+import java.util.Locale
 
 @Service
 class RollingPaperQueryService(
     private val eventProperties: RollingPaperEventProperties,
+    private val cohortQueryUseCase: CohortQueryUseCase,
+    private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
+    private val rollingPaperPersistencePort: RollingPaperPersistencePort,
     private val clock: Clock,
 ) {
     /**
@@ -23,5 +36,45 @@ class RollingPaperQueryService(
             status = period.statusAt(now),
             serverNow = now,
         )
+    }
+
+    /**
+     * 받는 사람 목록. 현재 기수 롤페 대상 회원(본인 제외)을 팀 번호 오름차순 → 같은 팀 안에서 이름 가나다순으로 준다(팀 미배정은 맨 뒤).
+     * 검색·팀/파트 다중 필터는 FE.
+     * alreadyWritten 은 '내가 쓴 수신자 id 집합'을 한 번 조회해 계산한다(수신자별 개별 조회 N+1 방지).
+     * myTeamNumber 는 로그인 회원의 현재 기수 팀('내 팀만 보기'용), 없으면 null.
+     */
+    @Transactional(readOnly = true)
+    fun getRecipients(memberId: MemberId): RollingPaperRecipientsResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val myTeamNumber = recipientPersistencePort.findTeamNumber(memberId, cohortId)
+        val writtenReceiverIds = rollingPaperPersistencePort.findWrittenReceiverIds(memberId.value)
+        val recipients =
+            recipientPersistencePort.findRecipients(cohortId)
+                .asSequence()
+                .filter { it.memberId != memberId.value }
+                .sortedWith(RECIPIENT_ORDER)
+                .map {
+                    RollingPaperRecipientInfo(
+                        memberId = it.memberId,
+                        name = it.name,
+                        teamNumber = it.teamNumber,
+                        part = it.part,
+                        alreadyWritten = it.memberId in writtenReceiverIds,
+                    )
+                }
+                .toList()
+        return RollingPaperRecipientsResponse(myTeamNumber = myTeamNumber, recipients = recipients)
+    }
+
+    private companion object {
+        /**
+         * 팀 번호 오름차순 → 같은 팀 안에서 이름 가나다순 → 동명이인은 memberId 로 안정 정렬.
+         * 팀 미배정(teamNumber == null)은 맨 뒤로 보내고, 그 안에서도 이름 가나다순. 이름 정렬은 DB collation 과 무관하게 한국어 Collator 를 쓴다.
+         */
+        private val RECIPIENT_ORDER: Comparator<RollingPaperRecipient> =
+            compareBy<RollingPaperRecipient, Int?>(nullsLast()) { it.teamNumber }
+                .thenBy(Collator.getInstance(Locale.KOREAN), RollingPaperRecipient::name)
+                .thenBy(RollingPaperRecipient::memberId)
     }
 }

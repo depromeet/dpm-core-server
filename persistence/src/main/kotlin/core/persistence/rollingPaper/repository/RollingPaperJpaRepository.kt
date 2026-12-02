@@ -32,4 +32,15 @@ interface RollingPaperJpaRepository : JpaRepository<RollingPaperEntity, Long> {
         @Param("memberBId") memberBId: Long,
         pageable: Pageable,
     ): List<RollingPaperEntity>
+
+    /** 발신자가 보낸(숨김 `deleted_at IS NULL` 제외) 롤페의 수신자 id 를 중복 없이 조회한다. alreadyWritten 계산용. */
+    @Query(
+        """
+        SELECT DISTINCT rp.receiverId FROM RollingPaperEntity rp
+        WHERE rp.senderId = :senderId AND rp.deletedAt IS NULL
+        """,
+    )
+    fun findWrittenReceiverIds(
+        @Param("senderId") senderId: Long,
+    ): List<Long>
 }

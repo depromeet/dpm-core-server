@@ -29,4 +29,7 @@ class RollingPaperRepository(
             .findLatestBetween(memberAId, memberBId, PageRequest.of(0, 1))
             .firstOrNull()
             ?.toDomain()
+
+    override fun findWrittenReceiverIds(senderId: Long): Set<Long> =
+        rollingPaperJpaRepository.findWrittenReceiverIds(senderId).toSet()
 }
