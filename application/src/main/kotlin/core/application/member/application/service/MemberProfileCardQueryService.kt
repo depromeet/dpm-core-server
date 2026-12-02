@@ -25,8 +25,8 @@ class MemberProfileCardQueryService(
         val card =
             memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, cohortId)
                 ?: throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
-        // 활성 활동 기수의 value 는 기수 숫자("19")다. 프로필 대상은 현재 기수 소속이라 이 값이 곧 그 사람의 기수.
-        val cohort = cohortQueryUseCase.getActiveCohortValue().toInt()
+        // 기수 value 는 숫자가 아닐 수도 있어 파싱하지 않고 문자열로 내려준다.
+        val cohort = cohortQueryUseCase.getActiveCohortValue().trim()
         return MemberProfileCardResponse(
             memberId = card.memberId,
             name = card.name,

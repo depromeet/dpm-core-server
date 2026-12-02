@@ -29,7 +29,7 @@ class MemberProfileCardQueryServiceTest {
 
         assertThat(response.memberId).isEqualTo(2)
         assertThat(response.name).isEqualTo("가람")
-        assertThat(response.cohort).isEqualTo(19)
+        assertThat(response.cohort).isEqualTo("19")
         assertThat(response.teamNumber).isEqualTo(3)
         assertThat(response.part).isEqualTo(MemberPart.SERVER)
     }

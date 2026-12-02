@@ -8,8 +8,8 @@ data class MemberProfileCardResponse(
     val memberId: Long,
     @field:Schema(description = "실명")
     val name: String,
-    @field:Schema(description = "기수 번호(예: 19)")
-    val cohort: Int,
+    @field:Schema(description = "기수 번호(예: \"19\")")
+    val cohort: String,
     @field:Schema(description = "팀 번호. 없으면 null(미배정)")
     val teamNumber: Int?,
     @field:Schema(
