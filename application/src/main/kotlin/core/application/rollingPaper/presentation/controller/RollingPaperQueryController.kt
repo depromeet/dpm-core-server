@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController
 class RollingPaperQueryController(
     private val rollingPaperQueryService: RollingPaperQueryService,
 ) : RollingPaperQueryApi {
-    @PreAuthorize("hasAuthority('read:member')")
+    // 이벤트 기간·상태는 외부인 비로그인 홈(이벤트 메인)이 토큰 없이 쓴다 → permitAll(@PreAuthorize 없음, 회원 정보 없음).
     @GetMapping("/v3/rolling-papers/event")
     override fun getEvent(): CustomResponse<RollingPaperEventResponse> =
         CustomResponse.ok(rollingPaperQueryService.getEvent())
