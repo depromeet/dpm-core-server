@@ -2,6 +2,7 @@ package core.domain.rollingPaper.aggregate
 
 import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.service.InviteSlugGenerator
 import core.domain.rollingPaper.vo.RollingPaperMemberId
 import java.time.Instant
 
@@ -33,7 +34,9 @@ class RollingPaperMember(
         require((memberId != null) != (externalMemberId != null)) {
             "참여자는 회원·외부인 중 정확히 하나여야 합니다. memberId=$memberId, externalMemberId=$externalMemberId"
         }
-        require(inviteSlug.isNotBlank()) { "inviteSlug 는 비어 있을 수 없습니다." }
+        require(INVITE_SLUG_FORMAT.matches(inviteSlug)) {
+            "inviteSlug 는 소문자+숫자 ${InviteSlugGenerator.LENGTH}자여야 합니다: $inviteSlug"
+        }
     }
 
     /** 디프만 회원 참여자 여부(=디퍼 여부 아님. 회원 id 유무일 뿐). */
@@ -52,6 +55,9 @@ class RollingPaperMember(
         "RollingPaperMember(id=$id, memberId=$memberId, externalMemberId=$externalMemberId)"
 
     companion object {
+        /** 초대 slug 형식: 소문자+숫자 고정 길이([InviteSlugGenerator] 출력과 일치). */
+        private val INVITE_SLUG_FORMAT = Regex("^[a-z0-9]{${InviteSlugGenerator.LENGTH}}$")
+
         /** 디프만 회원 참여자 생성. */
         fun ofMember(
             memberId: MemberId,

@@ -14,6 +14,8 @@
 --       물리 FK 는 걸지 않는다 (레포 관례). member_id, external_member_id 는 논리 참조다.
 --       디퍼 여부는 저장하지 않는다. member_id 가 있어도 디퍼가 아닐 수 있으며(PENDING, OB 등) 디퍼 판단은 애플리케이션이 매 요청 계산한다.
 --       invite_slug 는 소문자+숫자만 쓴다. 테이블 정렬 규칙(utf8mb4_unicode_ci)이 대소문자를 구분하지 않기 때문이다.
+--       external_id 는 소셜 식별값이라 대소문자를 보존해야 하므로 컬럼을 utf8mb4_bin 으로 둔다
+--       (그래야 (provider, external_id) UNIQUE·조회에서 대소문자가 다른 계정이 같은 것으로 섞이지 않는다).
 --       CHECK 제약은 MySQL 8.0.16 이상에서 실제로 검사된다.
 --       MySQL DDL은 암묵적으로 COMMIT되므로 START TRANSACTION으로 DDL 롤백을 보장하지 않는다.
 --       IF NOT EXISTS는 기존 구조를 보정하지 않으므로 재실행 시에도 VERIFY를 확인한다.
@@ -26,7 +28,7 @@ START TRANSACTION;
 CREATE TABLE IF NOT EXISTS external_members (
     external_member_id BIGINT       NOT NULL AUTO_INCREMENT,
     provider           VARCHAR(20)  NOT NULL COMMENT 'KAKAO, APPLE',
-    external_id        VARCHAR(255) NOT NULL COMMENT '소셜 제공자 회원 식별값',
+    external_id        VARCHAR(255) NOT NULL COLLATE utf8mb4_bin COMMENT '소셜 제공자 회원 식별값 (대소문자 구분)',
     name               VARCHAR(100) NOT NULL COMMENT '롤페 표시 이름',
     email              VARCHAR(255) NULL     COMMENT '제공자 이메일 (미동의 시 NULL)',
     created_at         DATETIME(6)  NULL,
@@ -85,6 +87,14 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 --                         name varchar(100) NO / email varchar(255) YES / created_at,updated_at,deleted_at datetime(6) YES
 --   rolling_paper_members rolling_paper_member_id bigint NO / member_id bigint YES / external_member_id bigint YES /
 --                         invite_slug varchar(32) NO / created_at,updated_at datetime(6) YES
+
+-- external_id 가 대소문자 구분(utf8mb4_bin)인지 확인
+SELECT COLUMN_NAME, COLLATION_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'external_members'
+  AND COLUMN_NAME = 'external_id';
+-- 기대: external_id / utf8mb4_bin
 
 SELECT TABLE_NAME, INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS cols, NON_UNIQUE
 FROM information_schema.STATISTICS

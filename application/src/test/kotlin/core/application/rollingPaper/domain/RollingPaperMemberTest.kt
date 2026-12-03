@@ -50,9 +50,22 @@ class RollingPaperMemberTest {
     }
 
     @Test
-    fun `slug 가 비어 있으면 생성에 실패한다`() {
-        assertThatThrownBy {
-            RollingPaperMember(memberId = MemberId(1), inviteSlug = " ")
-        }.isInstanceOf(IllegalArgumentException::class.java)
+    fun `slug 가 소문자+숫자 16자 형식이 아니면 생성에 실패한다`() {
+        // 순서대로: 빈 값, 공백, 16자 미만, 17자, 대문자, 허용되지 않는 문자
+        val invalidSlugs =
+            listOf(
+                "",
+                "   ",
+                "short01",
+                "aaaa0000bbbb11112",
+                "AAAA0000BBBB1111",
+                "aaaa0000-bbb1111",
+            )
+
+        invalidSlugs.forEach { invalid ->
+            assertThatThrownBy {
+                RollingPaperMember(memberId = MemberId(1), inviteSlug = invalid)
+            }.isInstanceOf(IllegalArgumentException::class.java)
+        }
     }
 }
