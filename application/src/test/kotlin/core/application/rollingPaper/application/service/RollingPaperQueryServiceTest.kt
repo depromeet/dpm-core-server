@@ -4,13 +4,17 @@ import core.application.rollingPaper.application.properties.RollingPaperEventPro
 import core.application.support.MutableClock
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.CohortId
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
+import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperEventStatus
+import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -32,11 +36,13 @@ class RollingPaperQueryServiceTest {
         recipients: List<RollingPaperRecipient> = emptyList(),
         writtenReceiverIds: Set<Long> = emptySet(),
         myTeamNumber: Int? = null,
+        myParticipantExists: Boolean = true,
     ) = RollingPaperQueryService(
         eventProperties = properties,
         cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
         recipientPersistencePort = FakeRecipientPort(recipients, myTeamNumber, cohort),
         rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds),
+        currentMemberResolver = CurrentRollingPaperMemberResolver(FakeMemberPort(myParticipantExists)),
         clock = MutableClock(now),
     )
 
@@ -44,7 +50,6 @@ class RollingPaperQueryServiceTest {
 
     @Test
     fun `이벤트 상태를 시작 직전·시작 정각·종료 직전·종료 정각 경계로 계산한다`() {
-        // [start, end) : 시작 정각은 OPEN, 종료 정각은 CLOSED
         assertThat(service(start.minusNanos(1)).getEvent().status).isEqualTo(RollingPaperEventStatus.BEFORE)
         assertThat(service(start).getEvent().status).isEqualTo(RollingPaperEventStatus.OPEN)
         assertThat(service(end.minusNanos(1)).getEvent().status).isEqualTo(RollingPaperEventStatus.OPEN)
@@ -72,16 +77,13 @@ class RollingPaperQueryServiceTest {
                 recipient(2, "하늘", teamNumber = 1),
                 recipient(3, "가람", teamNumber = 2),
                 recipient(4, "바다", teamNumber = 1),
-                // 팀 미배정 → 맨 뒤
                 recipient(5, "나래", teamNumber = null),
                 recipient(6, "자두", teamNumber = 2),
-                // 본인 — 제외돼야 한다
                 recipient(me, "미르", teamNumber = 1),
             )
 
         val response = service(recipients = recipients).getRecipients(MemberId(me))
 
-        // 1팀(바다<하늘) → 2팀(가람<자두) → 미배정(나래)
         assertThat(response.recipients.map { it.name }).containsExactly("바다", "하늘", "가람", "자두", "나래")
         assertThat(response.recipients.map { it.memberId }).containsExactly(4L, 2L, 3L, 6L, 5L)
     }
@@ -94,6 +96,17 @@ class RollingPaperQueryServiceTest {
 
         assertThat(response.recipients.single { it.memberId == 2L }.alreadyWritten).isFalse()
         assertThat(response.recipients.single { it.memberId == 3L }.alreadyWritten).isTrue()
+    }
+
+    @Test
+    fun `내 참여자 행이 없으면 아무도 alreadyWritten 이 아니다(조회가 참여자를 만들지 않는다)`() {
+        val recipients = listOf(recipient(2, "가람"), recipient(3, "나래"))
+
+        val response =
+            service(recipients = recipients, writtenReceiverIds = setOf(3L), myParticipantExists = false)
+                .getRecipients(MemberId(1))
+
+        assertThat(response.recipients).allMatch { !it.alreadyWritten }
     }
 
     @Test
@@ -148,21 +161,40 @@ class RollingPaperQueryServiceTest {
     private class FakeWrittenReceiverPort(
         private val writtenReceiverIds: Set<Long>,
     ) : RollingPaperPersistencePort {
-        override fun findWrittenReceiverIds(senderId: Long): Set<Long> = writtenReceiverIds
+        override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = writtenReceiverIds
 
         override fun save(rollingPaper: RollingPaper): RollingPaper = throw NotImplementedError("조회 경로 미사용")
 
         override fun existsBySenderIdAndRequestKey(
-            senderId: Long,
+            senderParticipantId: Long,
             requestKey: String,
         ): Boolean = throw NotImplementedError("조회 경로 미사용")
 
         override fun findByIdOrNull(id: Long): RollingPaper? = throw NotImplementedError("조회 경로 미사용")
+    }
 
-        override fun findLatestBetween(
-            memberAId: Long,
-            memberBId: Long,
-        ): RollingPaper? = throw NotImplementedError("조회 경로 미사용")
+    /** 내 참여자만 돌려주는 조회용 fake. [exists] 가 false 면 참여자 행이 없다. */
+    private class FakeMemberPort(
+        private val exists: Boolean,
+    ) : RollingPaperMemberPersistencePort {
+        override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
+            if (exists) {
+                RollingPaperMember(
+                    id = RollingPaperMemberId(memberId.value),
+                    memberId = memberId,
+                    inviteSlug = "a1b2c3d4e5f6g7h8",
+                )
+            } else {
+                null
+            }
+
+        override fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findById(id: RollingPaperMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
     }
 
     private class FakeCohortQueryUseCase(
