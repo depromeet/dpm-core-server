@@ -3,6 +3,7 @@ package core.domain.rollingPaper.port.outbound
 import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaperMember
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 
 /**
  * 롤링페이퍼 참여자 영속성 포트.
@@ -14,6 +15,8 @@ import core.domain.rollingPaper.aggregate.RollingPaperMember
  */
 interface RollingPaperMemberPersistencePort {
     fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember
+
+    fun findById(id: RollingPaperMemberId): RollingPaperMember?
 
     fun findByMemberId(memberId: MemberId): RollingPaperMember?
 

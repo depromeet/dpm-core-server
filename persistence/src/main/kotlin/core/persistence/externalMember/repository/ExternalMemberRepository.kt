@@ -2,8 +2,10 @@ package core.persistence.externalMember.repository
 
 import core.domain.externalMember.aggregate.ExternalMember
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.enums.OAuthProvider
 import core.entity.externalMember.ExternalMemberEntity
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 
 @Repository
@@ -12,6 +14,9 @@ class ExternalMemberRepository(
 ) : ExternalMemberPersistencePort {
     override fun save(externalMember: ExternalMember): ExternalMember =
         externalMemberJpaRepository.save(ExternalMemberEntity.from(externalMember)).toDomain()
+
+    override fun findById(id: ExternalMemberId): ExternalMember? =
+        externalMemberJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
     override fun findByProviderAndExternalId(
         provider: OAuthProvider,
