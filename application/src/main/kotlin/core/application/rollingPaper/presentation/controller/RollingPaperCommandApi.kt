@@ -3,6 +3,7 @@ package core.application.rollingPaper.presentation.controller
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
+import core.application.rollingPaper.presentation.response.RollingPaperInviteResponse
 import core.application.rollingPaper.presentation.response.RollingPaperWriteResponse
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
@@ -13,31 +14,109 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(name = "Rolling Paper Command", description = "롤링페이퍼 작성·읽음·신고 API (작성 구현 완료, 읽음·신고는 명세 스텁 501)")
+@Tag(
+    name = "Rolling Paper Command",
+    description = "롤링페이퍼 작성·초대링크·읽음·신고 API (작성·초대 구현 완료, 읽음·신고는 명세 스텁 501)",
+)
 interface RollingPaperCommandApi {
     @Operation(
-        summary = "롤링페이퍼 작성",
-        description = "상대 디퍼에게 작성한다. 같은 사람에게 여러 장 가능. requestKey 로 중복 전송을 막는다.",
+        summary = "롤링페이퍼 작성 — 받는 사람 목록(03)에서",
+        description =
+            "현재 기수 디퍼가 다른 디퍼에게 쓴다. 받는 사람은 경로의 memberId(03 받는 사람 목록에서 고른 회원). " +
+                "작성자도 현재 기수 디퍼여야 한다. 같은 사람에게 여러 장 가능. requestKey 로 중복 전송을 막는다. " +
+                "처음 쓰면 보낸/받는 참여자 행이 생성된다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "201", description = "작성 성공", useReturnTypeSchema = true),
-            ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-01~03 내용·기간 오류"),
-            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-01 본인 작성 금지 / 권한 없음"),
+            ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-01~03 내용 공백·초과·작성 기간 아님"),
+            ApiResponse(
+                responseCode = "403",
+                description = "ROLLING_PAPER-403-01 본인에게 작성 / 403-03 작성자가 현재 기수 디퍼가 아님",
+            ),
             ApiResponse(
                 responseCode = "404",
                 description = "ROLLING_PAPER-404-01 받는 사람이 현재 기수 롤페 대상이 아님(없음·탈퇴·미소속·역할 없음 등)",
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "ROLLING_PAPER-409-01 같은 requestKey 재요청 (이미 전송됨 — FE는 성공 처리)",
+                description =
+                    "ROLLING_PAPER-409-01 같은 requestKey 재요청(이미 전송됨 — FE는 성공 처리) / " +
+                        "409-02 참여자 생성 동시 충돌(같은 requestKey 로 잠시 후 재시도)",
             ),
         ],
     )
-    fun write(
+    fun writeToMember(
+        targetMemberId: MemberId,
         memberId: MemberId,
         request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse>
+
+    @Operation(
+        summary = "롤링페이퍼 작성 — 초대링크로",
+        description =
+            "로그인한 누구나(비디퍼 포함) 초대링크 주인에게 쓴다. 받는 사람은 경로의 slug(초대링크 주소에서 옴). " +
+                "주인이 PENDING·OB 등 비디퍼여도 받을 수 있고, 탈퇴·삭제된 주인이면 404. requestKey 로 중복 전송을 막는다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "작성 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-01~03 내용 공백·초과·작성 기간 아님"),
+            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-01 초대링크 주인이 본인"),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-03 유효하지 않은 초대링크(형식 오류·없음·주인 탈퇴·삭제)"),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-01 같은 requestKey 재요청 / 409-02 참여자 생성 동시 충돌(잠시 후 재시도)",
+            ),
+        ],
+    )
+    fun writeViaInvite(
+        slug: String,
+        memberId: MemberId,
+        request: RollingPaperWriteRequest,
+    ): CustomResponse<RollingPaperWriteResponse>
+
+    @Operation(
+        summary = "롤링페이퍼 작성 — 이어서 답장",
+        description =
+            "로그인한 누구나 내가 받은 글에 답장한다. 경로의 rollingPaperId 는 07 받은 목록의 글 id. " +
+                "받는 사람은 그 글을 보낸 사람으로 자동 지정된다. 내가 받은(현재 기수) 글이 아니면 400.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "작성 성공", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description =
+                    "ROLLING_PAPER-400-01~03 내용·기간 / " +
+                        "400-05 답장할 수 없는 글(없음·숨김·내가 받은 글 아님·이전 기수 글·보낸 사람 탈퇴·삭제)",
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-01 같은 requestKey 재요청 / 409-02 참여자 생성 동시 충돌(잠시 후 재시도)",
+            ),
+        ],
+    )
+    fun writeReply(
+        rollingPaperId: RollingPaperId,
+        memberId: MemberId,
+        request: RollingPaperWriteRequest,
+    ): CustomResponse<RollingPaperWriteResponse>
+
+    @Operation(
+        summary = "내 초대링크 발급",
+        description =
+            "로그인한 누구나 자신의 초대링크 slug 를 발급받는다(내 참여자 행이 없으면 생성). 여러 번 호출해도 같은 slug. " +
+                "작성과 동일하게 이벤트 진행 중(OPEN)에만 허용한다. 응답은 slug 만(초대 경로는 FE 가 붙인다).",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "발급 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-03 작성 기간(OPEN)이 아님"),
+            ApiResponse(responseCode = "409", description = "ROLLING_PAPER-409-02 참여자 생성 동시 충돌(잠시 후 재시도)"),
+        ],
+    )
+    fun createMyInvite(memberId: MemberId): CustomResponse<RollingPaperInviteResponse>
 
     @Operation(summary = "받은 롤링페이퍼 일괄 읽음", description = "07 받은 탭 진입 시 안 읽은 메시지를 모두 읽음 처리. 현재는 명세만 제공한다(501).")
     @ApiResponses(
