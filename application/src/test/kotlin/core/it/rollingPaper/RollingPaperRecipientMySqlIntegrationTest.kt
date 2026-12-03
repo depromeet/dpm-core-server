@@ -20,8 +20,9 @@ import org.springframework.transaction.annotation.Transactional
 
 /**
  * '현재 기수 롤페 대상 회원' 기준이 실제 MySQL(jOOQ)에서 맞물리는지 검증한다.
- * 대상: 삭제되지 않은 ACTIVE 회원이면서 현재 기수 소속이고 QA(@dpm.test)가 아닌 회원.
- * 탈퇴·소프트삭제·비ACTIVE·이전 기수·QA 는 목록·단건 검증 모두에서 빠진다.
+ * 대상: 삭제되지 않은 ACTIVE 회원이면서 현재 기수 소속·역할·활동 상태 ACTIVE 이고 QA(@dpm.test)가 아닌 회원.
+ * 탈퇴·소프트삭제·비ACTIVE·이전 기수·역할 없음·QA, 그리고 활동 상태 정지(SUSPENDED)·종료(ENDED)·무활동(no-row, #783)은
+ * 목록·단건 검증 모두에서 빠진다.
  */
 @Tag("mysql-integration")
 @EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
@@ -87,7 +88,27 @@ class RollingPaperRecipientMySqlIntegrationTest {
         team(9, teamId = 7709, number = 5, cohortId = old) // 이전 기수 팀(섞이면 안 됨)
         team(9, teamId = 7710, number = 2, cohortId = current)
 
-        // 목록: QA(5)는 숨김, 미배정(8)은 제외 → 1, 2, 9
+        // 대상 후보(1·2·5·9)에 현재 기수 ACTIVE 활동 행을 심는다(#783). 없으면 공용 조건에서 빠진다.
+        listOf(1L, 2L, 5L, 9L).forEach { activity(it, current, "ACTIVE") }
+
+        // 제외(#783): 정지 — 소속·역할·ACTIVE 는 1번과 같고 활동 상태만 SUSPENDED
+        member(10, status = "ACTIVE", part = "WEB", email = "r10@example.com")
+        joinCohort(10, current)
+        role(10, roleId = 7701, cohortId = current)
+        activity(10, current, "SUSPENDED")
+
+        // 제외(#783): 종료(ENDED)
+        member(11, status = "ACTIVE", part = "WEB", email = "r11@example.com")
+        joinCohort(11, current)
+        role(11, roleId = 7701, cohortId = current)
+        activity(11, current, "ENDED")
+
+        // 제외(#783): 활동 행 없음(no-row) — Resolver 가 ACTIVE 아니면 제외하는 것과 동일
+        member(12, status = "ACTIVE", part = "WEB", email = "r12@example.com")
+        joinCohort(12, current)
+        role(12, roleId = 7701, cohortId = current)
+
+        // 목록: QA(5)는 숨김, 미배정(8)은 제외, 정지·종료·무활동(10·11·12)도 제외 → 1, 2, 9
         val rows = recipients.findRecipients(CohortId(current))
         assertThat(rows.map { it.memberId }).containsExactlyInAnyOrder(1L, 2L, 9L)
         val one = rows.single { it.memberId == 1L }
@@ -108,6 +129,9 @@ class RollingPaperRecipientMySqlIntegrationTest {
         assertThat(recipients.isRecipient(MemberId(6), CohortId(current))).isFalse() // 이전 기수
         assertThat(recipients.isRecipient(MemberId(7), CohortId(current))).isFalse() // PENDING
         assertThat(recipients.isRecipient(MemberId(8), CohortId(current))).isFalse() // 역할 없음(타입 미배정)
+        assertThat(recipients.isRecipient(MemberId(10), CohortId(current))).isFalse() // 정지(SUSPENDED)
+        assertThat(recipients.isRecipient(MemberId(11), CohortId(current))).isFalse() // 종료(ENDED)
+        assertThat(recipients.isRecipient(MemberId(12), CohortId(current))).isFalse() // 활동 행 없음(no-row)
         assertThat(recipients.isRecipient(MemberId(1), CohortId(old))).isFalse() // 현재 기수 아님
 
         // myTeamNumber 조회 (P-MULTI 는 현재 기수 팀만, 이전 기수 5 가 섞이지 않는다)
@@ -157,6 +181,19 @@ class RollingPaperRecipientMySqlIntegrationTest {
     ) {
         jdbc.update("insert into teams (team_id, number, cohort_id, created_at, updated_at) values (?, ?, ?, 0, 0)", teamId, number, cohortId)
         jdbc.update("insert into member_teams (member_id, team_id) values (?, ?)", memberId, teamId)
+    }
+
+    private fun activity(
+        memberId: Long,
+        cohortId: Long,
+        status: String,
+    ) {
+        jdbc.update(
+            "insert into member_cohort_activities (member_id, cohort_id, status, created_at, updated_at) values (?, ?, ?, now(6), now(6))",
+            memberId,
+            cohortId,
+            status,
+        )
     }
 
     companion object {
