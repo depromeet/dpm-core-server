@@ -62,4 +62,20 @@ class RollingPaperRecipientRepository(
             .orderBy(MEMBER_TEAMS.MEMBER_TEAM_ID.desc())
             .limit(1)
             .fetchOne(TEAMS.NUMBER)
+
+    override fun findDeeperTeamNumbers(
+        memberIds: Set<Long>,
+        cohortId: CohortId,
+    ): Map<Long, Int?> {
+        if (memberIds.isEmpty()) return emptyMap()
+        // 디퍼 자격(currentCohortActiveMemberCondition)을 만족하는 회원만 행으로 돌아온다 → 키 존재 = 디퍼.
+        // 팀 번호는 서브쿼리 필드라 회원 수와 무관하게 쿼리 한 번.
+        val teamNumber = currentCohortTeamNumberField(cohortId.value)
+        return dsl.select(MEMBERS.MEMBER_ID, teamNumber)
+            .from(MEMBERS)
+            .where(currentCohortActiveMemberCondition(cohortId.value))
+            .and(MEMBERS.MEMBER_ID.`in`(memberIds))
+            .fetch()
+            .associate { requireNotNull(it[MEMBERS.MEMBER_ID]) to it.get(teamNumber) }
+    }
 }

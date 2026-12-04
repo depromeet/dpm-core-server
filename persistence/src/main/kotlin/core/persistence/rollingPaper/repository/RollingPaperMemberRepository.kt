@@ -19,6 +19,13 @@ class RollingPaperMemberRepository(
     override fun findById(id: RollingPaperMemberId): RollingPaperMember? =
         rollingPaperMemberJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
+    override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> =
+        if (ids.isEmpty()) {
+            emptyList()
+        } else {
+            rollingPaperMemberJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
+        }
+
     override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
         rollingPaperMemberJpaRepository.findByMemberId(memberId.value)?.toDomain()
 

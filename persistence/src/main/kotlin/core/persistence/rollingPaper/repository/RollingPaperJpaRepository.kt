@@ -28,4 +28,29 @@ interface RollingPaperJpaRepository : JpaRepository<RollingPaperEntity, Long> {
     fun findWrittenReceiverMemberIds(
         @Param("senderParticipantId") senderParticipantId: Long,
     ): List<Long>
+
+    fun findByReceiverIdAndCohortIdAndDeletedAtIsNullOrderByCreatedAtDescIdDesc(
+        receiverId: Long,
+        cohortId: Long,
+    ): List<RollingPaperEntity>
+
+    fun findBySenderIdAndCohortIdAndDeletedAtIsNullOrderByCreatedAtDescIdDesc(
+        senderId: Long,
+        cohortId: Long,
+    ): List<RollingPaperEntity>
+
+    fun countByReceiverIdAndCohortIdAndDeletedAtIsNull(
+        receiverId: Long,
+        cohortId: Long,
+    ): Long
+
+    fun countBySenderIdAndCohortIdAndDeletedAtIsNull(
+        senderId: Long,
+        cohortId: Long,
+    ): Long
+
+    fun countByReceiverIdAndCohortIdAndDeletedAtIsNullAndReadAtIsNull(
+        receiverId: Long,
+        cohortId: Long,
+    ): Long
 }

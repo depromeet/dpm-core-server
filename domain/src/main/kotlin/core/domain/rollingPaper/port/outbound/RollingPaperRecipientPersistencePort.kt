@@ -28,4 +28,14 @@ interface RollingPaperRecipientPersistencePort {
         memberId: MemberId,
         cohortId: CohortId,
     ): Int?
+
+    /**
+     * [memberIds] 중 현재 기수 디퍼(= [findRecipients]·[isRecipient] 와 같은 자격)인 회원만 골라 팀 번호를 함께 준다.
+     * 디퍼면 **반드시 키가 존재**하고(팀 미배정이면 값만 null), 비디퍼는 키가 없다 → 디퍼 여부는 `containsKey` 로 판단한다.
+     * 사람 표시 조립에서 id 집합을 한 번에 디퍼 판정하기 위한 묶음 조회(한 명씩 isRecipient 호출 금지).
+     */
+    fun findDeeperTeamNumbers(
+        memberIds: Set<Long>,
+        cohortId: CohortId,
+    ): Map<Long, Int?>
 }

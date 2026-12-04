@@ -27,4 +27,34 @@ interface RollingPaperPersistencePort {
      * 받는 참여자가 외부인이면 회원 id 가 없어 집합에서 자연히 빠진다.
      */
     fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long>
+
+    /** 내가 받은 글(받는 참여자 = 나) 중 현재 기수·숨김 제외. 최신순(created_at desc, id desc). 페이지 없음. */
+    fun findReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): List<RollingPaper>
+
+    /** 내가 보낸 글(보낸 참여자 = 나) 중 현재 기수·숨김 제외. 최신순. */
+    fun findSent(
+        senderParticipantId: Long,
+        cohortId: Long,
+    ): List<RollingPaper>
+
+    /** 받은 글 수(현재 기수·숨김 제외). */
+    fun countReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): Int
+
+    /** 보낸 글 수(현재 기수·숨김 제외). */
+    fun countSent(
+        senderParticipantId: Long,
+        cohortId: Long,
+    ): Int
+
+    /** 새(안 읽은) 받은 글 수(현재 기수·숨김 제외·read_at IS NULL). isNew 와 같은 조건. */
+    fun countNewReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): Int
 }

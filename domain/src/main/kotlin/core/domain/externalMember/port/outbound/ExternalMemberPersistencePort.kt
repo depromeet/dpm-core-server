@@ -16,6 +16,9 @@ interface ExternalMemberPersistencePort {
 
     fun findById(id: ExternalMemberId): ExternalMember?
 
+    /** 외부인 묶음 조회(사람 표시 조립, N+1 방지). */
+    fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember>
+
     fun findByProviderAndExternalId(
         provider: OAuthProvider,
         externalId: String,
