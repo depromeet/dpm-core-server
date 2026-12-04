@@ -112,5 +112,7 @@ class RollingPaperInviteServiceTest {
         override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = store.firstOrNull { it.externalMemberId == externalMemberId }
 
         override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = store.firstOrNull { it.inviteSlug == inviteSlug }
+
+        override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = store.filter { it.id in ids }
     }
 }

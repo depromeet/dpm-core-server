@@ -195,6 +195,42 @@ class RollingPaperCommandServiceTest {
         assertCode(RollingPaperExceptionCode.CANNOT_REPLY) { f.service.writeReply(sender = 2, rollingPaperId = 888) }
     }
 
+    // --- 읽음 처리 ---
+
+    @Test
+    fun `받은 글 한 장 읽음은 성공·멱등이고 아닌 경우는 404 다`() {
+        val f = fixture(now = open)
+        val originalId = f.service.writeToMember(sender = 1, target = 2) // 2 가 받음
+
+        // 정상: 받은 사람(2)이 읽음 + 멱등(재호출)
+        f.service.markRead(MemberId(2), originalId)
+        f.service.markRead(MemberId(2), originalId)
+
+        // 404: 참여자 행 없는 사람(5)
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(5), originalId) }
+        // 404: 보낸 사람(1)이 자기가 보낸 글을 읽기(받는 사람 아님)
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(1), originalId) }
+        // 404: 없는 글
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(2), 999_999) }
+
+        // 404: 숨김(deleted) 글 — findByIdOrNull 이 숨김을 제외해 null → 404
+        f.papers.seed(
+            RollingPaper(
+                id = RollingPaperId(700),
+                senderId = RollingPaperMemberId(900),
+                receiverId = RollingPaperMemberId(901),
+                cohortId = CohortId(cohort),
+                stationery = RollingPaperStationery.HOLLY,
+                visibility = RollingPaperVisibility.PUBLIC,
+                content = "숨김",
+                requestKey = "hidden",
+                createdAt = open,
+                deletedAt = open,
+            ),
+        )
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(2), 700) }
+    }
+
     // --- 기간·내용 ---
 
     @Test
@@ -356,6 +392,12 @@ class RollingPaperCommandServiceTest {
         }
 
         override fun save(rollingPaper: RollingPaper): RollingPaper {
+            // id 가 있으면 update(markRead 등) — 자기 자신 교체. 없으면 insert + 중복 검사.
+            if (rollingPaper.id != null) {
+                store.removeAll { it.id == rollingPaper.id }
+                store.add(rollingPaper)
+                return rollingPaper
+            }
             val duplicate =
                 store.any {
                     it.deletedAt == null && it.senderId == rollingPaper.senderId && it.requestKey == rollingPaper.requestKey
@@ -386,6 +428,31 @@ class RollingPaperCommandServiceTest {
         override fun findByIdOrNull(id: Long): RollingPaper? = store.firstOrNull { it.id?.value == id && it.deletedAt == null }
 
         override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = throw NotImplementedError("작성 경로 미사용")
+
+        override fun findReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): List<RollingPaper> = throw NotImplementedError("작성 경로 미사용")
+
+        override fun findSent(
+            senderParticipantId: Long,
+            cohortId: Long,
+        ): List<RollingPaper> = throw NotImplementedError("작성 경로 미사용")
+
+        override fun countReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): Int = throw NotImplementedError("작성 경로 미사용")
+
+        override fun countSent(
+            senderParticipantId: Long,
+            cohortId: Long,
+        ): Int = throw NotImplementedError("작성 경로 미사용")
+
+        override fun countNewReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): Int = throw NotImplementedError("작성 경로 미사용")
     }
 
     private class FakeRollingPaperMemberPersistencePort(
@@ -433,6 +500,8 @@ class RollingPaperCommandServiceTest {
         override fun findByExternalMemberId(externalMemberId: core.domain.externalMember.vo.ExternalMemberId): RollingPaperMember? = store.firstOrNull { it.externalMemberId == externalMemberId }
 
         override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = store.firstOrNull { it.inviteSlug == inviteSlug }
+
+        override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = store.filter { it.id in ids }
     }
 
     /** 외부인은 이 테스트에서 참여자로 등장하지 않아 항상 비어 있다(회원 경로만 검증). */
@@ -440,6 +509,8 @@ class RollingPaperCommandServiceTest {
         override fun save(externalMember: ExternalMember): ExternalMember = throw NotImplementedError("테스트 미사용")
 
         override fun findById(id: ExternalMemberId): ExternalMember? = null
+
+        override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = emptyList()
 
         override fun findByProviderAndExternalId(
             provider: OAuthProvider,
@@ -470,6 +541,11 @@ class RollingPaperCommandServiceTest {
             memberId: MemberId,
             cohortId: CohortId,
         ): Int? = throw NotImplementedError("작성 경로 미사용")
+
+        override fun findDeeperTeamNumbers(
+            memberIds: Set<Long>,
+            cohortId: CohortId,
+        ): Map<Long, Int?> = throw NotImplementedError("작성 경로 미사용")
     }
 
     private class FakeMemberQueryUseCase(
