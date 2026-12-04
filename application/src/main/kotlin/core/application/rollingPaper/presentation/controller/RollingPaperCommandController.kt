@@ -92,11 +92,15 @@ class RollingPaperCommandController(
     ): CustomResponse<RollingPaperInviteResponse> =
         CustomResponse.created(RollingPaperInviteResponse(rollingPaperInviteService.createMyInvite(memberId)))
 
-    @PreAuthorize("hasAuthority('read:member')")
-    @PatchMapping("/v3/rolling-papers/me/received/read")
-    override fun readAllReceived(
+    @PreAuthorize("isAuthenticated()")
+    @PatchMapping("/v3/rolling-papers/{rollingPaperId}/read")
+    override fun markRead(
+        @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
         @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<Void> = throw RollingPaperNotImplementedException()
+    ): CustomResponse<Void> {
+        rollingPaperCommandService.markRead(memberId, rollingPaperId.value)
+        return CustomResponse.noContent()
+    }
 
     @PreAuthorize("hasAuthority('read:member')")
     @PostMapping("/v3/rolling-papers/{rollingPaperId}/reports")

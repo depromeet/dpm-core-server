@@ -118,19 +118,27 @@ interface RollingPaperCommandApi {
     )
     fun createMyInvite(memberId: MemberId): CustomResponse<RollingPaperInviteResponse>
 
-    @Operation(summary = "받은 롤링페이퍼 일괄 읽음", description = "07 받은 탭 진입 시 안 읽은 메시지를 모두 읽음 처리. 현재는 명세만 제공한다(501).")
+    @Operation(
+        summary = "받은 롤링페이퍼 한 장 읽음",
+        description = "받은 롤페 상세(07-2) 진입 시 호출한다. 보낸 롤페 상세에서는 호출하지 않는다. 멱등(여러 번 호출해도 결과 동일).",
+    )
     @ApiResponses(
         value = [
             ApiResponse(
-                responseCode = "200",
-                description = "읽음 처리 성공 (data 없음)",
+                responseCode = "204",
+                description = "읽음 처리(멱등, data 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
-            ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
+            ApiResponse(
+                responseCode = "404",
+                description = "ROLLING_PAPER-404-02 내가 받은 글이 아님·없음·숨김·참여자 행 없음(구분하지 않음)",
+            ),
         ],
     )
-    fun readAllReceived(memberId: MemberId): CustomResponse<Void>
+    fun markRead(
+        rollingPaperId: RollingPaperId,
+        memberId: MemberId,
+    ): CustomResponse<Void>
 
     @Operation(
         summary = "롤링페이퍼 신고",
