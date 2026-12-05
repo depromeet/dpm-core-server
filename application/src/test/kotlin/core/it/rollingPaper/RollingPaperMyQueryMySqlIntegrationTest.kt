@@ -50,7 +50,7 @@ class RollingPaperMyQueryMySqlIntegrationTest {
     fun fixture() {
         listOf(
             "rolling_papers", "rolling_paper_members", "external_members",
-            "member_teams", "teams", "member_roles", "roles", "member_cohorts", "members", "cohorts",
+            "member_teams", "teams", "member_roles", "roles", "member_cohort_activities", "member_cohorts", "members", "cohorts",
         ).forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (?, '91', true, 0, 0), (?, '90', false, 0, 0)", current, old)
         jdbc.update("insert into roles (role_id, name) values (9101, 'DEEPER')")
@@ -156,6 +156,12 @@ class RollingPaperMyQueryMySqlIntegrationTest {
     ) {
         jdbc.update("insert into member_cohorts (member_id, cohort_id) values (?, ?)", memberId, current)
         jdbc.update("insert into member_roles (member_id, role_id, cohort_id, granted_at) values (?, 9101, ?, now(6))", memberId, current)
+        // 현재 기수 활동행(ACTIVE). #785(#783) 이후 currentCohortActiveMemberCondition 가 활동행 ACTIVE 를 요구한다.
+        jdbc.update(
+            "insert into member_cohort_activities (member_id, cohort_id, status, created_at, updated_at) values (?, ?, 'ACTIVE', now(6), now(6))",
+            memberId,
+            current,
+        )
         if (teamNumber != null) {
             val teamId = 92000 + teamNumber.toLong()
             jdbc.update("insert into teams (team_id, number, cohort_id, created_at, updated_at) values (?, ?, ?, 0, 0)", teamId, teamNumber, current)

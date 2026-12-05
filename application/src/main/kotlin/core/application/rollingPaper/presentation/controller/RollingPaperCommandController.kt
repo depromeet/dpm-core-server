@@ -1,9 +1,9 @@
 package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
-import core.application.rollingPaper.application.exception.RollingPaperNotImplementedException
 import core.application.rollingPaper.application.service.RollingPaperCommandService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
+import core.application.rollingPaper.application.service.RollingPaperReportService
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
 import core.application.rollingPaper.presentation.response.RollingPaperInviteResponse
@@ -21,12 +21,13 @@ import org.springframework.web.bind.annotation.RestController
 
 /**
  * 롤링페이퍼 작성·초대링크·읽음·신고 API.
- * 작성은 받는 사람 지정 방식에 따라 주소가 셋으로 나뉘고(서비스 로직은 공유), 읽음·신고는 아직 명세 스텁이라 501 을 던진다.
+ * 작성은 받는 사람 지정 방식에 따라 주소가 셋으로 나뉘고(서비스 로직은 공유), 읽음·신고는 참여자 기준으로 처리한다.
  */
 @RestController
 class RollingPaperCommandController(
     private val rollingPaperCommandService: RollingPaperCommandService,
     private val rollingPaperInviteService: RollingPaperInviteService,
+    private val rollingPaperReportService: RollingPaperReportService,
 ) : RollingPaperCommandApi {
     @PreAuthorize("hasAuthority('read:member')")
     @PostMapping("/v3/members/{memberId}/rolling-papers")
@@ -102,11 +103,14 @@ class RollingPaperCommandController(
         return CustomResponse.noContent()
     }
 
-    @PreAuthorize("hasAuthority('read:member')")
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/v3/rolling-papers/{rollingPaperId}/reports")
     override fun report(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
         @CurrentMemberId memberId: MemberId,
         @RequestBody request: RollingPaperReportRequest,
-    ): CustomResponse<Void> = throw RollingPaperNotImplementedException()
+    ): CustomResponse<Void> {
+        rollingPaperReportService.report(memberId, rollingPaperId.value, request.reason, request.detail)
+        return CustomResponse.noContent()
+    }
 }
