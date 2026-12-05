@@ -22,4 +22,44 @@ class RollingPaperRepository(
 
     override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> =
         rollingPaperJpaRepository.findWrittenReceiverMemberIds(senderParticipantId).toSet()
+
+    override fun findReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): List<RollingPaper> =
+        rollingPaperJpaRepository
+            .findByReceiverIdAndCohortIdAndDeletedAtIsNullOrderByCreatedAtDescIdDesc(receiverParticipantId, cohortId)
+            .map { it.toDomain() }
+
+    override fun findSent(
+        senderParticipantId: Long,
+        cohortId: Long,
+    ): List<RollingPaper> =
+        rollingPaperJpaRepository
+            .findBySenderIdAndCohortIdAndDeletedAtIsNullOrderByCreatedAtDescIdDesc(senderParticipantId, cohortId)
+            .map { it.toDomain() }
+
+    override fun countReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): Int =
+        rollingPaperJpaRepository
+            .countByReceiverIdAndCohortIdAndDeletedAtIsNull(receiverParticipantId, cohortId)
+            .toInt()
+
+    override fun countSent(
+        senderParticipantId: Long,
+        cohortId: Long,
+    ): Int =
+        rollingPaperJpaRepository
+            .countBySenderIdAndCohortIdAndDeletedAtIsNull(senderParticipantId, cohortId)
+            .toInt()
+
+    override fun countNewReceived(
+        receiverParticipantId: Long,
+        cohortId: Long,
+    ): Int =
+        rollingPaperJpaRepository
+            .countByReceiverIdAndCohortIdAndDeletedAtIsNullAndReadAtIsNull(receiverParticipantId, cohortId)
+            .toInt()
 }

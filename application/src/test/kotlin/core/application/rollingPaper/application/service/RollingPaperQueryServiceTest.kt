@@ -3,17 +3,27 @@ package core.application.rollingPaper.application.service
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.support.MutableClock
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
+import core.domain.externalMember.aggregate.ExternalMember
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
+import core.domain.member.aggregate.Member
 import core.domain.member.enums.MemberPart
+import core.domain.member.enums.MemberStatus
+import core.domain.member.enums.OAuthProvider
+import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperEventStatus
+import core.domain.rollingPaper.enums.RollingPaperStationery
+import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
+import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -37,14 +47,31 @@ class RollingPaperQueryServiceTest {
         writtenReceiverIds: Set<Long> = emptySet(),
         myTeamNumber: Int? = null,
         myParticipantExists: Boolean = true,
-    ) = RollingPaperQueryService(
-        eventProperties = properties,
-        cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
-        recipientPersistencePort = FakeRecipientPort(recipients, myTeamNumber, cohort),
-        rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds),
-        currentMemberResolver = CurrentRollingPaperMemberResolver(FakeMemberPort(myParticipantExists)),
-        clock = MutableClock(now),
-    )
+        isDeeper: Boolean = true,
+        receivedCount: Int = 0,
+        sentCount: Int = 0,
+        newCount: Int = 0,
+        memberName: String = "나",
+        receivedPapers: List<RollingPaper> = emptyList(),
+        assembleParticipants: List<RollingPaperMember> = emptyList(),
+        assembleMembers: List<Member> = emptyList(),
+        deeperTeams: Map<Long, Int?> = emptyMap(),
+    ): RollingPaperQueryService {
+        val memberPort = FakeMemberPort(myParticipantExists, assembleParticipants)
+        val recipientPort = FakeRecipientPort(recipients, myTeamNumber, cohort, isDeeper, deeperTeams)
+        val memberQuery = FakeMemberQuery(memberName, assembleMembers)
+        val assembler = RollingPaperParticipantAssembler(memberPort, memberQuery, FakeExternalPort(), recipientPort)
+        return RollingPaperQueryService(
+            eventProperties = properties,
+            cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
+            recipientPersistencePort = recipientPort,
+            rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers),
+            currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
+            participantAssembler = assembler,
+            memberQueryUseCase = memberQuery,
+            clock = MutableClock(now),
+        )
+    }
 
     // --- 이벤트 ---
 
@@ -65,6 +92,53 @@ class RollingPaperQueryServiceTest {
         assertThat(response.startAt).isEqualTo(start)
         assertThat(response.endAt).isEqualTo(end)
         assertThat(response.serverNow).isEqualTo(now)
+    }
+
+    // --- 내 요약 ---
+
+    @Test
+    fun `내 요약은 isDeeper·이름·개수를 주고 참여자 행이 없으면 개수는 0 이다`() {
+        val mine = service(isDeeper = true, receivedCount = 2, sentCount = 1, newCount = 1, memberName = "홍길동").getMyRollingPaper(MemberId(1))
+        assertThat(mine.isDeeper).isTrue()
+        assertThat(mine.name).isEqualTo("홍길동")
+        assertThat(mine.receivedCount).isEqualTo(2)
+        assertThat(mine.sentCount).isEqualTo(1)
+        assertThat(mine.newCount).isEqualTo(1)
+
+        val none = service(myParticipantExists = false, isDeeper = false, receivedCount = 99, newCount = 9).getMyRollingPaper(MemberId(1))
+        assertThat(none.isDeeper).isFalse()
+        assertThat(none.receivedCount).isZero()
+        assertThat(none.sentCount).isZero()
+        assertThat(none.newCount).isZero()
+    }
+
+    @Test
+    fun `참여자 행이 없으면 받은·보낸 목록은 빈 목록이다`() {
+        assertThat(service(myParticipantExists = false).getMyReceived(MemberId(1)).rollingPapers).isEmpty()
+        assertThat(service(myParticipantExists = false).getMySent(MemberId(1)).rollingPapers).isEmpty()
+    }
+
+    @Test
+    fun `받은 목록 canReply 는 OPEN 이고 보낸이가 reachable 일 때만 true 다`() {
+        // 601=디퍼(회원10)가 보냄, 602=탈퇴 회원(11)이 보냄. 내 참여자 id=1(회원1).
+        val papers = listOf(receivedPaper(601, senderParticipant = 501), receivedPaper(602, senderParticipant = 502))
+        val participants = listOf(assembleParticipant(501, 10), assembleParticipant(502, 11))
+        val membersForAssemble = listOf(assembleMember(10), assembleMember(11, MemberStatus.WITHDRAWN))
+        val deeperTeams = mapOf(10L to 1)
+
+        val openResponse =
+            service(receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
+                .getMyReceived(MemberId(1))
+        assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 601L }.sender.isDeeper).isTrue()
+        assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 601L }.canReply).isTrue()
+        assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 602L }.sender.unknown).isTrue()
+        assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 602L }.canReply).isFalse()
+
+        // CLOSED 시점(now=end)에는 reachable 여도 전부 false
+        val closedResponse =
+            service(now = end, receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
+                .getMyReceived(MemberId(1))
+        assertThat(closedResponse.rollingPapers).allMatch { !it.canReply }
     }
 
     // --- 받는 사람 목록 ---
@@ -137,10 +211,39 @@ class RollingPaperQueryServiceTest {
         part: MemberPart? = MemberPart.SERVER,
     ): RollingPaperRecipient = RollingPaperRecipient(memberId = id, name = name, teamNumber = teamNumber, part = part)
 
+    private fun assembleMember(
+        id: Long,
+        status: MemberStatus = MemberStatus.ACTIVE,
+    ): Member = Member(id = MemberId(id), name = "회원$id", signupEmail = "m$id@x.io", part = MemberPart.SERVER, status = status)
+
+    private fun assembleParticipant(
+        participantId: Long,
+        memberId: Long,
+    ): RollingPaperMember = RollingPaperMember(id = RollingPaperMemberId(participantId), memberId = MemberId(memberId), inviteSlug = "a".repeat(16))
+
+    /** 내가(참여자 1) 받은 글. 보낸 참여자 id 만 지정. */
+    private fun receivedPaper(
+        id: Long,
+        senderParticipant: Long,
+    ): RollingPaper =
+        RollingPaper(
+            id = RollingPaperId(id),
+            senderId = RollingPaperMemberId(senderParticipant),
+            receiverId = RollingPaperMemberId(1),
+            cohortId = CohortId(cohort),
+            stationery = RollingPaperStationery.HOLLY,
+            visibility = RollingPaperVisibility.PUBLIC,
+            content = "내용",
+            requestKey = "r$id",
+            createdAt = Instant.parse("2026-12-22T00:00:00Z"),
+        )
+
     private class FakeRecipientPort(
         private val recipients: List<RollingPaperRecipient>,
         private val myTeamNumber: Int?,
         private val cohort: Long,
+        private val deeper: Boolean,
+        private val deeperTeams: Map<Long, Int?>,
     ) : RollingPaperRecipientPersistencePort {
         override fun findRecipients(cohortId: CohortId): List<RollingPaperRecipient> {
             require(cohortId.value == cohort) { "현재 기수 기준으로 조회해야 한다" }
@@ -150,18 +253,52 @@ class RollingPaperQueryServiceTest {
         override fun isRecipient(
             memberId: MemberId,
             cohortId: CohortId,
-        ): Boolean = throw NotImplementedError("조회 경로 미사용")
+        ): Boolean = deeper
 
         override fun findTeamNumber(
             memberId: MemberId,
             cohortId: CohortId,
         ): Int? = myTeamNumber
+
+        override fun findDeeperTeamNumbers(
+            memberIds: Set<Long>,
+            cohortId: CohortId,
+        ): Map<Long, Int?> = deeperTeams.filterKeys { it in memberIds }
     }
 
     private class FakeWrittenReceiverPort(
         private val writtenReceiverIds: Set<Long>,
+        private val receivedCount: Int,
+        private val sentCount: Int,
+        private val newCount: Int,
+        private val receivedPapers: List<RollingPaper>,
     ) : RollingPaperPersistencePort {
         override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = writtenReceiverIds
+
+        override fun countReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): Int = receivedCount
+
+        override fun countSent(
+            senderParticipantId: Long,
+            cohortId: Long,
+        ): Int = sentCount
+
+        override fun countNewReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): Int = newCount
+
+        override fun findReceived(
+            receiverParticipantId: Long,
+            cohortId: Long,
+        ): List<RollingPaper> = receivedPapers
+
+        override fun findSent(
+            senderParticipantId: Long,
+            cohortId: Long,
+        ): List<RollingPaper> = receivedPapers
 
         override fun save(rollingPaper: RollingPaper): RollingPaper = throw NotImplementedError("조회 경로 미사용")
 
@@ -173,9 +310,10 @@ class RollingPaperQueryServiceTest {
         override fun findByIdOrNull(id: Long): RollingPaper? = throw NotImplementedError("조회 경로 미사용")
     }
 
-    /** 내 참여자만 돌려주는 조회용 fake. [exists] 가 false 면 참여자 행이 없다. */
+    /** 내 참여자([exists])와 조립용 상대 참여자([participants])를 돌려주는 조회용 fake. */
     private class FakeMemberPort(
         private val exists: Boolean,
+        private val participants: List<RollingPaperMember>,
     ) : RollingPaperMemberPersistencePort {
         override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
             if (exists) {
@@ -192,9 +330,50 @@ class RollingPaperQueryServiceTest {
 
         override fun findById(id: RollingPaperMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
 
+        override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = participants.filter { it.id in ids }
+
         override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
 
         override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+    }
+
+    private class FakeExternalPort : ExternalMemberPersistencePort {
+        override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = emptyList()
+
+        override fun save(externalMember: ExternalMember): ExternalMember = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findById(id: ExternalMemberId): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByProviderAndExternalId(
+            provider: OAuthProvider,
+            externalId: String,
+        ): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
+    }
+
+    private class FakeMemberQuery(
+        private val memberName: String,
+        private val membersForAssemble: List<Member>,
+    ) : MemberQueryUseCase {
+        override fun getMemberById(memberId: MemberId): Member = Member(id = memberId, name = memberName, signupEmail = "m@x.io", status = MemberStatus.ACTIVE)
+
+        override fun getMembersByIds(memberIds: List<MemberId>): List<Member> = membersForAssemble.filter { it.id in memberIds }
+
+        override fun getMemberNameRoleByMemberId(memberId: MemberId) = throw NotImplementedError("미사용")
+
+        override fun getAll() = throw NotImplementedError("미사용")
+
+        override fun getMemberTeamNumber(memberId: MemberId) = throw NotImplementedError("미사용")
+
+        override fun getMemberTeamNumberByMemberIds(memberIds: List<MemberId>) = throw NotImplementedError("미사용")
+
+        override fun getMemberTeamId(memberId: MemberId) = throw NotImplementedError("미사용")
+
+        override fun findAllMemberIdsByCohortIdAndAuthorityId(
+            cohortId: CohortId,
+            authorityId: AuthorityId,
+        ) = throw NotImplementedError("미사용")
+
+        override fun getMemberIdsByCohortId(cohortId: CohortId) = throw NotImplementedError("미사용")
     }
 
     private class FakeCohortQueryUseCase(

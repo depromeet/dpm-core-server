@@ -7,7 +7,6 @@ import core.application.rollingPaper.application.properties.RollingPaperEventPro
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
-import core.domain.member.enums.MemberStatus
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
@@ -20,6 +19,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.service.InviteSlugGenerator
+import core.domain.rollingPaper.service.ParticipantReachability
 import core.domain.rollingPaper.vo.RollingPaperId
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
@@ -145,6 +145,30 @@ class RollingPaperCommandService(
         )
     }
 
+    /**
+     * 받은 롤페 한 장 읽음(07-2 상세 진입 시 FE 가 호출). 그 한 장만 read_at = now.
+     * 내 참여자 행이 없거나·글이 없거나·숨김이거나·받는 사람이 내가 아니면 404(구분하지 않음). 이미 읽었으면 덮어쓰지 않는다(멱등).
+     * 내가 보낸 글은 받는 사람이 내가 아니라 404 → 보낸 글이 읽음 처리될 일이 없다.
+     */
+    fun markRead(
+        memberId: MemberId,
+        rollingPaperId: Long,
+    ) {
+        val participant =
+            currentMemberResolver.find(memberId)
+                ?: throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
+        val paper =
+            rollingPaperPersistencePort.findByIdOrNull(rollingPaperId)
+                ?: throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
+        if (paper.receiverId != participant.id) {
+            throw BusinessException(
+                RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND,
+            )
+        }
+        paper.markRead()
+        rollingPaperPersistencePort.save(paper)
+    }
+
     private fun finishWrite(
         senderMemberId: MemberId,
         cohortId: CohortId,
@@ -238,13 +262,12 @@ class RollingPaperCommandService(
                 try {
                     memberQueryUseCase.getMemberById(memberId)
                 } catch (_: MemberNotFoundException) {
-                    return false
+                    null
                 }
-            return member.status != MemberStatus.WITHDRAWN && member.deletedAt == null
+            return ParticipantReachability.isReachable(member)
         }
         val externalMemberId = participant.externalMemberId ?: return false
-        val external = externalMemberPersistencePort.findById(externalMemberId) ?: return false
-        return external.deletedAt == null
+        return ParticipantReachability.isReachable(externalMemberPersistencePort.findById(externalMemberId))
     }
 
     private fun requireOpen() {

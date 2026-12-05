@@ -3,17 +3,20 @@ package core.application.rollingPaper.presentation.controller
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.presentation.response.MemberRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
-import core.application.rollingPaper.presentation.response.RollingPaperSummaryResponse
 import core.domain.member.vo.MemberId
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(name = "Rolling Paper Query", description = "롤링페이퍼 조회 API (이벤트·받는 사람 목록 구현 완료, 나머지는 명세 스텁 501)")
+@Tag(
+    name = "Rolling Paper Query",
+    description = "롤링페이퍼 조회 API (이벤트·받는 사람 목록·내 요약·받은/보낸 목록 구현 완료, 디퍼 페이지는 명세 스텁 501)",
+)
 interface RollingPaperQueryApi {
     @Operation(
         summary = "이벤트 기간·상태 조회 (비로그인 허용)",
@@ -28,15 +31,38 @@ interface RollingPaperQueryApi {
     )
     fun getEvent(): CustomResponse<RollingPaperEventResponse>
 
-    @Operation(summary = "내 롤링페이퍼 요약", description = "'내 롤링페이퍼 {n}', 받은/보낸 탭 숫자. 현재는 명세만 제공한다(501).")
+    @Operation(
+        summary = "내 롤링페이퍼 요약",
+        description = "02·홈 새 롤페 뱃지, 로그인 후 디퍼/비디퍼 홈 분기·03 멤버 검색 노출에 쓴다. 비디퍼도 조회 가능하다.",
+    )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
-            ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
         ],
     )
-    fun getMySummary(memberId: MemberId): CustomResponse<RollingPaperSummaryResponse>
+    fun getMyRollingPaper(memberId: MemberId): CustomResponse<MyRollingPaperResponse>
+
+    @Operation(
+        summary = "내가 받은 롤링페이퍼 목록",
+        description = "B3 받은 탭·07-2 상세(상세 조회 API 없이 이 카드로 그린다). 최신순. 내가 받은 글이라 PRIVATE 도 전부 보인다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(참여자 행 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMyReceived(memberId: MemberId): CustomResponse<MyReceivedRollingPapersResponse>
+
+    @Operation(
+        summary = "내가 보낸 롤링페이퍼 목록",
+        description = "B3 보낸 탭. 최신순. 읽음 여부는 노출하지 않는다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(참여자 행 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMySent(memberId: MemberId): CustomResponse<MySentRollingPapersResponse>
 
     @Operation(
         summary = "보낼 수 있는 디퍼 목록",
@@ -65,24 +91,4 @@ interface RollingPaperQueryApi {
         targetMemberId: MemberId,
         memberId: MemberId,
     ): CustomResponse<MemberRollingPapersResponse>
-
-    @Operation(summary = "내가 받은 롤링페이퍼 목록", description = "07 받은 탭. 최신순. 현재는 명세만 제공한다(501).")
-    @ApiResponses(
-        value = [
-            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
-            ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
-        ],
-    )
-    fun getMyReceived(memberId: MemberId): CustomResponse<MyReceivedRollingPapersResponse>
-
-    @Operation(summary = "내가 보낸 롤링페이퍼 목록", description = "07 보낸 탭. 최신순. 현재는 명세만 제공한다(501).")
-    @ApiResponses(
-        value = [
-            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
-            ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
-        ],
-    )
-    fun getMySent(memberId: MemberId): CustomResponse<MySentRollingPapersResponse>
 }

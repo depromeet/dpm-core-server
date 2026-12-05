@@ -18,6 +18,9 @@ interface RollingPaperMemberPersistencePort {
 
     fun findById(id: RollingPaperMemberId): RollingPaperMember?
 
+    /** 참여자 묶음 조회(상대 참여자 id 집합 → 사람 표시 조립, N+1 방지). */
+    fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember>
+
     fun findByMemberId(memberId: MemberId): RollingPaperMember?
 
     fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember?

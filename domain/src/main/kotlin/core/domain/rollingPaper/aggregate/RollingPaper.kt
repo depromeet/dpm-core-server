@@ -52,6 +52,11 @@ class RollingPaper(
     val isReply: Boolean
         get() = replyToId != null
 
+    /** 받은 사람이 상세(07-2)를 열 때 한 장 읽음 처리. 이미 읽었으면 덮어쓰지 않는다(여러 번 호출해도 결과 동일). */
+    fun markRead() {
+        if (readAt == null) readAt = Instant.now()
+    }
+
     /**
      * 보는 사람 기준 내용 공개 여부.
      * 공개글(PUBLIC)이거나 보는 사람이 작성자·수신자 **참여자**이면 내용이 보인다(viewFor 마스킹).

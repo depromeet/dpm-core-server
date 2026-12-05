@@ -135,6 +135,14 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
+    fun `내 요약·받은·보낸·읽음은 로그인만 하면(역할 없어도) 2xx 다`() {
+        mvc.perform(authenticated(myEndpoint())).andExpect(status().is2xxSuccessful)
+        mvc.perform(authenticated(myReceivedEndpoint())).andExpect(status().is2xxSuccessful)
+        mvc.perform(authenticated(mySentEndpoint())).andExpect(status().is2xxSuccessful)
+        mvc.perform(authenticated(markReadEndpoint())).andExpect(status().is2xxSuccessful)
+    }
+
+    @Test
     fun `이벤트 조회 API는 비로그인으로도 2xx 다`() {
         mvc.perform(eventEndpoint()).andExpect(status().is2xxSuccessful)
     }
@@ -165,11 +173,7 @@ class RollingPaperContractControllerTest {
             mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val stubs =
             mapOf(
-                "/v3/rolling-papers/me/summary" to "get",
                 "/v3/members/{memberId}/rolling-papers" to "get",
-                "/v3/rolling-papers/me/received" to "get",
-                "/v3/rolling-papers/me/sent" to "get",
-                "/v3/rolling-papers/me/received/read" to "patch",
                 "/v3/rolling-papers/{rollingPaperId}/reports" to "post",
             )
         stubs.forEach { (path, method) ->
@@ -204,17 +208,34 @@ class RollingPaperContractControllerTest {
         assertTrue(!recipients.isMissingNode, "받는 사람 목록 경로 없음")
         assertFalse(recipients.path("responses").has("501"), "받는 사람 목록 경로에 501 이 남아있다")
         assertTrue(recipients.path("responses").has("200"), "받는 사람 목록 경로에 200 이 없다")
+
+        // #768 신규 구현 조회 경로: 501 없이 200
+        listOf("/v3/rolling-papers/me", "/v3/rolling-papers/me/received", "/v3/rolling-papers/me/sent").forEach { path ->
+            val op = document.path("paths").path(path).path("get")
+            assertTrue(!op.isMissingNode, "조회 경로 없음: $path")
+            assertFalse(op.path("responses").has("501"), "조회 경로에 501 이 남아있다: $path")
+            assertTrue(op.path("responses").has("200"), "조회 경로에 200 이 없다: $path")
+        }
+        // 한 장 읽음 PATCH: 501 없음
+        val read = document.path("paths").path("/v3/rolling-papers/{rollingPaperId}/read").path("patch")
+        assertTrue(!read.isMissingNode, "읽음 경로 없음")
+        assertFalse(read.path("responses").has("501"), "읽음 경로에 501 이 남아있다")
     }
 
+    // 아직 스텁(501)인 경로: 디퍼 페이지(#769) 조회와 신고(#772). /me·/me/received·/me/sent·/{id}/read 는 #768 에서 구현됨.
     private fun stubEndpoints(): List<MockHttpServletRequestBuilder> =
         listOf(
-            get("/v3/rolling-papers/me/summary"),
             get("/v3/members/1/rolling-papers"),
-            get("/v3/rolling-papers/me/received"),
-            get("/v3/rolling-papers/me/sent"),
-            patch("/v3/rolling-papers/me/received/read"),
             json(post("/v3/rolling-papers/1/reports"), REPORT_BODY),
         )
+
+    private fun myEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me")
+
+    private fun myReceivedEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me/received")
+
+    private fun mySentEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me/sent")
+
+    private fun markReadEndpoint(): MockHttpServletRequestBuilder = patch("/v3/rolling-papers/1/read")
 
     private fun writeMemberEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/members/2/rolling-papers"), WRITE_BODY)
 
@@ -232,7 +253,9 @@ class RollingPaperContractControllerTest {
     private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeMemberEndpoint() + recipientsEndpoint()
 
     /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트 제외). */
-    private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> = readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint()
+    private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> =
+        readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint() +
+            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint()
 
     private fun json(
         request: MockHttpServletRequestBuilder,

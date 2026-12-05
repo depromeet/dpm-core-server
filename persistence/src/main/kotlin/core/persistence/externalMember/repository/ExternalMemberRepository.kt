@@ -18,6 +18,13 @@ class ExternalMemberRepository(
     override fun findById(id: ExternalMemberId): ExternalMember? =
         externalMemberJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
+    override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> =
+        if (ids.isEmpty()) {
+            emptyList()
+        } else {
+            externalMemberJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
+        }
+
     override fun findByProviderAndExternalId(
         provider: OAuthProvider,
         externalId: String,

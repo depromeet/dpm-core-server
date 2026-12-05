@@ -1,10 +1,16 @@
 package core.application.rollingPaper.application.service
 
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPaperItem
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPaperItem
+import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientInfo
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
@@ -22,6 +28,8 @@ class RollingPaperQueryService(
     private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
+    private val participantAssembler: RollingPaperParticipantAssembler,
+    private val memberQueryUseCase: MemberQueryUseCase,
     private val clock: Clock,
 ) {
     /**
@@ -71,6 +79,80 @@ class RollingPaperQueryService(
                 }
                 .toList()
         return RollingPaperRecipientsResponse(myTeamNumber = myTeamNumber, recipients = recipients)
+    }
+
+    /**
+     * 내 롤링페이퍼 요약(02·홈 뱃지·디퍼 홈 분기). isDeeper 는 참여자 행과 무관하게 isRecipient 로 계산한다.
+     * 참여자 행이 없으면(아직 주고받은 적 없음) 숫자는 모두 0. find 만 써서 조회가 참여자를 만들지 않는다.
+     */
+    @Transactional(readOnly = true)
+    fun getMyRollingPaper(memberId: MemberId): MyRollingPaperResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val isDeeper = recipientPersistencePort.isRecipient(memberId, cohortId)
+        val name = memberQueryUseCase.getMemberById(memberId).name
+        val participantId = currentMemberResolver.find(memberId)?.id?.value
+        val receivedCount = participantId?.let { rollingPaperPersistencePort.countReceived(it, cohortId.value) } ?: 0
+        val sentCount = participantId?.let { rollingPaperPersistencePort.countSent(it, cohortId.value) } ?: 0
+        val newCount = participantId?.let { rollingPaperPersistencePort.countNewReceived(it, cohortId.value) } ?: 0
+        return MyRollingPaperResponse(
+            isDeeper = isDeeper,
+            name = name,
+            receivedCount = receivedCount,
+            sentCount = sentCount,
+            newCount = newCount,
+        )
+    }
+
+    /**
+     * 받은 롤페 목록(B3 받은 탭, 07-2 상세). 최신순·현재 기수·숨김 제외. 내가 받은 글이라 PRIVATE 도 전부 보인다.
+     * 보낸 사람 표시는 상대 참여자 id 를 모아 조립기로 한 번에 만든다(N+1 금지).
+     * canReply = 이벤트 진행 중(OPEN) && 보낸 사람 reachable. 작성(writeReply)이 OPEN 에만 되므로 기간도 함께 본다(기간 밖이면 버튼 숨김).
+     */
+    @Transactional(readOnly = true)
+    fun getMyReceived(memberId: MemberId): MyReceivedRollingPapersResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val open = eventProperties.period.isOpenAt(clock.instant())
+        val participant = currentMemberResolver.find(memberId) ?: return MyReceivedRollingPapersResponse(emptyList())
+        val papers = rollingPaperPersistencePort.findReceived(participant.id!!.value, cohortId.value)
+        val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
+        val items =
+            papers.map { paper ->
+                val sender = senders.getValue(paper.senderId)
+                MyReceivedRollingPaperItem(
+                    rollingPaperId = paper.id!!.value,
+                    sender = sender,
+                    content = paper.content,
+                    stationery = paper.stationery,
+                    visibility = paper.visibility,
+                    isNew = paper.readAt == null,
+                    canReply = open && !sender.unknown,
+                    createdAt = requireNotNull(paper.createdAt),
+                )
+            }
+        return MyReceivedRollingPapersResponse(items)
+    }
+
+    /** 보낸 롤페 목록(B3 보낸 탭). 최신순·현재 기수·숨김 제외. 받는 사람 표시는 조립기로 한 번에. 읽음 여부는 노출하지 않는다. */
+    @Transactional(readOnly = true)
+    fun getMySent(memberId: MemberId): MySentRollingPapersResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val participant = currentMemberResolver.find(memberId) ?: return MySentRollingPapersResponse(emptyList())
+        val papers = rollingPaperPersistencePort.findSent(participant.id!!.value, cohortId.value)
+        val receivers = participantAssembler.assemble(papers.map { it.receiverId }.toSet(), cohortId, cohort)
+        val items =
+            papers.map { paper ->
+                MySentRollingPaperItem(
+                    rollingPaperId = paper.id!!.value,
+                    receiver = receivers.getValue(paper.receiverId),
+                    content = paper.content,
+                    stationery = paper.stationery,
+                    visibility = paper.visibility,
+                    createdAt = requireNotNull(paper.createdAt),
+                )
+            }
+        return MySentRollingPapersResponse(items)
     }
 
     private companion object {
