@@ -35,7 +35,12 @@ class RollingPaperReportService(
         reason: RollingPaperReportReason,
         detail: String?,
     ) {
-        validateReason(reason, detail)
+        // 사유 형식 검증(단일 규칙 RollingPaperReport.normalizeDetail 재사용). DB·참여자 확보 전에 먼저 거른다.
+        try {
+            RollingPaperReport.normalizeDetail(reason, detail)
+        } catch (_: IllegalArgumentException) {
+            throw BusinessException(RollingPaperExceptionCode.REPORT_REASON_INVALID)
+        }
 
         val paper =
             rollingPaperPersistencePort.findByIdOrNull(rollingPaperId)
@@ -65,17 +70,6 @@ class RollingPaperReportService(
             )
         } catch (_: RollingPaperReportConflictException) {
             throw BusinessException(RollingPaperExceptionCode.ALREADY_REPORTED)
-        }
-    }
-
-    private fun validateReason(
-        reason: RollingPaperReportReason,
-        detail: String?,
-    ) {
-        if (!reason.requiresDetail) return
-        val trimmed = detail?.trim()
-        if (trimmed.isNullOrEmpty() || trimmed.length > RollingPaperReport.MAX_DETAIL_LENGTH) {
-            throw BusinessException(RollingPaperExceptionCode.REPORT_REASON_INVALID)
         }
     }
 }

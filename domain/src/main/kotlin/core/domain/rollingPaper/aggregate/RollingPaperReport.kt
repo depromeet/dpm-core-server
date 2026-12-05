@@ -41,31 +41,34 @@ class RollingPaperReport(
         const val MAX_DETAIL_LENGTH = 100
 
         /**
-         * 신고 생성. 사유가 직접 입력이면 [detail] 을 trim 해 담고(비공백·[MAX_DETAIL_LENGTH] 이내), 아니면 detail 은 null 로 버린다.
-         * 사용자 대상 형식 검증(400)은 서비스에서 먼저 하고, 여기 require 는 불변 보장용 안전망이다.
+         * 신고 detail 정규화 **단일 규칙**. 사유가 직접 입력이면 trim 한 값(비공백·[MAX_DETAIL_LENGTH] 이내)을, 아니면 null 을 돌려준다.
+         * 형식 위반이면 [IllegalArgumentException]. 서비스는 이 예외를 잡아 400 으로 바꾸고(요청 거절), [create] 도 이 함수로 정규화해
+         * 같은 규칙이 두 곳으로 갈라지지 않게 한다.
          */
+        fun normalizeDetail(
+            reason: RollingPaperReportReason,
+            detail: String?,
+        ): String? {
+            if (!reason.requiresDetail) return null
+            val trimmed = detail?.trim()
+            require(!trimmed.isNullOrEmpty()) { "직접 입력 사유에는 내용이 필요합니다" }
+            require(trimmed.length <= MAX_DETAIL_LENGTH) { "직접 입력 사유는 ${MAX_DETAIL_LENGTH}자 이내여야 합니다" }
+            return trimmed
+        }
+
+        /** 신고 생성. detail 은 [normalizeDetail] 로 정규화해 담는다(ETC 만 값, 그 외 null). */
         fun create(
             rollingPaperId: RollingPaperId,
             reporterId: RollingPaperMemberId,
             reason: RollingPaperReportReason,
             detail: String?,
-        ): RollingPaperReport {
-            val normalizedDetail =
-                if (reason.requiresDetail) {
-                    val trimmed = detail?.trim()
-                    require(!trimmed.isNullOrEmpty()) { "직접 입력 사유에는 내용이 필요합니다" }
-                    require(trimmed.length <= MAX_DETAIL_LENGTH) { "직접 입력 사유는 ${MAX_DETAIL_LENGTH}자 이내여야 합니다" }
-                    trimmed
-                } else {
-                    null
-                }
-            return RollingPaperReport(
+        ): RollingPaperReport =
+            RollingPaperReport(
                 rollingPaperId = rollingPaperId,
                 reporterId = reporterId,
                 reason = reason,
-                detail = normalizedDetail,
+                detail = normalizeDetail(reason, detail),
                 createdAt = Instant.now(),
             )
-        }
     }
 }
