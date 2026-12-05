@@ -108,6 +108,10 @@ class RollingPaperReportServiceTest {
         assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
             fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "가".repeat(101))
         }
+        // 코드포인트 기준: 이모지 101개(=length 202)도 거절
+        assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
+            fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "🎄".repeat(101))
+        }
     }
 
     @Test
@@ -119,6 +123,11 @@ class RollingPaperReportServiceTest {
         val notEtc = fixture()
         notEtc.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ABUSE, "버려질 상세")
         assertThat(notEtc.reports.store.single().detail).isNull()
+
+        // 코드포인트 기준: 이모지 100개(=length 200)는 허용
+        val emoji = fixture()
+        emoji.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "🎄".repeat(100))
+        assertThat(emoji.reports.store).hasSize(1)
     }
 
     // ----------------------------------------------------------------------------

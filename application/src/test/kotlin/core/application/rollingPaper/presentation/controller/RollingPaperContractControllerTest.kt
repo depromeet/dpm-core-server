@@ -184,7 +184,7 @@ class RollingPaperContractControllerTest {
         val report = document.path("paths").path("/v3/rolling-papers/{rollingPaperId}/reports").path("post")
         assertTrue(!report.isMissingNode, "신고 경로 없음")
         assertFalse(report.path("responses").has("501"), "신고 경로에 501 이 남아있다")
-        assertTrue(report.path("responses").has("200"), "신고 경로에 200 이 없다")
+        assertTrue(report.path("responses").has("204"), "신고 경로에 204 이 없다")
         val writePaths =
             listOf(
                 "/v3/members/{memberId}/rolling-papers",

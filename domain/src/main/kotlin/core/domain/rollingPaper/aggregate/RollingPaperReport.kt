@@ -52,7 +52,9 @@ class RollingPaperReport(
             if (!reason.requiresDetail) return null
             val trimmed = detail?.trim()
             require(!trimmed.isNullOrEmpty()) { "직접 입력 사유에는 내용이 필요합니다" }
-            require(trimmed.length <= MAX_DETAIL_LENGTH) { "직접 입력 사유는 ${MAX_DETAIL_LENGTH}자 이내여야 합니다" }
+            require(trimmed.codePointCount(0, trimmed.length) <= MAX_DETAIL_LENGTH) {
+                "직접 입력 사유는 ${MAX_DETAIL_LENGTH}자 이내여야 합니다"
+            }
             return trimmed
         }
 

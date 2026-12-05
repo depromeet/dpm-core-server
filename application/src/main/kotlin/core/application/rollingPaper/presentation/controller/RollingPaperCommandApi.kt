@@ -16,7 +16,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 
 @Tag(
     name = "Rolling Paper Command",
-    description = "롤링페이퍼 작성·초대링크·읽음·신고 API (작성·초대 구현 완료, 읽음·신고는 명세 스텁 501)",
+    description = "롤링페이퍼 작성·초대링크·읽음·신고 API",
 )
 interface RollingPaperCommandApi {
     @Operation(
@@ -149,7 +149,7 @@ interface RollingPaperCommandApi {
     @ApiResponses(
         value = [
             ApiResponse(
-                responseCode = "200",
+                responseCode = "204",
                 description = "신고 접수 (data 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
