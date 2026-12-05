@@ -50,6 +50,7 @@ class RollingPaperHardDeleteMySqlIntegrationTest {
 
     @BeforeEach
     fun clean() {
+        jdbc.execute("delete from rolling_paper_reports")
         jdbc.execute("delete from rolling_papers")
         jdbc.execute("delete from rolling_paper_members")
         jdbc.execute("delete from members")
@@ -78,6 +79,10 @@ class RollingPaperHardDeleteMySqlIntegrationTest {
             "insert into rolling_papers (rolling_paper_id, sender_id, receiver_id, cohort_id, stationery, visibility, content, request_key, created_at) " +
                 "values (602, 501, 502, 19, 'HOLLY', 'PUBLIC', '보낸 글', 'rk-sent', now(6))",
         )
+        // 신고(#772): 내가 받은 글(601)에 달린 신고 + 내 참여자(501)가 한 신고는 지워지고, 그 외는 남아야 한다.
+        jdbc.update("insert into rolling_paper_reports (rolling_paper_report_id, rolling_paper_id, reporter_id, reason, created_at) values (701, 601, 502, 'ABUSE', now(6))")
+        jdbc.update("insert into rolling_paper_reports (rolling_paper_report_id, rolling_paper_id, reporter_id, reason, created_at) values (702, 999, 501, 'SPAM', now(6))")
+        jdbc.update("insert into rolling_paper_reports (rolling_paper_report_id, rolling_paper_id, reporter_id, reason, created_at) values (703, 602, 502, 'ABUSE', now(6))")
 
         TransactionTemplate(transactionManager).execute { members.hardDeleteById(MemberId(1)) }
 
@@ -88,6 +93,10 @@ class RollingPaperHardDeleteMySqlIntegrationTest {
         assertThat(count("rolling_papers", "rolling_paper_id", 602)).isOne()
         assertThat(count("rolling_paper_members", "rolling_paper_member_id", 502)).isOne()
         assertThat(count("members", "member_id", 1)).isZero()
+        // 받은 글 신고(701)·내가 한 신고(702)는 지워지고, 남의 신고(703, 남는 보낸 글 대상)는 보존된다
+        assertThat(count("rolling_paper_reports", "rolling_paper_report_id", 701)).isZero()
+        assertThat(count("rolling_paper_reports", "rolling_paper_report_id", 702)).isZero()
+        assertThat(count("rolling_paper_reports", "rolling_paper_report_id", 703)).isOne()
     }
 
     @Test

@@ -8,9 +8,11 @@ import core.application.common.exception.GlobalExceptionHandler
 import core.application.rollingPaper.application.service.RollingPaperCommandService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
+import core.application.rollingPaper.application.service.RollingPaperReportService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.security.resolver.CurrentMemberIdOrNullArgumentResolver
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.enums.RollingPaperReportReason
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import jakarta.servlet.Filter
@@ -57,9 +59,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 
 /**
  * 롤링페이퍼 API 계약 테스트.
- * - 아직 명세 스텁인 6개는 501(ROLLING_PAPER-501-01), 구현된 작성(3경로)·초대 발급·이벤트·받는 사람 목록은 501이 아니다.
+ * - 작성(3경로)·초대 발급·이벤트·받는 사람 목록·조회·읽음·신고 모두 구현됨(501 없음).
  * - 작성은 받는 사람 지정 방식에 따라 주소가 셋: 목록(members/{id}, read:member) / 초대링크(invites/{slug}, 로그인) / 답장({id}/replies, 로그인).
- * - 이벤트 조회는 비로그인(permitAll), 그 외 보호 경로는 익명 접근 불가. #770 받는 사람 목록은 역할 없으면 403(유지).
+ * - 신고(#772)는 로그인만 하면(역할 없어도) 가능(isAuthenticated). 이벤트·D1 은 비로그인, 그 외 보호 경로는 익명 접근 불가. #770 받는 사람 목록은 역할 없으면 403(유지).
  */
 @SpringJUnitConfig(RollingPaperContractControllerTest.Config::class)
 @WebAppConfiguration
@@ -78,11 +80,13 @@ class RollingPaperContractControllerTest {
 
     @Autowired lateinit var inviteService: RollingPaperInviteService
 
+    @Autowired lateinit var reportService: RollingPaperReportService
+
     private lateinit var mvc: MockMvc
 
     @BeforeEach
     fun setup() {
-        reset(commandService, inviteService)
+        reset(commandService, inviteService, reportService)
         Mockito.`when`(inviteService.createMyInvite(MemberId(1))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
@@ -93,12 +97,9 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `아직 스텁인 API는 read_member 로 501 ROLLING_PAPER-501-01 을 반환한다`() {
-        stubEndpoints().forEach { request ->
-            val result = mvc.perform(authenticated(request, "read:member")).andReturn()
-            assertTrue(result.response.status == 501, "501 이 아님: ${result.response.status}")
-            assertTrue(result.response.contentAsString.contains("ROLLING_PAPER-501-01"))
-        }
+    fun `신고는 로그인만 하면(역할 없어도) 2xx 이며 report 를 호출한다`() {
+        mvc.perform(authenticated(reportEndpoint())).andExpect(status().is2xxSuccessful)
+        verify(reportService).report(MemberId(1), 1, RollingPaperReportReason.SPAM, null)
     }
 
     @Test
@@ -161,7 +162,7 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `현재 기수 역할이 없으면 read_member 경로(목록 작성·받는 사람 목록·스텁)는 403 이다`() {
+    fun `현재 기수 역할이 없으면 read_member 경로(목록 작성·받는 사람 목록·04)는 403 이다`() {
         readMemberEndpoints().forEach { request ->
             mvc.perform(authenticated(request)).andExpect(status().isForbidden)
         }
@@ -176,22 +177,14 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `OpenAPI에 스텁 6경로는 501, 작성 3경로·초대 발급·이벤트·받는 사람 목록 경로는 501 없이 선언한다`() {
+    fun `OpenAPI에 작성 3경로·초대 발급·이벤트·받는 사람 목록·신고 경로는 501 없이 선언한다`() {
         val document =
             mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
-        val stubs =
-            mapOf(
-                "/v3/rolling-papers/{rollingPaperId}/reports" to "post",
-            )
-        stubs.forEach { (path, method) ->
-            val operation = document.path("paths").path(path).path(method)
-            assertTrue(!operation.isMissingNode, "경로 없음: $method $path")
-            assertTrue(operation.path("responses").has("501"), "501 응답 없음: $path")
-            assertTrue(
-                operation.path("responses").path("501").path("description").asText().contains("ROLLING_PAPER-501-01"),
-                "501 설명에 코드 없음: $path",
-            )
-        }
+        // 신고(#772): 더 이상 스텁 아님 → 501 없이 200
+        val report = document.path("paths").path("/v3/rolling-papers/{rollingPaperId}/reports").path("post")
+        assertTrue(!report.isMissingNode, "신고 경로 없음")
+        assertFalse(report.path("responses").has("501"), "신고 경로에 501 이 남아있다")
+        assertTrue(report.path("responses").has("200"), "신고 경로에 200 이 없다")
         val writePaths =
             listOf(
                 "/v3/members/{memberId}/rolling-papers",
@@ -236,11 +229,7 @@ class RollingPaperContractControllerTest {
         assertFalse(read.path("responses").has("501"), "읽음 경로에 501 이 남아있다")
     }
 
-    // 아직 스텁(501)인 경로: 신고(#772)만. 친구 페이지(04)는 #769 에서 구현됨.
-    private fun stubEndpoints(): List<MockHttpServletRequestBuilder> =
-        listOf(
-            json(post("/v3/rolling-papers/1/reports"), REPORT_BODY),
-        )
+    private fun reportEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/1/reports"), REPORT_BODY)
 
     private fun memberPageEndpoint(): MockHttpServletRequestBuilder = get("/v3/members/2/rolling-papers")
 
@@ -268,13 +257,13 @@ class RollingPaperContractControllerTest {
 
     private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/recipients")
 
-    /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. */
-    private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeMemberEndpoint() + recipientsEndpoint() + memberPageEndpoint()
+    /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. 신고는 isAuthenticated 라 여기 없음. */
+    private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = listOf(writeMemberEndpoint(), recipientsEndpoint(), memberPageEndpoint())
 
     /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트·D1 제외). */
     private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> =
         readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint() +
-            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint() + invitePageEndpoint()
+            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint() + invitePageEndpoint() + reportEndpoint()
 
     private fun json(
         request: MockHttpServletRequestBuilder,
@@ -315,6 +304,9 @@ class RollingPaperContractControllerTest {
 
         @Bean
         fun rollingPaperInviteService(): RollingPaperInviteService = mock(RollingPaperInviteService::class.java)
+
+        @Bean
+        fun rollingPaperReportService(): RollingPaperReportService = mock(RollingPaperReportService::class.java)
 
         @Bean
         fun rollingPaperQueryService(): RollingPaperQueryService = mock(RollingPaperQueryService::class.java)
