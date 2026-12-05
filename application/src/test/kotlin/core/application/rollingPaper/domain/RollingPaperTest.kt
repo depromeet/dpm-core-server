@@ -31,16 +31,24 @@ class RollingPaperTest {
     }
 
     @Test
-    fun `공개글은 누구에게나 보이고 비공개글은 보낸·받는 참여자에게만 보인다`() {
+    fun `마스킹 7종 - 관계 3종 x 공개 2종 + 보는 사람 참여자 없음`() {
         val other = RollingPaperMemberId(3)
-
         val public = paper(visibility = RollingPaperVisibility.PUBLIC)
+        val private = paper(visibility = RollingPaperVisibility.PRIVATE)
+
+        // PUBLIC: 받은 사람·보낸 사람·제3자 모두 보인다
+        assertThat(public.isContentVisibleTo(receiver)).isTrue()
+        assertThat(public.isContentVisibleTo(sender)).isTrue()
         assertThat(public.isContentVisibleTo(other)).isTrue()
 
-        val private = paper(visibility = RollingPaperVisibility.PRIVATE)
-        assertThat(private.isContentVisibleTo(sender)).isTrue()
+        // PRIVATE: 받은 사람·보낸 사람만 보이고 제3자는 가려진다
         assertThat(private.isContentVisibleTo(receiver)).isTrue()
+        assertThat(private.isContentVisibleTo(sender)).isTrue()
         assertThat(private.isContentVisibleTo(other)).isFalse()
+
+        // 보는 사람 참여자 행이 없으면(null) 제3자로 보고 PUBLIC 만 공개
+        assertThat(public.isContentVisibleTo(null)).isTrue()
+        assertThat(private.isContentVisibleTo(null)).isFalse()
     }
 
     private fun paper(

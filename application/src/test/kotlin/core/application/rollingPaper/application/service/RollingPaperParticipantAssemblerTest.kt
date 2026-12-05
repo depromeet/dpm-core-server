@@ -108,6 +108,22 @@ class RollingPaperParticipantAssemblerTest {
         assertThat(assembler.assemble(emptySet(), cohortId, 19)).isEmpty()
     }
 
+    @Test
+    fun `같은 디퍼를 참여자 경로와 회원 경로로 조립하면 결과가 같다`() {
+        val assembler =
+            RollingPaperParticipantAssembler(
+                FakeMemberPort(listOf(memberParticipant(1, 10))),
+                FakeMemberQuery(listOf(member(10, part = MemberPart.SERVER))),
+                FakeExternalPort(emptyList()),
+                FakeRecipientPort(mapOf(10L to 3)),
+            )
+
+        val viaParticipant = assembler.assemble(setOf(RollingPaperMemberId(1)), cohortId, 19).getValue(RollingPaperMemberId(1))
+        val viaMember = assembler.assembleByMemberIds(setOf(10L), cohortId, 19).getValue(10L)
+
+        assertThat(viaParticipant).isEqualTo(viaMember)
+    }
+
     private fun memberParticipant(
         pid: Long,
         memberId: Long,

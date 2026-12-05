@@ -3,6 +3,8 @@ package core.it.rollingPaper
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
+import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
@@ -38,6 +40,8 @@ class RollingPaperMyQueryMySqlIntegrationTest {
     @Autowired lateinit var recipients: RollingPaperRecipientPersistencePort
 
     @Autowired lateinit var externals: ExternalMemberPersistencePort
+
+    @Autowired lateinit var profileCards: MemberProfileCardPersistencePort
 
     private val current = 9001L
     private val old = 9000L
@@ -106,6 +110,20 @@ class RollingPaperMyQueryMySqlIntegrationTest {
         assertThat(result.containsKey(3)).isTrue() // 팀 미배정 디퍼도 디퍼
         assertThat(result[3]).isNull()
         assertThat(result.containsKey(4)).isFalse() // 비디퍼는 키 없음
+    }
+
+    @Test
+    fun `04 owner 의 팀·파트는 776 프로필 카드와 같다`() {
+        member(2) // part=SERVER
+        deeper(2, teamNumber = 3)
+
+        val profileCard = profileCards.findCurrentCohortProfile(MemberId(2), CohortId(current))!!
+        val ownerTeam = recipients.findDeeperTeamNumbers(setOf(2), CohortId(current))
+
+        // owner(조립기)·#776 모두 같은 공용 조건(currentCohortActiveMemberCondition·팀 서브쿼리)을 쓰므로 팀·파트가 같다.
+        assertThat(ownerTeam[2]).isEqualTo(profileCard.teamNumber)
+        assertThat(profileCard.teamNumber).isEqualTo(3)
+        assertThat(profileCard.part?.name).isEqualTo("SERVER")
     }
 
     @Test

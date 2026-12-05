@@ -9,6 +9,7 @@ import core.application.rollingPaper.application.service.RollingPaperCommandServ
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
+import core.application.security.resolver.CurrentMemberIdOrNullArgumentResolver
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
@@ -143,6 +144,13 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
+    fun `친구 페이지·초대장 경로 권한(04 read_member·D3 로그인·D1 비로그인)`() {
+        mvc.perform(authenticated(memberPageEndpoint(), "read:member")).andExpect(status().is2xxSuccessful) // 04
+        mvc.perform(authenticated(invitePageEndpoint())).andExpect(status().is2xxSuccessful) // D3(역할 없어도 로그인이면)
+        mvc.perform(invitePreviewEndpoint()).andExpect(status().is2xxSuccessful) // D1(비로그인)
+    }
+
+    @Test
     fun `이벤트 조회 API는 비로그인으로도 2xx 다`() {
         mvc.perform(eventEndpoint()).andExpect(status().is2xxSuccessful)
     }
@@ -173,7 +181,6 @@ class RollingPaperContractControllerTest {
             mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val stubs =
             mapOf(
-                "/v3/members/{memberId}/rolling-papers" to "get",
                 "/v3/rolling-papers/{rollingPaperId}/reports" to "post",
             )
         stubs.forEach { (path, method) ->
@@ -209,8 +216,15 @@ class RollingPaperContractControllerTest {
         assertFalse(recipients.path("responses").has("501"), "받는 사람 목록 경로에 501 이 남아있다")
         assertTrue(recipients.path("responses").has("200"), "받는 사람 목록 경로에 200 이 없다")
 
-        // #768 신규 구현 조회 경로: 501 없이 200
-        listOf("/v3/rolling-papers/me", "/v3/rolling-papers/me/received", "/v3/rolling-papers/me/sent").forEach { path ->
+        // #768·#769 신규 구현 조회 경로: 501 없이 200
+        listOf(
+            "/v3/rolling-papers/me",
+            "/v3/rolling-papers/me/received",
+            "/v3/rolling-papers/me/sent",
+            "/v3/members/{memberId}/rolling-papers",
+            "/v3/rolling-papers/invites/{slug}/rolling-papers",
+            "/v3/rolling-papers/invites/{slug}",
+        ).forEach { path ->
             val op = document.path("paths").path(path).path("get")
             assertTrue(!op.isMissingNode, "조회 경로 없음: $path")
             assertFalse(op.path("responses").has("501"), "조회 경로에 501 이 남아있다: $path")
@@ -222,12 +236,17 @@ class RollingPaperContractControllerTest {
         assertFalse(read.path("responses").has("501"), "읽음 경로에 501 이 남아있다")
     }
 
-    // 아직 스텁(501)인 경로: 디퍼 페이지(#769) 조회와 신고(#772). /me·/me/received·/me/sent·/{id}/read 는 #768 에서 구현됨.
+    // 아직 스텁(501)인 경로: 신고(#772)만. 친구 페이지(04)는 #769 에서 구현됨.
     private fun stubEndpoints(): List<MockHttpServletRequestBuilder> =
         listOf(
-            get("/v3/members/1/rolling-papers"),
             json(post("/v3/rolling-papers/1/reports"), REPORT_BODY),
         )
+
+    private fun memberPageEndpoint(): MockHttpServletRequestBuilder = get("/v3/members/2/rolling-papers")
+
+    private fun invitePageEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers")
+
+    private fun invitePreviewEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8")
 
     private fun myEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me")
 
@@ -250,12 +269,12 @@ class RollingPaperContractControllerTest {
     private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/recipients")
 
     /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. */
-    private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeMemberEndpoint() + recipientsEndpoint()
+    private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeMemberEndpoint() + recipientsEndpoint() + memberPageEndpoint()
 
-    /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트 제외). */
+    /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트·D1 제외). */
     private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> =
         readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint() +
-            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint()
+            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint() + invitePageEndpoint()
 
     private fun json(
         request: MockHttpServletRequestBuilder,
@@ -302,6 +321,7 @@ class RollingPaperContractControllerTest {
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())
+            resolvers.add(CurrentMemberIdOrNullArgumentResolver())
         }
 
         @Bean

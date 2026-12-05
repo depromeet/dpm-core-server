@@ -58,10 +58,11 @@ class RollingPaper(
     }
 
     /**
-     * 보는 사람 기준 내용 공개 여부.
-     * 공개글(PUBLIC)이거나 보는 사람이 작성자·수신자 **참여자**이면 내용이 보인다(viewFor 마스킹).
+     * 보는 사람 기준 내용 공개 여부(viewFor 마스킹).
+     * 공개글(PUBLIC)이거나 보는 사람이 작성자·수신자 **참여자**이면 보인다.
+     * [viewerId] 가 null(참여자 행이 없는 비로그인·미참여자)이면 제3자로 보고 PUBLIC 만 공개한다.
      */
-    fun isContentVisibleTo(viewerId: RollingPaperMemberId): Boolean =
+    fun isContentVisibleTo(viewerId: RollingPaperMemberId?): Boolean =
         visibility == RollingPaperVisibility.PUBLIC || viewerId == senderId || viewerId == receiverId
 
     override fun equals(other: Any?): Boolean {
