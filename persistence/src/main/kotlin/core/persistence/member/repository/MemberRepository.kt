@@ -922,6 +922,21 @@ class MemberRepository(
         dsl.deleteFrom(REFRESH_TOKENS)
             .where(field(name("member_id"), Long::class.java).eq(value))
             .execute()
+        // 롤링페이퍼(#782): 참여자 행이 있으면 '받은' 롤페를 지우고(보낸 롤페는 남겨 작성자를 '알 수 없는 디퍼'로 익명화),
+        // 참여자 행 자체를 지운다. 참여자 행이 없는 회원은 아무것도 지우지 않고 통과한다.
+        val rollingPaperMemberId =
+            dsl.select(field(name("rolling_paper_member_id"), Long::class.java))
+                .from(DSL.table("rolling_paper_members"))
+                .where(field(name("member_id"), Long::class.java).eq(value))
+                .fetchOne(field(name("rolling_paper_member_id"), Long::class.java))
+        if (rollingPaperMemberId != null) {
+            dsl.deleteFrom(DSL.table("rolling_papers"))
+                .where(field(name("receiver_id"), Long::class.java).eq(rollingPaperMemberId))
+                .execute()
+            dsl.deleteFrom(DSL.table("rolling_paper_members"))
+                .where(field(name("rolling_paper_member_id"), Long::class.java).eq(rollingPaperMemberId))
+                .execute()
+        }
         dsl.deleteFrom(MEMBERS)
             .where(MEMBERS.MEMBER_ID.eq(value))
             .execute()

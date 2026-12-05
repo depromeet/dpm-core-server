@@ -1,30 +1,31 @@
 package core.domain.rollingPaper.aggregate
 
 import core.domain.cohort.vo.CohortId
-import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.port.inbound.command.RollingPaperWriteCommand
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import java.time.Instant
 
 /**
  * 롤링페이퍼(RollingPaper) 도메인 모델.
  *
- * 디퍼가 다른 디퍼에게 보낸 한 장의 메시지를 나타낸다.
+ * 한 장의 메시지를 나타낸다. 보낸/받는 사람은 회원 id 가 아니라 **참여자 id**([RollingPaperMemberId])다
+ * (회원·외부인 모두 참여자 1행을 가진다 — [RollingPaperMember] 참고).
  * - 같은 사람에게 여러 장 작성할 수 있다(발신자-수신자 UNIQUE 없음).
  * - 수정·삭제 API 는 없다. [deletedAt] 은 운영진이 신고된 글을 숨길 때만 쓰며 조회는 `deletedAt IS NULL` 을 건다.
- * - [isReply] 는 작성 시점에 서버가 판정해 저장한다([write] 참고).
+ * - 답장은 추론하지 않고 원본 글([replyToId])을 명시해 표현한다. [isReply] 는 그 유무로 계산한다.
  */
 class RollingPaper(
     val id: RollingPaperId? = null,
-    val senderId: MemberId,
-    val receiverId: MemberId,
+    val senderId: RollingPaperMemberId,
+    val receiverId: RollingPaperMemberId,
     val cohortId: CohortId,
     val stationery: RollingPaperStationery,
     val visibility: RollingPaperVisibility,
     val content: String,
-    val isReply: Boolean,
+    val replyToId: RollingPaperId? = null,
     val requestKey: String,
     readAt: Instant? = null,
     createdAt: Instant? = null,
@@ -43,11 +44,19 @@ class RollingPaper(
     var deletedAt: Instant? = deletedAt
         private set
 
+    init {
+        require(senderId != receiverId) { "본인에게는 작성할 수 없습니다. participantId=$senderId" }
+    }
+
+    /** 답장 여부. 원본 글 참조([replyToId])가 있으면 답장이다. */
+    val isReply: Boolean
+        get() = replyToId != null
+
     /**
      * 보는 사람 기준 내용 공개 여부.
-     * 공개글(PUBLIC)이거나 보는 사람이 작성자·수신자이면 내용이 보인다(viewFor 마스킹).
+     * 공개글(PUBLIC)이거나 보는 사람이 작성자·수신자 **참여자**이면 내용이 보인다(viewFor 마스킹).
      */
-    fun isContentVisibleTo(viewerId: MemberId): Boolean =
+    fun isContentVisibleTo(viewerId: RollingPaperMemberId): Boolean =
         visibility == RollingPaperVisibility.PUBLIC || viewerId == senderId || viewerId == receiverId
 
     override fun equals(other: Any?): Boolean {
@@ -60,20 +69,17 @@ class RollingPaper(
     override fun hashCode(): Int = id?.hashCode() ?: 0
 
     override fun toString(): String =
-        "RollingPaper(id=$id, senderId=$senderId, receiverId=$receiverId, isReply=$isReply)"
+        "RollingPaper(id=$id, senderId=$senderId, receiverId=$receiverId, replyToId=$replyToId)"
 
     companion object {
         /** rolling_papers.content 컬럼 길이(코드포인트 기준). 컬럼과 묶여 있어 설정값이 아닌 도메인 상수로 둔다. */
         const val MAX_CONTENT_LENGTH = 200
 
         /**
-         * 작성. [latestBetween] 은 두 사람 사이(양방향) 가장 최근 1건이며, 그게 '받는 사람 → 보내는 사람'이면
-         * 이번 글을 답장으로 판정한다. 내용 길이·형식 검증은 서비스에서 [MAX_CONTENT_LENGTH] 로 수행한다.
+         * 작성. 답장이면 [RollingPaperWriteCommand.replyToId] 에 원본 글 id 가 들어 있다(판정은 호출 측에서 끝낸다).
+         * 내용 길이·형식 검증은 서비스에서 [MAX_CONTENT_LENGTH] 로 수행한다.
          */
-        fun write(
-            command: RollingPaperWriteCommand,
-            latestBetween: RollingPaper?,
-        ): RollingPaper =
+        fun create(command: RollingPaperWriteCommand): RollingPaper =
             RollingPaper(
                 senderId = command.senderId,
                 receiverId = command.receiverId,
@@ -81,17 +87,9 @@ class RollingPaper(
                 stationery = command.stationery,
                 visibility = command.visibility,
                 content = command.content,
-                isReply = isReplyTo(command, latestBetween),
+                replyToId = command.replyToId,
                 requestKey = command.requestKey,
                 createdAt = Instant.now(),
             )
-
-        private fun isReplyTo(
-            command: RollingPaperWriteCommand,
-            latestBetween: RollingPaper?,
-        ): Boolean =
-            latestBetween != null &&
-                latestBetween.senderId == command.receiverId &&
-                latestBetween.receiverId == command.senderId
     }
 }

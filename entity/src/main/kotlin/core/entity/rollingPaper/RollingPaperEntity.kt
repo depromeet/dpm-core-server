@@ -1,11 +1,11 @@
 package core.entity.rollingPaper
 
 import core.domain.cohort.vo.CohortId
-import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
@@ -20,13 +20,13 @@ import java.time.Instant
 @Table(
     name = "rolling_papers",
     // 마이그레이션 SQL 과 동일하게 선언한다. 운영은 SQL 이 소스이고, 통합 테스트(ddl-auto=create)에서 이 선언으로 제약이 재현된다.
+    // sender_id·receiver_id 는 rolling_paper_members.rolling_paper_member_id(참여자 id)다. 물리 FK 는 없다(레포 관례).
     uniqueConstraints = [
         UniqueConstraint(name = "uk_rolling_papers_sender_request", columnNames = ["sender_id", "request_key"]),
     ],
     indexes = [
         Index(name = "idx_rolling_papers_receiver", columnList = "receiver_id, created_at"),
         Index(name = "idx_rolling_papers_sender", columnList = "sender_id, created_at"),
-        Index(name = "idx_rolling_papers_reply", columnList = "sender_id, receiver_id, created_at"),
     ],
 )
 class RollingPaperEntity(
@@ -46,8 +46,8 @@ class RollingPaperEntity(
     val visibility: String,
     @Column(nullable = false, length = 200)
     val content: String,
-    @Column(name = "is_reply", nullable = false)
-    val isReply: Boolean,
+    @Column(name = "reply_to_id", nullable = true)
+    val replyToId: Long? = null,
     @Column(name = "request_key", nullable = false, length = 36)
     val requestKey: String,
     @Column(name = "read_at", nullable = true)
@@ -62,13 +62,13 @@ class RollingPaperEntity(
     fun toDomain(): RollingPaper =
         RollingPaper(
             id = RollingPaperId(this.id),
-            senderId = MemberId(this.senderId),
-            receiverId = MemberId(this.receiverId),
+            senderId = RollingPaperMemberId(this.senderId),
+            receiverId = RollingPaperMemberId(this.receiverId),
             cohortId = CohortId(this.cohortId),
             stationery = RollingPaperStationery.valueOf(this.stationery),
             visibility = RollingPaperVisibility.valueOf(this.visibility),
             content = this.content,
-            isReply = this.isReply,
+            replyToId = this.replyToId?.let { RollingPaperId(it) },
             requestKey = this.requestKey,
             readAt = this.readAt,
             createdAt = this.createdAt,
@@ -86,7 +86,7 @@ class RollingPaperEntity(
                 stationery = domainModel.stationery.name,
                 visibility = domainModel.visibility.name,
                 content = domainModel.content,
-                isReply = domainModel.isReply,
+                replyToId = domainModel.replyToId?.value,
                 requestKey = domainModel.requestKey,
                 readAt = domainModel.readAt,
                 createdAt = domainModel.createdAt,

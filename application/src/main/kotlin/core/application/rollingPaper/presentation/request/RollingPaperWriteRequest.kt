@@ -6,10 +6,12 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 
+/**
+ * 롤링페이퍼 작성 요청(세 경로 공통). 받는 사람은 주소로 지정한다
+ * (memberId=03 목록 / slug=초대링크 / rollingPaperId=07 받은 글 답장).
+ */
 @Schema(description = "롤링페이퍼 작성 요청")
 data class RollingPaperWriteRequest(
-    @field:Schema(description = "받는 디퍼의 memberId")
-    val receiverId: Long,
     @field:Schema(description = "편지지")
     val stationery: RollingPaperStationery,
     @field:Schema(description = "내용(최대 200자)")

@@ -16,13 +16,14 @@ import io.swagger.v3.oas.annotations.tags.Tag
 @Tag(name = "Rolling Paper Query", description = "롤링페이퍼 조회 API (이벤트·받는 사람 목록 구현 완료, 나머지는 명세 스텁 501)")
 interface RollingPaperQueryApi {
     @Operation(
-        summary = "이벤트 기간·상태 조회",
-        description = "홈 배너·작성 버튼 노출 판단용. status 는 저장하지 않고 요청 시점 서버 시각으로 계산한다([start, end)).",
+        summary = "이벤트 기간·상태 조회 (비로그인 허용)",
+        description =
+            "홈 배너·작성 버튼 노출 판단용. 외부인 비로그인 홈(이벤트 메인)이 토큰 없이 쓰므로 인증이 필요 없다(회원 정보 없음). " +
+                "status 는 저장하지 않고 요청 시점 서버 시각으로 계산한다([start, end)).",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
-            ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
         ],
     )
     fun getEvent(): CustomResponse<RollingPaperEventResponse>

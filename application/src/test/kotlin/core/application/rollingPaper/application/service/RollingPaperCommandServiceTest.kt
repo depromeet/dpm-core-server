@@ -8,18 +8,25 @@ import core.application.support.MutableClock
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
+import core.domain.externalMember.aggregate.ExternalMember
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.aggregate.Member
 import core.domain.member.enums.MemberStatus
+import core.domain.member.enums.OAuthProvider
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
+import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.event.RollingPaperWrittenEvent
+import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -29,144 +36,250 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+/**
+ * 작성 세 경로(목록·초대링크·답장)와 참여자 확보/중복/충돌을 Fake 포트 + 실제 서비스로 검증한다.
+ * slug 는 소문자+숫자 16자 형식만 유효하다.
+ */
 class RollingPaperCommandServiceTest {
     private val cohort = 19L
     private val start = Instant.parse("2026-12-20T00:00:00Z")
     private val end = Instant.parse("2026-12-26T00:00:00Z")
     private val open = Instant.parse("2026-12-22T00:00:00Z")
+    private val validSlug = "a1b2c3d4e5f6g7h8"
 
-    // --- 정상 경로 ---
+    // --- 회원 경로(03 목록) ---
 
     @Test
-    fun `정상 작성은 저장하고 이벤트를 발행하며 첫 글은 답장이 아니다`() {
-        val (service, publisher) = fixture(now = open)
+    fun `목록 경로 정상 작성은 저장하고 참여자 2명을 만들고 이벤트를 발행하며 답장이 아니다`() {
+        val f = fixture(now = open)
 
-        val id = service.writeDefault()
+        val id = f.service.writeToMember(sender = 1, target = 2)
 
         assertThat(id).isGreaterThan(0)
-        assertThat(publisher.events).hasSize(1)
-        val event = publisher.events.single() as RollingPaperWrittenEvent
-        assertThat(event.isReply).isFalse()
-        assertThat(event.receiverId).isEqualTo(MemberId(2))
+        assertThat(f.members.store).hasSize(2) // 보낸·받는 참여자 생성
+        val event = f.publisher.events.single() as RollingPaperWrittenEvent
+        assertThat(event.senderMemberId).isEqualTo(1L)
+        assertThat(event.receiverMemberId).isEqualTo(2L)
+        assertThat(event.replyToId).isNull()
+        assertThat(event.senderName).isEqualTo("member-1")
         assertThat(event.cohortId).isEqualTo(CohortId(cohort))
     }
 
-    // --- 이벤트 기간 경계 ---
+    @Test
+    fun `목록 경로에서 작성자가 현재 기수 디퍼가 아니면 403 이다`() {
+        val f = fixture(now = open, rolesInCohort = setOf(2L)) // 1 은 역할 없음
+        assertCode(RollingPaperExceptionCode.NOT_CURRENT_COHORT_DEEPER) { f.service.writeToMember(sender = 1, target = 2) }
+    }
+
+    @Test
+    fun `목록 경로에서 받는 사람이 현재 기수 대상이 아니면 404 다`() {
+        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { fixture(now = open).service.writeToMember(sender = 1, target = 3) }
+
+        val withdrawn =
+            fixture(now = open, members = mapOf(MemberId(1) to member(1), MemberId(2) to member(2, status = MemberStatus.WITHDRAWN)))
+        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { withdrawn.service.writeToMember(sender = 1, target = 2) }
+    }
+
+    @Test
+    fun `목록 경로에서 본인에게는 작성할 수 없다`() {
+        assertCode(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED) { fixture(now = open).service.writeToMember(sender = 1, target = 1) }
+    }
+
+    // --- 초대링크 경로 ---
+
+    @Test
+    fun `초대링크 경로는 비디퍼 작성자도 slug 주인에게 쓸 수 있다`() {
+        // 아무도 디퍼 아님(rolesInCohort 비움). 주인(회원 9)은 존재하는 ACTIVE 회원.
+        val f = fixture(now = open, members = mapOf(MemberId(1) to member(1), MemberId(9) to member(9)), rolesInCohort = emptySet())
+        f.members.seedMember(memberId = 9, slug = validSlug) // 주인(회원 9)
+
+        val id = f.service.writeViaInvite(sender = 1, slug = validSlug)
+
+        assertThat(id).isGreaterThan(0)
+        val event = f.publisher.events.single() as RollingPaperWrittenEvent
+        assertThat(event.senderMemberId).isEqualTo(1L)
+        assertThat(event.receiverMemberId).isEqualTo(9L)
+    }
+
+    @Test
+    fun `초대링크 형식 오류나 없는 slug 는 404 다`() {
+        assertCode(RollingPaperExceptionCode.INVITE_NOT_FOUND) { fixture(now = open).service.writeViaInvite(sender = 1, slug = "BAD-SLUG") }
+        assertCode(RollingPaperExceptionCode.INVITE_NOT_FOUND) { fixture(now = open).service.writeViaInvite(sender = 1, slug = validSlug) }
+    }
+
+    @Test
+    fun `초대링크 주인이 탈퇴·삭제면 404, PENDING 비디퍼면 받을 수 있다`() {
+        val withdrawn = fixture(now = open, members = mapOf(MemberId(1) to member(1), MemberId(9) to member(9, status = MemberStatus.WITHDRAWN)))
+        withdrawn.members.seedMember(memberId = 9, slug = validSlug)
+        assertCode(RollingPaperExceptionCode.INVITE_NOT_FOUND) { withdrawn.service.writeViaInvite(sender = 1, slug = validSlug) }
+
+        val pending = fixture(now = open, members = mapOf(MemberId(1) to member(1), MemberId(9) to member(9, status = MemberStatus.PENDING)))
+        pending.members.seedMember(memberId = 9, slug = validSlug)
+        assertThat(pending.service.writeViaInvite(sender = 1, slug = validSlug)).isGreaterThan(0)
+    }
+
+    @Test
+    fun `초대링크 주인이 본인이면 403 이다`() {
+        val f = fixture(now = open)
+        f.members.seedMember(memberId = 1, slug = validSlug)
+        assertCode(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED) { f.service.writeViaInvite(sender = 1, slug = validSlug) }
+    }
+
+    // --- 답장 경로 ---
+
+    @Test
+    fun `답장은 원본을 보낸 참여자에게 가고 replyToId 를 싣는다`() {
+        val f = fixture(now = open)
+        val originalId = f.service.writeToMember(sender = 1, target = 2) // 1 → 2
+        f.publisher.events.clear()
+
+        val replyId = f.service.writeReply(sender = 2, rollingPaperId = originalId) // 2 가 받은 글에 답장 → 1 에게
+
+        assertThat(replyId).isGreaterThan(0)
+        val event = f.publisher.events.single() as RollingPaperWrittenEvent
+        assertThat(event.senderMemberId).isEqualTo(2L)
+        assertThat(event.receiverMemberId).isEqualTo(1L)
+        assertThat(event.replyToId).isEqualTo(originalId)
+    }
+
+    @Test
+    fun `받은 적이 없거나 남이 받은 글이나 이전 기수 글에는 답장할 수 없다`() {
+        // 받은 적 없음(참여자 행 없음)
+        assertCode(RollingPaperExceptionCode.CANNOT_REPLY) { fixture(now = open).service.writeReply(sender = 5, rollingPaperId = 999) }
+
+        // 남이 받은 글: 1→2 글에 3 이 답장(3 은 참여자 있지만 수신자가 아님)
+        val other = fixture(now = open)
+        val originalId = other.service.writeToMember(sender = 1, target = 2)
+        other.members.seedMember(memberId = 3, slug = "z9z9z9z9z9z9z9z9") // 3 참여자 확보
+        assertCode(RollingPaperExceptionCode.CANNOT_REPLY) { other.service.writeReply(sender = 3, rollingPaperId = originalId) }
+
+        // 이전 기수 글: 2 가 받았지만 cohort 가 다른 글
+        val oldCohort = fixture(now = open)
+        val p2 = oldCohort.members.seedMember(memberId = 2, slug = "m2m2m2m2m2m2m2m2")
+        val p1 = oldCohort.members.seedMember(memberId = 1, slug = "m1m1m1m1m1m1m1m1")
+        oldCohort.papers.seed(
+            RollingPaper(
+                id = RollingPaperId(777),
+                senderId = p1.id!!,
+                receiverId = p2.id!!,
+                cohortId = CohortId(cohort - 1),
+                stationery = RollingPaperStationery.HOLLY,
+                visibility = RollingPaperVisibility.PUBLIC,
+                content = "작년",
+                requestKey = "old",
+                createdAt = open,
+            ),
+        )
+        assertCode(RollingPaperExceptionCode.CANNOT_REPLY) { oldCohort.service.writeReply(sender = 2, rollingPaperId = 777) }
+    }
+
+    @Test
+    fun `원본 보낸 사람이 탈퇴했으면 답장할 수 없다`() {
+        // 보낸 사람(1)이 탈퇴 상태. 2 가 1에게서 받은 글에 답장하려 하면 1이 로그인해 못 보므로 막는다.
+        val f = fixture(now = open, members = mapOf(MemberId(1) to member(1, status = MemberStatus.WITHDRAWN), MemberId(2) to member(2)))
+        val p1 = f.members.seedMember(memberId = 1, slug = "w1w1w1w1w1w1w1w1")
+        val p2 = f.members.seedMember(memberId = 2, slug = "w2w2w2w2w2w2w2w2")
+        f.papers.seed(
+            RollingPaper(
+                id = RollingPaperId(888),
+                senderId = p1.id!!,
+                receiverId = p2.id!!,
+                cohortId = CohortId(cohort),
+                stationery = RollingPaperStationery.HOLLY,
+                visibility = RollingPaperVisibility.PUBLIC,
+                content = "안녕",
+                requestKey = "orig",
+                createdAt = open,
+            ),
+        )
+        assertCode(RollingPaperExceptionCode.CANNOT_REPLY) { f.service.writeReply(sender = 2, rollingPaperId = 888) }
+    }
+
+    // --- 기간·내용 ---
 
     @Test
     fun `이벤트 기간 경계는 시작 전과 종료 시각은 막고 시작 시각과 종료 직전은 허용한다`() {
-        assertCode(RollingPaperExceptionCode.EVENT_NOT_OPEN) { fixture(now = start.minusNanos(1)).first.writeDefault() }
-        assertCode(RollingPaperExceptionCode.EVENT_NOT_OPEN) { fixture(now = end).first.writeDefault() }
-
-        assertThat(fixture(now = start).first.writeDefault()).isGreaterThan(0)
-        assertThat(fixture(now = end.minusNanos(1)).first.writeDefault()).isGreaterThan(0)
+        assertCode(RollingPaperExceptionCode.EVENT_NOT_OPEN) { fixture(now = start.minusNanos(1)).service.writeToMember(sender = 1, target = 2) }
+        assertCode(RollingPaperExceptionCode.EVENT_NOT_OPEN) { fixture(now = end).service.writeToMember(sender = 1, target = 2) }
+        assertThat(fixture(now = start).service.writeToMember(sender = 1, target = 2)).isGreaterThan(0)
+        assertThat(fixture(now = end.minusNanos(1)).service.writeToMember(sender = 1, target = 2)).isGreaterThan(0)
     }
-
-    // --- 내용 ---
 
     @Test
     fun `내용은 공백만이면 막고 200 코드포인트 초과면 막는다(이모지 포함)`() {
-        assertCode(RollingPaperExceptionCode.CONTENT_REQUIRED) { fixture(now = open).first.writeDefault(content = "   ") }
-
-        // 이모지는 UTF-16 길이 2지만 코드포인트 1로 세므로 200개까지 허용된다.
-        assertThat(fixture(now = open).first.writeDefault(content = "🎄".repeat(200))).isGreaterThan(0)
-        assertCode(RollingPaperExceptionCode.CONTENT_TOO_LONG) {
-            fixture(now = open).first.writeDefault(content = "🎄".repeat(201))
-        }
+        assertCode(RollingPaperExceptionCode.CONTENT_REQUIRED) { fixture(now = open).service.writeToMember(sender = 1, target = 2, content = "   ") }
+        assertThat(fixture(now = open).service.writeToMember(sender = 1, target = 2, content = "🎄".repeat(200))).isGreaterThan(0)
+        assertCode(RollingPaperExceptionCode.CONTENT_TOO_LONG) { fixture(now = open).service.writeToMember(sender = 1, target = 2, content = "🎄".repeat(201)) }
     }
 
-    // --- 받는 사람 ---
+    @Test
+    fun `검증에 실패한 요청은 참여자 행을 만들지 않는다`() {
+        // 내용 공백
+        val blank = fixture(now = open)
+        assertCode(RollingPaperExceptionCode.CONTENT_REQUIRED) { blank.service.writeToMember(sender = 1, target = 2, content = " ") }
+        assertThat(blank.members.store).isEmpty()
+
+        // 기간 밖
+        val closed = fixture(now = end)
+        assertCode(RollingPaperExceptionCode.EVENT_NOT_OPEN) { closed.service.writeToMember(sender = 1, target = 2) }
+        assertThat(closed.members.store).isEmpty()
+
+        // 없는 slug
+        val badInvite = fixture(now = open)
+        assertCode(RollingPaperExceptionCode.INVITE_NOT_FOUND) { badInvite.service.writeViaInvite(sender = 1, slug = validSlug) }
+        assertThat(badInvite.members.store).isEmpty()
+    }
+
+    // --- 중복·충돌 ---
 
     @Test
-    fun `받는 사람이 없거나 탈퇴했거나 현재 기수 소속이 아니면 404 다`() {
-        // 존재하지 않음
-        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { fixture(now = open).first.writeDefault(receiver = 3) }
+    fun `같은 requestKey 재요청은 409, 다른 requestKey 는 새 글이다`() {
+        val f = fixture(now = open)
+        f.service.writeToMember(sender = 1, target = 2, requestKey = "dup")
+        assertCode(RollingPaperExceptionCode.DUPLICATE_REQUEST) { f.service.writeToMember(sender = 1, target = 2, requestKey = "dup") }
+        assertThat(f.service.writeToMember(sender = 1, target = 2, requestKey = "other")).isGreaterThan(0)
+    }
 
-        // 탈퇴한 회원에게 작성 시 404
-        val withdrawn =
+    @Test
+    fun `참여자 생성이 동시에 겹치면 409 충돌로 끝낸다`() {
+        val f =
             fixture(
                 now = open,
-                members = mapOf(MemberId(1) to member(1), MemberId(2) to member(2, status = MemberStatus.WITHDRAWN)),
+                members = mapOf(MemberId(1) to member(1), MemberId(9) to member(9)),
+                conflictOnMemberIds = setOf(1L),
             )
-        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { withdrawn.first.writeDefault() }
-
-        // 소프트 삭제된 회원(deletedAt != null)에게 작성 시 404
-        val softDeleted =
-            fixture(
-                now = open,
-                members = mapOf(MemberId(1) to member(1), MemberId(2) to member(2, deletedAt = Instant.parse("2026-12-21T00:00:00Z"))),
-            )
-        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { softDeleted.first.writeDefault() }
-
-        // 현재 기수 미소속
-        val notInCohort = fixture(now = open, memberships = setOf(1L to cohort))
-        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { notInCohort.first.writeDefault() }
-
-        // 기수 소속은 있지만 현재 기수 역할이 없음(타입 미배정) → read:member 가 없어 받은 롤페를 못 보므로 404
-        val noRole = fixture(now = open, rolesInCohort = setOf(1L))
-        assertCode(RollingPaperExceptionCode.RECEIVER_NOT_FOUND) { noRole.first.writeDefault() }
-    }
-
-    @Test
-    fun `QA 계정(@dpm_test)도 현재 기수 ACTIVE 소속이면 받을 수 있다(QA 숨김은 목록 표시용이라 수신 자격엔 영향 없음)`() {
-        val qa =
-            fixture(
-                now = open,
-                members = mapOf(MemberId(1) to member(1), MemberId(2) to member(2, signupEmail = "qa@dpm.test")),
-            )
-        assertThat(qa.first.writeDefault()).isGreaterThan(0)
-    }
-
-    // --- 본인 금지 ---
-
-    @Test
-    fun `본인에게는 작성할 수 없다`() {
-        assertCode(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED) {
-            fixture(now = open).first.writeDefault(sender = 1, receiver = 1)
-        }
-    }
-
-    // --- 중복 전송 ---
-
-    @Test
-    fun `같은 requestKey 재요청은 409 다`() {
-        val (service, _) = fixture(now = open)
-        service.writeDefault(requestKey = "dup")
-        assertCode(RollingPaperExceptionCode.DUPLICATE_REQUEST) { service.writeDefault(requestKey = "dup") }
-    }
-
-    // --- 답장 판정 ---
-
-    @Test
-    fun `번갈아 쓰면 답장으로, 연달아 같은 방향이면 답장이 아니게 판정한다`() {
-        val (alternating, altPublisher) = fixture(now = open)
-        alternating.write(MemberId(1), MemberId(2), content = "a", requestKey = "a1")
-        alternating.write(MemberId(2), MemberId(1), content = "b", requestKey = "b1")
-        alternating.write(MemberId(1), MemberId(2), content = "c", requestKey = "c1")
-        assertThat(altPublisher.replies()).containsExactly(false, true, true)
-
-        val (consecutive, consPublisher) = fixture(now = open)
-        consecutive.write(MemberId(1), MemberId(2), content = "a", requestKey = "a2")
-        consecutive.write(MemberId(1), MemberId(2), content = "b", requestKey = "b2")
-        assertThat(consPublisher.replies()).containsExactly(false, false)
+        f.members.seedMember(memberId = 9, slug = validSlug)
+        assertCode(RollingPaperExceptionCode.PARTICIPANT_CONFLICT) { f.service.writeViaInvite(sender = 1, slug = validSlug) }
     }
 
     // ----------------------------------------------------------------------------
     // fixture · fakes
     // ----------------------------------------------------------------------------
 
+    private class Fixture(
+        val service: RollingPaperCommandService,
+        val publisher: CapturingPublisher,
+        val members: FakeRollingPaperMemberPersistencePort,
+        val papers: FakeRollingPaperPersistencePort,
+    )
+
     private fun fixture(
         now: Instant,
         members: Map<MemberId, Member> = mapOf(MemberId(1) to member(1), MemberId(2) to member(2)),
         memberships: Set<Pair<Long, Long>> = setOf(1L to cohort, 2L to cohort),
-        // 현재 기수 역할(DEEPER/ORGANIZER/CORE)을 가진 회원 id. 기본값은 모두 보유(기존 테스트 영향 없음).
         rolesInCohort: Set<Long> = members.keys.map { it.value }.toSet(),
-    ): Pair<RollingPaperCommandService, CapturingPublisher> {
+        conflictOnMemberIds: Set<Long> = emptySet(),
+    ): Fixture {
         val publisher = CapturingPublisher()
+        val memberPort = FakeRollingPaperMemberPersistencePort(conflictOnMemberIds)
+        val paperPort = FakeRollingPaperPersistencePort()
         val service =
             RollingPaperCommandService(
-                rollingPaperPersistencePort = FakeRollingPaperPersistencePort(),
+                rollingPaperPersistencePort = paperPort,
+                rollingPaperMemberPersistencePort = memberPort,
+                externalMemberPersistencePort = FakeExternalMemberPersistencePort(),
                 recipientPersistencePort = FakeRollingPaperRecipientPersistencePort(members, memberships, rolesInCohort, cohort),
+                currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
                 memberQueryUseCase = FakeMemberQueryUseCase(members),
                 cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
                 eventProperties =
@@ -177,30 +290,29 @@ class RollingPaperCommandServiceTest {
                 eventPublisher = publisher,
                 clock = MutableClock(now),
             )
-        return service to publisher
+        return Fixture(service, publisher, memberPort, paperPort)
     }
 
-    private fun RollingPaperCommandService.writeDefault(
-        sender: Long = 1,
-        receiver: Long = 2,
+    private fun RollingPaperCommandService.writeToMember(
+        sender: Long,
+        target: Long,
         content: String = "메리 크리스마스",
         requestKey: String = "key-1",
-    ): Long =
-        write(
-            senderId = MemberId(sender),
-            receiverId = MemberId(receiver),
-            stationery = RollingPaperStationery.HOLLY,
-            visibility = RollingPaperVisibility.PUBLIC,
-            content = content,
-            requestKey = requestKey,
-        )
+    ): Long = writeToMember(MemberId(sender), MemberId(target), RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
 
-    private fun RollingPaperCommandService.write(
-        sender: MemberId,
-        receiver: MemberId,
-        content: String,
-        requestKey: String,
-    ): Long = write(sender, receiver, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
+    private fun RollingPaperCommandService.writeViaInvite(
+        sender: Long,
+        slug: String,
+        content: String = "메리 크리스마스",
+        requestKey: String = "key-1",
+    ): Long = writeViaInvite(MemberId(sender), slug, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
+
+    private fun RollingPaperCommandService.writeReply(
+        sender: Long,
+        rollingPaperId: Long,
+        content: String = "답장",
+        requestKey: String = "reply-1",
+    ): Long = writeReply(MemberId(sender), rollingPaperId, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
 
     private fun assertCode(
         expected: RollingPaperExceptionCode,
@@ -232,23 +344,23 @@ class RollingPaperCommandServiceTest {
         override fun publishEvent(event: Any) {
             events.add(event)
         }
-
-        fun replies(): List<Boolean> = events.filterIsInstance<RollingPaperWrittenEvent>().map { it.isReply }
     }
 
     private class FakeRollingPaperPersistencePort : RollingPaperPersistencePort {
         private val store = mutableListOf<RollingPaper>()
-        private var seq = 0L
+        private var seq = 100L
+
+        /** 임의 글(이전 기수 등)을 직접 넣는다. */
+        fun seed(paper: RollingPaper) {
+            store.add(paper)
+        }
 
         override fun save(rollingPaper: RollingPaper): RollingPaper {
             val duplicate =
                 store.any {
-                    it.deletedAt == null &&
-                        it.senderId == rollingPaper.senderId &&
-                        it.requestKey == rollingPaper.requestKey
+                    it.deletedAt == null && it.senderId == rollingPaper.senderId && it.requestKey == rollingPaper.requestKey
                 }
             if (duplicate) throw DataIntegrityViolationException("uk_rolling_papers_sender_request")
-
             val saved =
                 RollingPaper(
                     id = RollingPaperId(++seq),
@@ -258,46 +370,83 @@ class RollingPaperCommandServiceTest {
                     stationery = rollingPaper.stationery,
                     visibility = rollingPaper.visibility,
                     content = rollingPaper.content,
-                    isReply = rollingPaper.isReply,
+                    replyToId = rollingPaper.replyToId,
                     requestKey = rollingPaper.requestKey,
-                    readAt = rollingPaper.readAt,
                     createdAt = rollingPaper.createdAt ?: Instant.now(),
-                    updatedAt = rollingPaper.updatedAt,
-                    deletedAt = rollingPaper.deletedAt,
                 )
             store.add(saved)
             return saved
         }
 
         override fun existsBySenderIdAndRequestKey(
-            senderId: Long,
+            senderParticipantId: Long,
             requestKey: String,
-        ): Boolean = store.any { it.deletedAt == null && it.senderId.value == senderId && it.requestKey == requestKey }
+        ): Boolean = store.any { it.deletedAt == null && it.senderId.value == senderParticipantId && it.requestKey == requestKey }
 
         override fun findByIdOrNull(id: Long): RollingPaper? = store.firstOrNull { it.id?.value == id && it.deletedAt == null }
 
-        override fun findLatestBetween(
-            memberAId: Long,
-            memberBId: Long,
-        ): RollingPaper? =
-            store
-                .filter {
-                    it.deletedAt == null &&
-                        (
-                            (it.senderId.value == memberAId && it.receiverId.value == memberBId) ||
-                                (it.senderId.value == memberBId && it.receiverId.value == memberAId)
-                        )
-                }
-                .sortedWith(compareByDescending<RollingPaper> { it.createdAt }.thenByDescending { it.id?.value })
-                .firstOrNull()
-
-        override fun findWrittenReceiverIds(senderId: Long): Set<Long> = store.filter { it.deletedAt == null && it.senderId.value == senderId }.map { it.receiverId.value }.toSet()
+        override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = throw NotImplementedError("작성 경로 미사용")
     }
 
-    /**
-     * 현재 기수 롤페 대상 '자격'(ACTIVE·현재 기수 소속·삭제 아님)을 fake 로 재현한다.
-     * QA(@dpm.test) 제외는 목록 표시용 필터라 수신 자격(isRecipient)엔 넣지 않는다(실제 RollingPaperRecipientRepository.eligibleCondition 과 일치).
-     */
+    private class FakeRollingPaperMemberPersistencePort(
+        private val conflictOnMemberIds: Set<Long> = emptySet(),
+    ) : RollingPaperMemberPersistencePort {
+        val store = mutableListOf<RollingPaperMember>()
+        private var seq = 0L
+
+        /** 받는 사람(초대 주인·답장 상대) 참여자를 미리 넣는다. */
+        fun seedMember(
+            memberId: Long,
+            slug: String,
+        ): RollingPaperMember = persist(RollingPaperMember.ofMember(MemberId(memberId), slug))
+
+        private fun persist(m: RollingPaperMember): RollingPaperMember {
+            val saved =
+                RollingPaperMember(
+                    id = RollingPaperMemberId(++seq),
+                    memberId = m.memberId,
+                    externalMemberId = m.externalMemberId,
+                    inviteSlug = m.inviteSlug,
+                    createdAt = m.createdAt ?: Instant.now(),
+                )
+            store.add(saved)
+            return saved
+        }
+
+        override fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember {
+            if (rollingPaperMember.memberId?.value in conflictOnMemberIds) {
+                throw DataIntegrityViolationException("uk_rolling_paper_members_member")
+            }
+            if (store.any { it.memberId != null && it.memberId == rollingPaperMember.memberId }) {
+                throw DataIntegrityViolationException("uk_rolling_paper_members_member")
+            }
+            if (store.any { it.inviteSlug == rollingPaperMember.inviteSlug }) {
+                throw DataIntegrityViolationException("uk_rolling_paper_members_invite_slug")
+            }
+            return persist(rollingPaperMember)
+        }
+
+        override fun findById(id: RollingPaperMemberId): RollingPaperMember? = store.firstOrNull { it.id == id }
+
+        override fun findByMemberId(memberId: MemberId): RollingPaperMember? = store.firstOrNull { it.memberId == memberId }
+
+        override fun findByExternalMemberId(externalMemberId: core.domain.externalMember.vo.ExternalMemberId): RollingPaperMember? = store.firstOrNull { it.externalMemberId == externalMemberId }
+
+        override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = store.firstOrNull { it.inviteSlug == inviteSlug }
+    }
+
+    /** 외부인은 이 테스트에서 참여자로 등장하지 않아 항상 비어 있다(회원 경로만 검증). */
+    private class FakeExternalMemberPersistencePort : ExternalMemberPersistencePort {
+        override fun save(externalMember: ExternalMember): ExternalMember = throw NotImplementedError("테스트 미사용")
+
+        override fun findById(id: ExternalMemberId): ExternalMember? = null
+
+        override fun findByProviderAndExternalId(
+            provider: OAuthProvider,
+            externalId: String,
+        ): ExternalMember? = null
+    }
+
     private class FakeRollingPaperRecipientPersistencePort(
         private val members: Map<MemberId, Member>,
         private val memberships: Set<Pair<Long, Long>>,
@@ -312,7 +461,6 @@ class RollingPaperCommandServiceTest {
             if (member.deletedAt != null || member.status != MemberStatus.ACTIVE) return false
             if (cohortId.value != cohort) return false
             if ((memberId.value to cohortId.value) !in memberships) return false
-            // 현재 기수 역할이 없으면(타입 미배정) 제외
             return memberId.value in rolesInCohort
         }
 

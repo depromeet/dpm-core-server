@@ -21,6 +21,7 @@ class RollingPaperQueryService(
     private val cohortQueryUseCase: CohortQueryUseCase,
     private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
+    private val currentMemberResolver: CurrentRollingPaperMemberResolver,
     private val clock: Clock,
 ) {
     /**
@@ -48,7 +49,12 @@ class RollingPaperQueryService(
     fun getRecipients(memberId: MemberId): RollingPaperRecipientsResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val myTeamNumber = recipientPersistencePort.findTeamNumber(memberId, cohortId)
-        val writtenReceiverIds = rollingPaperPersistencePort.findWrittenReceiverIds(memberId.value)
+        // alreadyWritten 은 '내 참여자가 쓴 글의 받는 회원 id 집합'. 내 참여자 행이 없으면(아직 아무것도 안 씀) 빈 집합.
+        // 조회라 참여자 행을 만들지 않으려고 find(생성 금지)를 쓴다.
+        val writtenReceiverIds =
+            currentMemberResolver.find(memberId)
+                ?.let { rollingPaperPersistencePort.findWrittenReceiverMemberIds(it.id!!.value) }
+                ?: emptySet()
         val recipients =
             recipientPersistencePort.findRecipients(cohortId)
                 .asSequence()

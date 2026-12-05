@@ -6,6 +6,7 @@ import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
 import core.application.common.exception.GlobalExceptionHandler
 import core.application.rollingPaper.application.service.RollingPaperCommandService
+import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.domain.member.vo.MemberId
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.reset
 import org.mockito.Mockito.verify
@@ -54,8 +56,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 
 /**
  * 롤링페이퍼 API 계약 테스트.
- * - 아직 명세 스텁인 6개는 501(ROLLING_PAPER-501-01), 구현된 작성·이벤트 조회·받는 사람 목록은 501이 아니다.
- * - read:member 보유자만 접근, 현재 기수 역할이 없는 사람(P-GUEST-OLD)은 403, 익명은 접근 불가.
+ * - 아직 명세 스텁인 6개는 501(ROLLING_PAPER-501-01), 구현된 작성(3경로)·초대 발급·이벤트·받는 사람 목록은 501이 아니다.
+ * - 작성은 받는 사람 지정 방식에 따라 주소가 셋: 목록(members/{id}, read:member) / 초대링크(invites/{slug}, 로그인) / 답장({id}/replies, 로그인).
+ * - 이벤트 조회는 비로그인(permitAll), 그 외 보호 경로는 익명 접근 불가. #770 받는 사람 목록은 역할 없으면 403(유지).
  */
 @SpringJUnitConfig(RollingPaperContractControllerTest.Config::class)
 @WebAppConfiguration
@@ -72,11 +75,14 @@ class RollingPaperContractControllerTest {
 
     @Autowired lateinit var commandService: RollingPaperCommandService
 
+    @Autowired lateinit var inviteService: RollingPaperInviteService
+
     private lateinit var mvc: MockMvc
 
     @BeforeEach
     fun setup() {
-        reset(commandService)
+        reset(commandService, inviteService)
+        Mockito.`when`(inviteService.createMyInvite(MemberId(1))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
                 .addFilters<org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder>(
@@ -95,9 +101,9 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `작성 API는 read_member 로 501 이 아니라 2xx 이며 서비스를 호출한다`() {
-        mvc.perform(authenticated(writeEndpoint(), "read:member")).andExpect(status().is2xxSuccessful)
-        verify(commandService).write(
+    fun `목록 경로 작성은 read_member 로 2xx 이며 writeToMember 를 호출한다`() {
+        mvc.perform(authenticated(writeMemberEndpoint(), "read:member")).andExpect(status().is2xxSuccessful)
+        verify(commandService).writeToMember(
             MemberId(1),
             MemberId(2),
             RollingPaperStationery.HOLLY,
@@ -108,14 +114,29 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `작성 API는 requestKey 가 UUID 형식이 아니면 저장 전에 400 이다`() {
-        mvc.perform(authenticated(json(post("/v3/rolling-papers"), INVALID_KEY_BODY), "read:member"))
+    fun `목록 경로 작성은 requestKey 가 UUID 형식이 아니면 저장 전에 400 이다`() {
+        mvc.perform(authenticated(json(post("/v3/members/2/rolling-papers"), INVALID_KEY_BODY), "read:member"))
             .andExpect(status().isBadRequest)
     }
 
     @Test
-    fun `이벤트 조회 API는 read_member 로 501 이 아니라 2xx 다`() {
-        mvc.perform(authenticated(eventEndpoint(), "read:member")).andExpect(status().is2xxSuccessful)
+    fun `초대링크·답장·초대발급은 로그인만 하면(역할 없어도) 2xx 다`() {
+        mvc.perform(authenticated(writeInviteEndpoint())).andExpect(status().is2xxSuccessful)
+        mvc.perform(authenticated(writeReplyEndpoint())).andExpect(status().is2xxSuccessful)
+        mvc.perform(authenticated(createInviteEndpoint())).andExpect(status().is2xxSuccessful)
+        verify(commandService).writeViaInvite(
+            MemberId(1),
+            "a1b2c3d4e5f6g7h8",
+            RollingPaperStationery.HOLLY,
+            RollingPaperVisibility.PUBLIC,
+            "메리 크리스마스",
+            "11111111-1111-1111-1111-111111111111",
+        )
+    }
+
+    @Test
+    fun `이벤트 조회 API는 비로그인으로도 2xx 다`() {
+        mvc.perform(eventEndpoint()).andExpect(status().is2xxSuccessful)
     }
 
     @Test
@@ -124,22 +145,22 @@ class RollingPaperContractControllerTest {
     }
 
     @Test
-    fun `현재 기수 역할이 없으면 모든 API가 403 이다`() {
-        allEndpoints().forEach { request ->
+    fun `현재 기수 역할이 없으면 read_member 경로(목록 작성·받는 사람 목록·스텁)는 403 이다`() {
+        readMemberEndpoints().forEach { request ->
             mvc.perform(authenticated(request)).andExpect(status().isForbidden)
         }
     }
 
     @Test
-    fun `익명은 모든 API에 접근할 수 없다`() {
-        allEndpoints().forEach { request ->
+    fun `익명은 보호 경로(이벤트 제외)에 접근할 수 없다`() {
+        guardedEndpoints().forEach { request ->
             val httpStatus = mvc.perform(request).andReturn().response.status
             assertTrue(httpStatus in listOf(401, 403), "익명 접근이 막히지 않음: $httpStatus")
         }
     }
 
     @Test
-    fun `OpenAPI에 스텁 6경로는 501, 작성·이벤트·받는 사람 목록 경로는 501 없이 선언한다`() {
+    fun `OpenAPI에 스텁 6경로는 501, 작성 3경로·초대 발급·이벤트·받는 사람 목록 경로는 501 없이 선언한다`() {
         val document =
             mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         val stubs =
@@ -160,10 +181,19 @@ class RollingPaperContractControllerTest {
                 "501 설명에 코드 없음: $path",
             )
         }
-        val write = document.path("paths").path("/v3/rolling-papers").path("post")
-        assertTrue(!write.isMissingNode, "작성 경로 없음")
-        assertFalse(write.path("responses").has("501"), "작성 경로에 501 이 남아있다")
-        assertTrue(write.path("responses").has("201"), "작성 경로에 201 이 없다")
+        val writePaths =
+            listOf(
+                "/v3/members/{memberId}/rolling-papers",
+                "/v3/rolling-papers/invites/{slug}/rolling-papers",
+                "/v3/rolling-papers/{rollingPaperId}/replies",
+                "/v3/rolling-papers/me/invite",
+            )
+        writePaths.forEach { path ->
+            val write = document.path("paths").path(path).path("post")
+            assertTrue(!write.isMissingNode, "작성/초대 경로 없음: $path")
+            assertFalse(write.path("responses").has("501"), "작성/초대 경로에 501 이 남아있다: $path")
+            assertTrue(write.path("responses").has("201"), "작성/초대 경로에 201 이 없다: $path")
+        }
 
         val event = document.path("paths").path("/v3/rolling-papers/event").path("get")
         assertTrue(!event.isMissingNode, "이벤트 경로 없음")
@@ -186,13 +216,23 @@ class RollingPaperContractControllerTest {
             json(post("/v3/rolling-papers/1/reports"), REPORT_BODY),
         )
 
-    private fun writeEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers"), WRITE_BODY)
+    private fun writeMemberEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/members/2/rolling-papers"), WRITE_BODY)
+
+    private fun writeInviteEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers"), WRITE_BODY)
+
+    private fun writeReplyEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/1/replies"), WRITE_BODY)
+
+    private fun createInviteEndpoint(): MockHttpServletRequestBuilder = post("/v3/rolling-papers/me/invite")
 
     private fun eventEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/event")
 
     private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/recipients")
 
-    private fun allEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeEndpoint() + eventEndpoint() + recipientsEndpoint()
+    /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. */
+    private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = stubEndpoints() + writeMemberEndpoint() + recipientsEndpoint()
+
+    /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트 제외). */
+    private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> = readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint()
 
     private fun json(
         request: MockHttpServletRequestBuilder,
@@ -232,6 +272,9 @@ class RollingPaperContractControllerTest {
         fun rollingPaperCommandService(): RollingPaperCommandService = mock(RollingPaperCommandService::class.java)
 
         @Bean
+        fun rollingPaperInviteService(): RollingPaperInviteService = mock(RollingPaperInviteService::class.java)
+
+        @Bean
         fun rollingPaperQueryService(): RollingPaperQueryService = mock(RollingPaperQueryService::class.java)
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
@@ -248,9 +291,9 @@ class RollingPaperContractControllerTest {
 
     private companion object {
         const val WRITE_BODY =
-            """{"receiverId":2,"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"11111111-1111-1111-1111-111111111111"}"""
+            """{"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"11111111-1111-1111-1111-111111111111"}"""
         const val INVALID_KEY_BODY =
-            """{"receiverId":2,"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"not-a-uuid"}"""
+            """{"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"not-a-uuid"}"""
         const val REPORT_BODY = """{"reason":"SPAM","detail":null}"""
     }
 }

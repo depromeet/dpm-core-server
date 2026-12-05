@@ -1,0 +1,61 @@
+package core.application.rollingPaper.domain
+
+import core.domain.cohort.vo.CohortId
+import core.domain.rollingPaper.aggregate.RollingPaper
+import core.domain.rollingPaper.enums.RollingPaperStationery
+import core.domain.rollingPaper.enums.RollingPaperVisibility
+import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperMemberId
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+
+/**
+ * 롤링페이퍼 도메인 규칙: 답장 여부(replyToId), 본인(참여자) 작성 금지, viewFor 내용 공개.
+ * 보낸/받는 사람은 참여자 id 다.
+ */
+class RollingPaperTest {
+    private val sender = RollingPaperMemberId(1)
+    private val receiver = RollingPaperMemberId(2)
+
+    @Test
+    fun `replyToId 가 없으면 답장이 아니고 있으면 답장이다`() {
+        assertThat(paper(replyToId = null).isReply).isFalse()
+        assertThat(paper(replyToId = RollingPaperId(99)).isReply).isTrue()
+    }
+
+    @Test
+    fun `보내는 참여자와 받는 참여자가 같으면 생성할 수 없다`() {
+        assertThatThrownBy { paper(receiver = sender) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `공개글은 누구에게나 보이고 비공개글은 보낸·받는 참여자에게만 보인다`() {
+        val other = RollingPaperMemberId(3)
+
+        val public = paper(visibility = RollingPaperVisibility.PUBLIC)
+        assertThat(public.isContentVisibleTo(other)).isTrue()
+
+        val private = paper(visibility = RollingPaperVisibility.PRIVATE)
+        assertThat(private.isContentVisibleTo(sender)).isTrue()
+        assertThat(private.isContentVisibleTo(receiver)).isTrue()
+        assertThat(private.isContentVisibleTo(other)).isFalse()
+    }
+
+    private fun paper(
+        receiver: RollingPaperMemberId = this.receiver,
+        visibility: RollingPaperVisibility = RollingPaperVisibility.PUBLIC,
+        replyToId: RollingPaperId? = null,
+    ): RollingPaper =
+        RollingPaper(
+            senderId = sender,
+            receiverId = receiver,
+            cohortId = CohortId(19),
+            stationery = RollingPaperStationery.HOLLY,
+            visibility = visibility,
+            content = "메리 크리스마스",
+            replyToId = replyToId,
+            requestKey = "key",
+        )
+}

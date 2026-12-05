@@ -4,7 +4,9 @@ import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import core.entity.rollingPaper.RollingPaperMemberEntity
+import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 
 @Repository
@@ -13,6 +15,9 @@ class RollingPaperMemberRepository(
 ) : RollingPaperMemberPersistencePort {
     override fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember =
         rollingPaperMemberJpaRepository.save(RollingPaperMemberEntity.from(rollingPaperMember)).toDomain()
+
+    override fun findById(id: RollingPaperMemberId): RollingPaperMember? =
+        rollingPaperMemberJpaRepository.findByIdOrNull(id.value)?.toDomain()
 
     override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
         rollingPaperMemberJpaRepository.findByMemberId(memberId.value)?.toDomain()

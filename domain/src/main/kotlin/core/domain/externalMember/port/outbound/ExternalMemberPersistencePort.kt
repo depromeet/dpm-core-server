@@ -1,6 +1,7 @@
 package core.domain.externalMember.port.outbound
 
 import core.domain.externalMember.aggregate.ExternalMember
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.enums.OAuthProvider
 
 /**
@@ -12,6 +13,8 @@ import core.domain.member.enums.OAuthProvider
  */
 interface ExternalMemberPersistencePort {
     fun save(externalMember: ExternalMember): ExternalMember
+
+    fun findById(id: ExternalMemberId): ExternalMember?
 
     fun findByProviderAndExternalId(
         provider: OAuthProvider,

@@ -3,29 +3,28 @@ package core.domain.rollingPaper.port.outbound
 import core.domain.rollingPaper.aggregate.RollingPaper
 
 /**
- * 롤링페이퍼 영속성 포트(골격).
- * 조회·집계 메서드는 해당 API 이슈에서 필요에 맞춰 추가한다. 모든 조회는 삭제되지 않은 글(`deletedAt IS NULL`)만 다룬다.
+ * 롤링페이퍼 영속성 포트.
+ * sender_id·receiver_id 는 참여자 id 다. 모든 조회는 삭제되지 않은 글(`deletedAt IS NULL`)만 다룬다.
  */
 interface RollingPaperPersistencePort {
     fun save(rollingPaper: RollingPaper): RollingPaper
 
-    /** 중복 전송 선조회. 정상적인 재요청에서 DB 오류 로그가 쌓이지 않도록 저장 전에 먼저 거른다. */
+    /**
+     * 중복 전송 선조회. 정상적인 재요청에서 DB 오류 로그가 쌓이지 않도록 저장 전에 먼저 거른다.
+     * [senderParticipantId] 는 보낸 참여자 id.
+     */
     fun existsBySenderIdAndRequestKey(
-        senderId: Long,
+        senderParticipantId: Long,
         requestKey: String,
     ): Boolean
 
+    /** 삭제되지 않은 글 단건 조회(답장 대상 확인용). */
     fun findByIdOrNull(id: Long): RollingPaper?
 
-    /** 두 사람 사이(양방향) 가장 최근 1건. 답장 판정용. created_at 동률이면 id 로 2차 정렬한다. */
-    fun findLatestBetween(
-        memberAId: Long,
-        memberBId: Long,
-    ): RollingPaper?
-
     /**
-     * 발신자가 보낸 롤페의 수신자 id 집합(삭제·숨김 `deleted_at IS NULL` 제외).
-     * 받는 사람 목록의 alreadyWritten 을 한 번에 계산하는 용도(수신자별 개별 조회 N+1 방지).
+     * 보낸 참여자([senderParticipantId])가 쓴(숨김 `deleted_at IS NULL` 제외) 롤페의 **받는 회원 id** 집합.
+     * 받는 사람 목록(#770)의 alreadyWritten 계산용(수신자별 개별 조회 N+1 방지).
+     * 받는 참여자가 외부인이면 회원 id 가 없어 집합에서 자연히 빠진다.
      */
-    fun findWrittenReceiverIds(senderId: Long): Set<Long>
+    fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long>
 }
