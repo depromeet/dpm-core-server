@@ -143,7 +143,8 @@ interface RollingPaperCommandApi {
     @Operation(
         summary = "롤링페이퍼 신고",
         description =
-            "신고 사유 목록은 미정이라 임시 String. 본인이 쓴 글은 신고할 수 없다(FE에서 신고 버튼 숨김). 현재는 명세만 제공한다(501).",
+            "내가 내용을 볼 수 있는 롤페 중 내가 쓴 글이 아닌 것만 신고할 수 있다(받은 사람=전부, 제3자=공개글만, 보낸 사람=불가). " +
+                "사유가 ETC(기타)면 detail 필수(공백 불가·100자 이내). 이벤트 종료 후에도 신고할 수 있다. 같은 글은 1회만.",
     )
     @ApiResponses(
         value = [
@@ -153,11 +154,18 @@ interface RollingPaperCommandApi {
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
-                responseCode = "403",
-                description = "ROLLING_PAPER-403-02 본인이 쓴 글 신고 불가(FE에서 버튼 숨김) / 권한 없음",
+                responseCode = "400",
+                description = "ROLLING_PAPER-400-06 신고 사유 형식 오류(ETC 인데 detail 공백·100자 초과)",
             ),
-            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-02 대상 롤링페이퍼 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
+            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-02 본인이 쓴 글 신고 불가(FE에서 버튼 숨김)"),
+            ApiResponse(
+                responseCode = "404",
+                description = "ROLLING_PAPER-404-02 대상 롤페 없음·삭제·볼 수 없음(남의 비공개 글. 존재 숨김)",
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-03 이미 신고함 / ROLLING_PAPER-409-02 참여자 생성 동시 충돌",
+            ),
         ],
     )
     fun report(
