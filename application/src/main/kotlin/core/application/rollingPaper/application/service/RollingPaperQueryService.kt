@@ -1,5 +1,8 @@
 package core.application.rollingPaper.application.service
 
+import core.application.common.exception.BusinessException
+import core.application.member.application.exception.MemberNotFoundException
+import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPaperItem
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
@@ -7,14 +10,24 @@ import core.application.rollingPaper.presentation.response.MyRollingPaperRespons
 import core.application.rollingPaper.presentation.response.MySentRollingPaperItem
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
+import core.application.rollingPaper.presentation.response.RollingPaperPageItem
+import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
+import core.application.rollingPaper.presentation.response.RollingPaperParticipantResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientInfo
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.vo.CohortId
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.aggregate.RollingPaperMember
+import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
+import core.domain.rollingPaper.service.ParticipantReachability
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.text.Collator
@@ -29,6 +42,8 @@ class RollingPaperQueryService(
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
     private val participantAssembler: RollingPaperParticipantAssembler,
+    private val rollingPaperMemberPersistencePort: RollingPaperMemberPersistencePort,
+    private val externalMemberPersistencePort: ExternalMemberPersistencePort,
     private val memberQueryUseCase: MemberQueryUseCase,
     private val clock: Clock,
 ) {
@@ -153,6 +168,136 @@ class RollingPaperQueryService(
                 )
             }
         return MySentRollingPapersResponse(items)
+    }
+
+    /**
+     * 04 디퍼 페이지. 주인(memberId)이 현재 기수 디퍼가 아니면 404. 디퍼면 받은 롤페가 없어도(참여자 행 없음) 빈 목록.
+     * owner 는 참여자 행과 무관하게 회원 id 로 조립한다(받은 적 없는 디퍼도 프로필 카드가 나와야 하므로).
+     */
+    @Transactional(readOnly = true)
+    fun getMemberRollingPapers(
+        targetMemberId: MemberId,
+        viewerMemberId: MemberId,
+    ): RollingPaperPageResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        if (!recipientPersistencePort.isRecipient(targetMemberId, cohortId)) {
+            throw BusinessException(RollingPaperExceptionCode.PAGE_OWNER_NOT_FOUND)
+        }
+        val owner =
+            participantAssembler.assembleByMemberIds(
+                setOf(targetMemberId.value),
+                cohortId,
+                cohort,
+            ).getValue(targetMemberId.value)
+        val ownerParticipantId = currentMemberResolver.find(targetMemberId)?.id
+        return buildPage(owner, ownerParticipantId, viewerMemberId, cohortId, cohort)
+    }
+
+    /** D3 초대링크 페이지. 응답은 04 와 완전히 같다. slug 없음·주인 탈퇴·삭제면 404(이유 구분 안 함). */
+    @Transactional(readOnly = true)
+    fun getRollingPapersByInvite(
+        inviteSlug: String,
+        viewerMemberId: MemberId,
+    ): RollingPaperPageResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val ownerParticipant = resolveInviteOwner(inviteSlug)
+        val owner =
+            participantAssembler.assemble(
+                setOf(ownerParticipant.id!!),
+                cohortId,
+                cohort,
+            ).getValue(ownerParticipant.id!!)
+        return buildPage(owner, ownerParticipant.id, viewerMemberId, cohortId, cohort)
+    }
+
+    /** D1 초대장 첫 화면. 비로그인 허용. 개인 식별 정보 없이 이름·받은 수·isMine 만. */
+    @Transactional(readOnly = true)
+    fun getInvitePreview(
+        inviteSlug: String,
+        viewerMemberId: MemberId?,
+    ): RollingPaperInvitePreviewResponse {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val ownerParticipant = resolveInviteOwner(inviteSlug)
+        val owner =
+            participantAssembler.assemble(
+                setOf(ownerParticipant.id!!),
+                cohortId,
+                cohort,
+            ).getValue(ownerParticipant.id!!)
+        val receivedCount = rollingPaperPersistencePort.countReceived(ownerParticipant.id!!.value, cohortId.value)
+        // isMine 은 표시용 memberId(디퍼만 값)가 아니라 참여자 id 로 비교한다 → 디퍼·비디퍼·외부인 모두 동일 규칙.
+        val viewerParticipantId = viewerMemberId?.let { currentMemberResolver.find(it)?.id }
+        val isMine = viewerParticipantId != null && viewerParticipantId == ownerParticipant.id
+        return RollingPaperInvitePreviewResponse(
+            ownerName = requireNotNull(owner.name),
+            receivedCount = receivedCount,
+            isMine = isMine,
+        )
+    }
+
+    /**
+     * slug 로 주인 참여자를 찾고, 없거나 탈퇴·삭제면 404. 탈퇴·삭제 판단은 표시용 unknown 이 아니라
+     * 작성 검증(#786)과 같은 [ParticipantReachability] 로 직접 한다(표시 규칙이 바뀌어도 404 규칙이 흔들리지 않게).
+     */
+    private fun resolveInviteOwner(inviteSlug: String): RollingPaperMember {
+        val ownerParticipant =
+            rollingPaperMemberPersistencePort.findByInviteSlug(inviteSlug)
+                ?: throw BusinessException(RollingPaperExceptionCode.INVITE_NOT_FOUND)
+        if (!isReachable(ownerParticipant)) throw BusinessException(RollingPaperExceptionCode.INVITE_NOT_FOUND)
+        return ownerParticipant
+    }
+
+    /** 참여자가 로그인해서 받을 수 있는 상태인지. 회원이면 탈퇴·삭제 아님, 외부인이면 삭제 아님(작성 검증과 같은 규칙). */
+    private fun isReachable(participant: RollingPaperMember): Boolean {
+        participant.memberId?.let { memberId ->
+            val member =
+                try {
+                    memberQueryUseCase.getMemberById(memberId)
+                } catch (_: MemberNotFoundException) {
+                    return false
+                }
+            return ParticipantReachability.isReachable(member)
+        }
+        val externalMemberId = participant.externalMemberId ?: return false
+        return ParticipantReachability.isReachable(externalMemberPersistencePort.findById(externalMemberId))
+    }
+
+    /**
+     * 04·D3 공용 페이지 조립. 주인 참여자 행이 없으면(04 의 받은 적 없는 디퍼) 빈 목록.
+     * 마스킹은 도메인 [core.domain.rollingPaper.aggregate.RollingPaper.isContentVisibleTo] 로 판단하고,
+     * 비밀 카드의 보낸 사람은 조립 대상에서 아예 빼 정보를 조회하지 않는다. writtenByMe 는 보낸 참여자 == 내 참여자 비교(비밀 카드도 계산).
+     */
+    private fun buildPage(
+        owner: RollingPaperParticipantResponse,
+        ownerParticipantId: RollingPaperMemberId?,
+        viewerMemberId: MemberId,
+        cohortId: CohortId,
+        cohort: Int?,
+    ): RollingPaperPageResponse {
+        if (ownerParticipantId == null) return RollingPaperPageResponse(owner, 0, emptyList())
+        val viewerParticipantId = currentMemberResolver.find(viewerMemberId)?.id
+        val receivedCount = rollingPaperPersistencePort.countReceived(ownerParticipantId.value, cohortId.value)
+        val papers = rollingPaperPersistencePort.findReceived(ownerParticipantId.value, cohortId.value)
+        val visibleSenderIds = papers.filter { it.isContentVisibleTo(viewerParticipantId) }.map { it.senderId }.toSet()
+        val senders = participantAssembler.assemble(visibleSenderIds, cohortId, cohort)
+        val items =
+            papers.map { paper ->
+                val visible = paper.isContentVisibleTo(viewerParticipantId)
+                RollingPaperPageItem(
+                    rollingPaperId = paper.id!!.value,
+                    stationery = paper.stationery,
+                    visibility = paper.visibility,
+                    writtenByMe = viewerParticipantId != null && paper.senderId == viewerParticipantId,
+                    isSecret = !visible,
+                    sender = if (visible) senders.getValue(paper.senderId) else null,
+                    content = if (visible) paper.content else null,
+                    createdAt = if (visible) paper.createdAt else null,
+                )
+            }
+        return RollingPaperPageResponse(owner, receivedCount, items)
     }
 
     private companion object {
