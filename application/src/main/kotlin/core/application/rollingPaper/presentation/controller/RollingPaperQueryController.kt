@@ -1,15 +1,16 @@
 package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
-import core.application.rollingPaper.application.exception.RollingPaperNotImplementedException
 import core.application.rollingPaper.application.service.RollingPaperQueryService
-import core.application.rollingPaper.presentation.response.MemberRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
+import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.application.security.annotation.CurrentMemberId
+import core.application.security.annotation.CurrentMemberIdOrNull
 import core.domain.member.vo.MemberId
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
@@ -17,8 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 롤링페이퍼 조회 API. 이벤트·받는 사람 목록·내 요약·받은/보낸 목록은 구현 완료.
- * 디퍼 페이지(getMemberRollingPapers)는 아직 명세 스텁이라 501(ROLLING_PAPER-501-01)을 던진다.
+ * 롤링페이퍼 조회 API. 이벤트·받는 사람 목록·내 요약·받은/보낸 목록·친구 페이지(04·D3)·초대장(D1) 구현 완료.
  */
 @RestController
 class RollingPaperQueryController(
@@ -64,5 +64,22 @@ class RollingPaperQueryController(
     override fun getMemberRollingPapers(
         @PathVariable(name = "memberId") targetMemberId: MemberId,
         @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<MemberRollingPapersResponse> = throw RollingPaperNotImplementedException()
+    ): CustomResponse<RollingPaperPageResponse> =
+        CustomResponse.ok(rollingPaperQueryService.getMemberRollingPapers(targetMemberId, memberId))
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/v3/rolling-papers/invites/{slug}/rolling-papers")
+    override fun getRollingPapersByInvite(
+        @PathVariable(name = "slug") slug: String,
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<RollingPaperPageResponse> =
+        CustomResponse.ok(rollingPaperQueryService.getRollingPapersByInvite(slug, memberId))
+
+    // 초대장 첫 화면(D1)은 비로그인으로도 열린다 → @PreAuthorize 없음. 로그인했으면 isMine 계산용으로만 식별자를 읽는다.
+    @GetMapping("/v3/rolling-papers/invites/{slug}")
+    override fun getInvitePreview(
+        @PathVariable(name = "slug") slug: String,
+        @CurrentMemberIdOrNull memberId: MemberId?,
+    ): CustomResponse<RollingPaperInvitePreviewResponse> =
+        CustomResponse.ok(rollingPaperQueryService.getInvitePreview(slug, memberId))
 }

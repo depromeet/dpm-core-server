@@ -1,11 +1,12 @@
 package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
-import core.application.rollingPaper.presentation.response.MemberRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
+import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.member.vo.MemberId
 import io.swagger.v3.oas.annotations.Operation
@@ -13,10 +14,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(
-    name = "Rolling Paper Query",
-    description = "롤링페이퍼 조회 API (이벤트·받는 사람 목록·내 요약·받은/보낸 목록 구현 완료, 디퍼 페이지는 명세 스텁 501)",
-)
+@Tag(name = "Rolling Paper Query", description = "롤링페이퍼 조회 API")
 interface RollingPaperQueryApi {
     @Operation(
         summary = "이벤트 기간·상태 조회 (비로그인 허용)",
@@ -79,16 +77,53 @@ interface RollingPaperQueryApi {
     )
     fun getRecipients(memberId: MemberId): CustomResponse<RollingPaperRecipientsResponse>
 
-    @Operation(summary = "특정 디퍼가 받은 롤링페이퍼", description = "04 디퍼 페이지. viewFor 마스킹 적용. 현재는 명세만 제공한다(501).")
+    @Operation(
+        summary = "친구 롤링페이퍼 페이지 — 디퍼(04)",
+        description =
+            "03 목록에서 들어가는 디퍼 페이지. owner(주인 프로필)·받은 롤페 수·목록을 준다(04 는 #776 대신 이 owner 를 쓴다). " +
+                "PRIVATE 글은 제3자에게 비밀 카드로 가려진다.",
+    )
     @ApiResponses(
         value = [
-            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "200", description = "조회 성공(받은 글 없는 디퍼면 빈 목록)", useReturnTypeSchema = true),
             ApiResponse(responseCode = "403", description = "현재 기수 역할이 없어 권한 없음"),
-            ApiResponse(responseCode = "501", description = "ROLLING_PAPER-501-01: 명세만 제공하는 스텁 (데이터 변경 없음)"),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-04 대상이 현재 기수 디퍼가 아님"),
         ],
     )
     fun getMemberRollingPapers(
         targetMemberId: MemberId,
         memberId: MemberId,
-    ): CustomResponse<MemberRollingPapersResponse>
+    ): CustomResponse<RollingPaperPageResponse>
+
+    @Operation(
+        summary = "친구 롤링페이퍼 페이지 — 초대링크(D3)",
+        description = "초대링크로 들어가는 친구 페이지. 응답은 04 와 완전히 같다. 로그인한 누구나(비디퍼·외부인 취급 회원 포함) 볼 수 있다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-03 유효하지 않은 초대링크(형식 오류·없음·주인 탈퇴·삭제)"),
+        ],
+    )
+    fun getRollingPapersByInvite(
+        slug: String,
+        memberId: MemberId,
+    ): CustomResponse<RollingPaperPageResponse>
+
+    @Operation(
+        summary = "초대장 첫 화면 (D1, 비로그인 허용)",
+        description =
+            "초대링크를 열면 처음 보는 화면. 로그인 없이 호출 가능하고 개인 식별 정보는 넣지 않는다. " +
+                "isMine 은 로그인했고 내 초대장이면 true(비로그인이면 false).",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-03 유효하지 않은 초대링크"),
+        ],
+    )
+    fun getInvitePreview(
+        slug: String,
+        memberId: MemberId?,
+    ): CustomResponse<RollingPaperInvitePreviewResponse>
 }
