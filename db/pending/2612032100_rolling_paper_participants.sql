@@ -1,12 +1,12 @@
 -- =============================================================================
--- 2026-12-02 · 롤링페이퍼 참여자·외부인 테이블 추가 (#781)
+-- 2026-12-03 · 롤링페이퍼 참여자·외부인 테이블 추가 (#781)
 -- =============================================================================
 -- 목적: 외부인(디프만 회원이 아닌 사람)도 초대링크로 롤링페이퍼를 주고받을 수 있게 한다.
 --       1) external_members 생성 (디프만 밖 사람)
 --       2) rolling_paper_members 생성 (롤페 참여자, 회원 또는 외부인 1인 1행)
---       rolling_papers 를 참여자 기반으로 바꾸는 변경은 다음 파일(2612022110_rolling_papers_participants.sql)에서 한다.
+--       rolling_papers 를 참여자 기반으로 바꾸는 변경은 다음 파일(2612042110_rolling_papers_participants.sql)에서 한다.
 -- 선행: 없음 (members, rolling_papers 와 독립적인 신규 테이블. 파일명 타임스탬프상 2611301146 뒤에 적용된다)
--- 후행: 2612022110_rolling_papers_participants.sql (작성 API 전환), 외부인 로그인
+-- 후행: 2612042110_rolling_papers_participants.sql (작성 API 전환), 외부인 로그인
 -- 검증: 파일 하단 VERIFY 섹션 (읽기 전용)
 -- 주의: 애플리케이션이 ddl-auto: validate 이므로 이 스크립트를 먼저 적용한 뒤 배포해야 한다.
 --       새 테이블만 추가하므로 기존 코드에 영향이 없다.
@@ -121,7 +121,7 @@ WHERE CONSTRAINT_SCHEMA = DATABASE()
 -- =============================================================================
 -- 롤백 전에 이 테이블을 사용하는 애플리케이션 버전을 먼저 내린다.
 -- (ddl-auto: validate 라 엔티티가 참조하는 테이블이 없으면 기동 실패)
--- 2612022110_rolling_papers_participants.sql 이 적용돼 있다면 그쪽을 먼저 롤백한다.
+-- 2612042110_rolling_papers_participants.sql 이 적용돼 있다면 그쪽을 먼저 롤백한다.
 --
 --   DROP TABLE IF EXISTS rolling_paper_members;
 --   DROP TABLE IF EXISTS external_members;
