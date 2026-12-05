@@ -1,5 +1,7 @@
 package core.application.rollingPaper.application.service
 
+import core.application.common.exception.BusinessException
+import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.support.MutableClock
 import core.domain.cohort.port.inbound.CohortQueryUseCase
@@ -26,6 +28,7 @@ import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -56,11 +59,13 @@ class RollingPaperQueryServiceTest {
         assembleParticipants: List<RollingPaperMember> = emptyList(),
         assembleMembers: List<Member> = emptyList(),
         deeperTeams: Map<Long, Int?> = emptyMap(),
+        inviteOwner: RollingPaperMember? = null,
     ): RollingPaperQueryService {
-        val memberPort = FakeMemberPort(myParticipantExists, assembleParticipants)
+        val memberPort = FakeMemberPort(myParticipantExists, assembleParticipants, inviteOwner)
         val recipientPort = FakeRecipientPort(recipients, myTeamNumber, cohort, isDeeper, deeperTeams)
         val memberQuery = FakeMemberQuery(memberName, assembleMembers)
-        val assembler = RollingPaperParticipantAssembler(memberPort, memberQuery, FakeExternalPort(), recipientPort)
+        val externalPort = FakeExternalPort()
+        val assembler = RollingPaperParticipantAssembler(memberPort, memberQuery, externalPort, recipientPort)
         return RollingPaperQueryService(
             eventProperties = properties,
             cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
@@ -68,6 +73,8 @@ class RollingPaperQueryServiceTest {
             rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers),
             currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
             participantAssembler = assembler,
+            rollingPaperMemberPersistencePort = memberPort,
+            externalMemberPersistencePort = externalPort,
             memberQueryUseCase = memberQuery,
             clock = MutableClock(now),
         )
@@ -139,6 +146,137 @@ class RollingPaperQueryServiceTest {
             service(now = end, receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
                 .getMyReceived(MemberId(1))
         assertThat(closedResponse.rollingPapers).allMatch { !it.canReply }
+    }
+
+    // --- 04 친구 페이지 ---
+
+    @Test
+    fun `04 대상이 현재 기수 디퍼가 아니면 404 다`() {
+        assertThatThrownBy { service(isDeeper = false).getMemberRollingPapers(MemberId(2), MemberId(1)) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.PAGE_OWNER_NOT_FOUND.code)
+            }
+    }
+
+    @Test
+    fun `04 받은 글 없는 디퍼는 빈 목록이고 owner 는 디퍼로 나온다`() {
+        // myParticipantExists=false → 주인·보는 사람 참여자 행 없음(받은 적 없음)
+        val response =
+            service(
+                isDeeper = true,
+                myParticipantExists = false,
+                assembleMembers = listOf(assembleMember(2)),
+                deeperTeams = mapOf(2L to 1),
+            ).getMemberRollingPapers(MemberId(2), MemberId(1))
+
+        assertThat(response.rollingPapers).isEmpty()
+        assertThat(response.receivedCount).isZero()
+        assertThat(response.owner.isDeeper).isTrue()
+    }
+
+    @Test
+    fun `04 비밀 카드는 sender·content·createdAt 가 null 이고 내가 쓴 PRIVATE 는 보이며 writtenByMe true 다`() {
+        // 주인=회원2. 601=내가(1) 쓴 PRIVATE, 602=제3자(3) PRIVATE, 603=제3자 PUBLIC
+        val papers =
+            listOf(
+                pagePaper(601, sender = 1, receiver = 2, visibility = RollingPaperVisibility.PRIVATE),
+                pagePaper(602, sender = 3, receiver = 2, visibility = RollingPaperVisibility.PRIVATE),
+                pagePaper(603, sender = 3, receiver = 2, visibility = RollingPaperVisibility.PUBLIC),
+            )
+        val response =
+            service(
+                isDeeper = true,
+                receivedPapers = papers,
+                assembleParticipants = listOf(assembleParticipant(1, 10), assembleParticipant(3, 30)),
+                assembleMembers = listOf(assembleMember(2), assembleMember(10), assembleMember(30)),
+                deeperTeams = mapOf(2L to 1, 10L to 1, 30L to 1),
+            ).getMemberRollingPapers(MemberId(2), MemberId(1))
+
+        val mine = response.rollingPapers.single { it.rollingPaperId == 601L }
+        assertThat(mine.writtenByMe).isTrue()
+        assertThat(mine.isSecret).isFalse()
+        assertThat(mine.sender).isNotNull
+        assertThat(mine.content).isNotNull
+
+        val secret = response.rollingPapers.single { it.rollingPaperId == 602L }
+        assertThat(secret.isSecret).isTrue()
+        assertThat(secret.sender).isNull()
+        assertThat(secret.content).isNull()
+        assertThat(secret.createdAt).isNull()
+        assertThat(secret.writtenByMe).isFalse()
+        assertThat(secret.stationery).isEqualTo(RollingPaperStationery.HOLLY) // 편지지는 유지
+        assertThat(secret.visibility).isEqualTo(RollingPaperVisibility.PRIVATE)
+
+        val publicCard = response.rollingPapers.single { it.rollingPaperId == 603L }
+        assertThat(publicCard.isSecret).isFalse()
+        assertThat(publicCard.writtenByMe).isFalse()
+        assertThat(publicCard.sender).isNotNull
+    }
+
+    // --- D1 초대장 / D3 ---
+
+    @Test
+    fun `D1 초대장은 이름·받은 수를 주고 내 초대장이면 isMine true 다(디퍼 주인)`() {
+        // 참여자 id == 회원 id 로 맞춘다(FakeMemberPort.findByMemberId 가 id=회원id 인 참여자를 주므로).
+        val owner = assembleParticipant(50, 50)
+
+        fun preview(viewer: MemberId?) =
+            service(
+                inviteOwner = owner,
+                assembleParticipants = listOf(owner),
+                assembleMembers = listOf(assembleMember(50)),
+                deeperTeams = mapOf(50L to 1),
+                receivedCount = 3,
+            ).getInvitePreview("slug", viewer)
+
+        val mine = preview(MemberId(50))
+        assertThat(mine.ownerName).isEqualTo("회원50")
+        assertThat(mine.receivedCount).isEqualTo(3)
+        assertThat(mine.isMine).isTrue()
+        assertThat(preview(MemberId(99)).isMine).isFalse() // 다른 사람
+        assertThat(preview(null).isMine).isFalse() // 비로그인
+    }
+
+    @Test
+    fun `PENDING(비디퍼) 주인이 자기 D1 을 열면 isMine true 다`() {
+        // 표시용 memberId 는 비디퍼라 null 이지만, 참여자 id 비교라 isMine 이 맞게 true 가 된다.
+        val owner = assembleParticipant(50, 50)
+        val preview =
+            service(
+                inviteOwner = owner,
+                assembleParticipants = listOf(owner),
+                assembleMembers = listOf(assembleMember(50, MemberStatus.PENDING)),
+                deeperTeams = emptyMap(),
+            ).getInvitePreview("slug", MemberId(50))
+
+        assertThat(preview.isMine).isTrue()
+        assertThat(preview.ownerName).isEqualTo("회원50")
+    }
+
+    @Test
+    fun `없는 slug 는 D1·D3 모두 404 다`() {
+        assertThatThrownBy { service(inviteOwner = null).getInvitePreview("x", null) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.INVITE_NOT_FOUND.code)
+            }
+        assertThatThrownBy { service(inviteOwner = null).getRollingPapersByInvite("x", MemberId(1)) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.INVITE_NOT_FOUND.code)
+            }
+    }
+
+    @Test
+    fun `탈퇴·삭제한 주인의 초대링크는 404 다`() {
+        val owner = assembleParticipant(100, 50)
+        assertThatThrownBy {
+            service(
+                inviteOwner = owner,
+                assembleParticipants = listOf(owner),
+                assembleMembers = listOf(assembleMember(50, MemberStatus.WITHDRAWN)),
+            ).getInvitePreview("slug", null)
+        }.isInstanceOfSatisfying(BusinessException::class.java) {
+            assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.INVITE_NOT_FOUND.code)
+        }
     }
 
     // --- 받는 사람 목록 ---
@@ -220,6 +358,25 @@ class RollingPaperQueryServiceTest {
         participantId: Long,
         memberId: Long,
     ): RollingPaperMember = RollingPaperMember(id = RollingPaperMemberId(participantId), memberId = MemberId(memberId), inviteSlug = "a".repeat(16))
+
+    /** 임의 주인(receiver)·공개범위 글. 04 페이지 검증용. */
+    private fun pagePaper(
+        id: Long,
+        sender: Long,
+        receiver: Long,
+        visibility: RollingPaperVisibility,
+    ): RollingPaper =
+        RollingPaper(
+            id = RollingPaperId(id),
+            senderId = RollingPaperMemberId(sender),
+            receiverId = RollingPaperMemberId(receiver),
+            cohortId = CohortId(cohort),
+            stationery = RollingPaperStationery.HOLLY,
+            visibility = visibility,
+            content = "내용$id",
+            requestKey = "r$id",
+            createdAt = Instant.parse("2026-12-22T00:00:00Z"),
+        )
 
     /** 내가(참여자 1) 받은 글. 보낸 참여자 id 만 지정. */
     private fun receivedPaper(
@@ -314,6 +471,7 @@ class RollingPaperQueryServiceTest {
     private class FakeMemberPort(
         private val exists: Boolean,
         private val participants: List<RollingPaperMember>,
+        private val inviteOwner: RollingPaperMember?,
     ) : RollingPaperMemberPersistencePort {
         override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
             if (exists) {
@@ -334,7 +492,7 @@ class RollingPaperQueryServiceTest {
 
         override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
 
-        override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+        override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = inviteOwner
     }
 
     private class FakeExternalPort : ExternalMemberPersistencePort {
@@ -354,7 +512,9 @@ class RollingPaperQueryServiceTest {
         private val memberName: String,
         private val membersForAssemble: List<Member>,
     ) : MemberQueryUseCase {
-        override fun getMemberById(memberId: MemberId): Member = Member(id = memberId, name = memberName, signupEmail = "m@x.io", status = MemberStatus.ACTIVE)
+        override fun getMemberById(memberId: MemberId): Member =
+            membersForAssemble.find { it.id == memberId }
+                ?: Member(id = memberId, name = memberName, signupEmail = "m@x.io", status = MemberStatus.ACTIVE)
 
         override fun getMembersByIds(memberIds: List<MemberId>): List<Member> = membersForAssemble.filter { it.id in memberIds }
 

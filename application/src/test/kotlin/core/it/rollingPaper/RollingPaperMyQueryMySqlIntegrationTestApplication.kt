@@ -2,6 +2,7 @@ package core.it.rollingPaper
 
 import core.application.common.configuration.JooqDslConfig
 import core.persistence.externalMember.repository.ExternalMemberRepository
+import core.persistence.member.repository.MemberProfileCardRepository
 import core.persistence.rollingPaper.repository.RollingPaperMemberRepository
 import core.persistence.rollingPaper.repository.RollingPaperRecipientRepository
 import core.persistence.rollingPaper.repository.RollingPaperRepository
@@ -22,5 +23,6 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories
     RollingPaperMemberRepository::class,
     RollingPaperRecipientRepository::class,
     ExternalMemberRepository::class,
+    MemberProfileCardRepository::class,
 )
 class RollingPaperMyQueryMySqlIntegrationTestApplication
