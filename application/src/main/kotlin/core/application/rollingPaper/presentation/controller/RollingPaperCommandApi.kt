@@ -213,7 +213,7 @@ interface RollingPaperCommandApi {
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "ROLLING_PAPER-409-03 이미 신고함 / 409-02 참여자 동시 생성 충돌 — FE 는 둘 다 '이미 신고함'으로 처리",
+                description = "ROLLING_PAPER-409-03 이미 신고함 / 409-02 참여자 동시 생성 충돌(잠시 후 재시도)",
             ),
         ],
     )

@@ -13,7 +13,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 data class RollingPaperParticipantResponse(
     @field:Schema(description = "표시 이름. unknown(탈퇴·삭제·참여자 없음)이면 null")
     val name: String?,
-    @field:Schema(description = "디퍼일 때만 값. 보는 사람도 디퍼면 이 값으로 디퍼 프로필 페이지로 이동할 수 있다(비디퍼·외부인은 접근 불가, 403)")
+    @field:Schema(description = "디퍼일 때만 값. 보는 사람도 디퍼면 이 값으로 디퍼 프로필 페이지로 이동할 수 있다")
     val memberId: Long?,
     @field:Schema(description = "현재 기수 디퍼 여부")
     val isDeeper: Boolean,
