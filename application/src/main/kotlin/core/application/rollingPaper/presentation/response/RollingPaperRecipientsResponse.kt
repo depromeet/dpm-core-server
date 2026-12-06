@@ -25,6 +25,6 @@ data class RollingPaperRecipientInfo(
         allowableValues = ["WEB", "SERVER", "DESIGN", "IOS", "ANDROID"],
     )
     val part: MemberPart?,
-    @field:Schema(description = "내가 이 사람에게 한 장이라도 쓴 적 있으면 true(숨겨진/삭제된 글 제외). FE가 ‘작성함’으로 표시")
+    @field:Schema(description = "내가 이 사람에게 한 장이라도 쓴 적 있으면 true(삭제된 글 제외). FE가 ‘작성함’으로 표시")
     val alreadyWritten: Boolean,
 )

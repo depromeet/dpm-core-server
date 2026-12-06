@@ -8,7 +8,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
 
-@Tag(name = "Member Profile Card", description = "디퍼 프로필 카드 조회 (04 디퍼 마이페이지 상단)")
+@Tag(name = "Member Profile Card", description = "디퍼 프로필 카드 조회 (디퍼 마이페이지 상단)")
 interface MemberProfileCardApi {
     @Operation(
         summary = "디퍼 프로필 카드 조회",

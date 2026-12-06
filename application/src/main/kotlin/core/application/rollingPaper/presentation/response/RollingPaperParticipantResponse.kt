@@ -4,16 +4,16 @@ import core.domain.member.enums.MemberPart
 import io.swagger.v3.oas.annotations.media.Schema
 
 /**
- * 롤링페이퍼 사람(보낸/받는) 표시 정보. 받은·보낸 목록(#768)과 디퍼 페이지(#769)가 공용으로 쓴다.
- * - 디퍼: 이름·memberId·기수·팀·파트 (memberId 있으면 FE 가 04 프로필로 이동)
+ * 롤링페이퍼 사람(보낸/받는) 표시 정보. 받은·보낸 목록과 디퍼 페이지가 공용으로 쓴다.
+ * - 디퍼: 이름·memberId·기수·팀·파트 (보는 사람도 디퍼면 memberId 로 디퍼 프로필 페이지 이동 가능)
  * - 비디퍼 회원(PENDING·OB·정지·종료·MASTER)·외부인: 이름만, memberId=null, isDeeper=false
- * - 알 수 없음(탈퇴·삭제·영구삭제로 참여자 dangling): name=null, unknown=true
+ * - 알 수 없음(탈퇴·삭제): name=null, unknown=true
  */
 @Schema(description = "롤링페이퍼 사람 표시 정보(디퍼면 프로필 이동 가능, 비디퍼는 이름만, 탈퇴·삭제는 unknown)")
 data class RollingPaperParticipantResponse(
     @field:Schema(description = "표시 이름. unknown(탈퇴·삭제·참여자 없음)이면 null")
     val name: String?,
-    @field:Schema(description = "디퍼일 때만 값. 있으면 FE 가 04 프로필로 이동 가능, 없으면 불가")
+    @field:Schema(description = "디퍼일 때만 값. 보는 사람도 디퍼면 이 값으로 디퍼 프로필 페이지로 이동할 수 있다")
     val memberId: Long?,
     @field:Schema(description = "현재 기수 디퍼 여부")
     val isDeeper: Boolean,

@@ -3,7 +3,7 @@ package core.application.member.presentation.response
 import core.domain.member.enums.MemberPart
 import io.swagger.v3.oas.annotations.media.Schema
 
-@Schema(description = "디퍼 프로필 카드(04 마이페이지 상단). 이후 소셜 배지가 이 응답에 확장될 수 있다")
+@Schema(description = "디퍼 프로필 카드(마이페이지 상단). 이후 소셜 배지가 이 응답에 확장될 수 있다")
 data class MemberProfileCardResponse(
     val memberId: Long,
     @field:Schema(description = "실명")

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 롤링페이퍼 조회 API. 이벤트·받는 사람 목록·내 요약·받은/보낸 목록·친구 페이지(04·D3)·초대장(D1) 구현 완료.
+ * 롤링페이퍼 조회 API. 이벤트·받는 사람 목록·내 요약·받은/보낸 목록·친구 페이지·초대장 조회.
  */
 @RestController
 class RollingPaperQueryController(
@@ -75,7 +75,7 @@ class RollingPaperQueryController(
     ): CustomResponse<RollingPaperPageResponse> =
         CustomResponse.ok(rollingPaperQueryService.getRollingPapersByInvite(slug, memberId))
 
-    // 초대장 첫 화면(D1)은 비로그인으로도 열린다 → @PreAuthorize 없음. 로그인했으면 isMine 계산용으로만 식별자를 읽는다.
+    // 초대장 첫 화면은 비로그인으로도 열린다 → @PreAuthorize 없음. 로그인했으면 isMine 계산용으로만 식별자를 읽는다.
     @GetMapping("/v3/rolling-papers/invites/{slug}")
     override fun getInvitePreview(
         @PathVariable(name = "slug") slug: String,
