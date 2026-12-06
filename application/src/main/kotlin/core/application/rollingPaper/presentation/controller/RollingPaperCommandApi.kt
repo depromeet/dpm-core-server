@@ -9,7 +9,9 @@ import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.parameters.RequestBody
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -20,11 +22,21 @@ import io.swagger.v3.oas.annotations.tags.Tag
 )
 interface RollingPaperCommandApi {
     @Operation(
-        summary = "롤링페이퍼 작성 — 받는 사람 목록(03)에서",
+        summary = "롤링페이퍼 작성 — 받는 사람 목록에서",
         description =
-            "현재 기수 디퍼가 다른 디퍼에게 쓴다. 받는 사람은 경로의 memberId(03 받는 사람 목록에서 고른 회원). " +
-                "작성자도 현재 기수 디퍼여야 한다. 같은 사람에게 여러 장 가능. requestKey 로 중복 전송을 막는다. " +
-                "처음 쓰면 보낸/받는 참여자 행이 생성된다.",
+            "현재 기수 디퍼가 다른 디퍼에게 쓴다. 받는 사람은 경로의 memberId. 작성자도 현재 기수 디퍼여야 한다. " +
+                "같은 사람에게 여러 장 쓸 수 있다. 내용은 200자 이내·공백만은 불가. requestKey 로 중복 전송을 막는다.",
+        requestBody =
+            RequestBody(
+                description = "작성 요청",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = RollingPaperWriteRequest::class),
+                        examples = [ExampleObject(name = "작성 예시", value = WRITE_EXAMPLE)],
+                    ),
+                ],
+            ),
     )
     @ApiResponses(
         value = [
@@ -56,7 +68,19 @@ interface RollingPaperCommandApi {
         summary = "롤링페이퍼 작성 — 초대링크로",
         description =
             "로그인한 누구나(비디퍼 포함) 초대링크 주인에게 쓴다. 받는 사람은 경로의 slug(초대링크 주소에서 옴). " +
-                "주인이 PENDING·OB 등 비디퍼여도 받을 수 있고, 탈퇴·삭제된 주인이면 404. requestKey 로 중복 전송을 막는다.",
+                "주인이 PENDING·OB 등 비디퍼여도 받을 수 있고, 탈퇴·삭제된 주인이면 404. " +
+                "내용은 200자 이내·공백만은 불가. requestKey 로 중복 전송을 막는다.",
+        requestBody =
+            RequestBody(
+                description = "작성 요청",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = RollingPaperWriteRequest::class),
+                        examples = [ExampleObject(name = "작성 예시", value = WRITE_EXAMPLE)],
+                    ),
+                ],
+            ),
     )
     @ApiResponses(
         value = [
@@ -79,8 +103,19 @@ interface RollingPaperCommandApi {
     @Operation(
         summary = "롤링페이퍼 작성 — 이어서 답장",
         description =
-            "로그인한 누구나 내가 받은 글에 답장한다. 경로의 rollingPaperId 는 07 받은 목록의 글 id. " +
-                "받는 사람은 그 글을 보낸 사람으로 자동 지정된다. 내가 받은(현재 기수) 글이 아니면 400.",
+            "로그인한 누구나 내가 받은 글에 답장한다. 경로의 rollingPaperId 는 받은 목록의 글 id. " +
+                "받는 사람은 그 글을 보낸 사람으로 자동 지정된다. 내가 받은(현재 기수) 글이 아니면 400. 내용은 200자 이내·공백만은 불가.",
+        requestBody =
+            RequestBody(
+                description = "작성 요청",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = RollingPaperWriteRequest::class),
+                        examples = [ExampleObject(name = "작성 예시", value = WRITE_EXAMPLE)],
+                    ),
+                ],
+            ),
     )
     @ApiResponses(
         value = [
@@ -89,7 +124,7 @@ interface RollingPaperCommandApi {
                 responseCode = "400",
                 description =
                     "ROLLING_PAPER-400-01~03 내용·기간 / " +
-                        "400-05 답장할 수 없는 글(없음·숨김·내가 받은 글 아님·이전 기수 글·보낸 사람 탈퇴·삭제)",
+                        "400-05 답장할 수 없는 글(없음·삭제·내가 받은 글 아님·이전 기수 글·원래 글을 보낸 사람이 탈퇴·삭제)",
             ),
             ApiResponse(
                 responseCode = "409",
@@ -106,8 +141,8 @@ interface RollingPaperCommandApi {
     @Operation(
         summary = "내 초대링크 발급",
         description =
-            "로그인한 누구나 자신의 초대링크 slug 를 발급받는다(내 참여자 행이 없으면 생성). 여러 번 호출해도 같은 slug. " +
-                "작성과 동일하게 이벤트 진행 중(OPEN)에만 허용한다. 응답은 slug 만(초대 경로는 FE 가 붙인다).",
+            "로그인한 누구나 자신의 초대링크 slug 를 발급받는다. 여러 번 호출해도 같은 slug. " +
+                "작성과 동일하게 이벤트 진행 중(OPEN)에만 허용한다. 응답은 slug 뿐이고, FE 가 롤페 웹 초대 주소에 이 slug 를 붙여 만든다.",
     )
     @ApiResponses(
         value = [
@@ -120,7 +155,7 @@ interface RollingPaperCommandApi {
 
     @Operation(
         summary = "받은 롤링페이퍼 한 장 읽음",
-        description = "받은 롤페 상세(07-2) 진입 시 호출한다. 보낸 롤페 상세에서는 호출하지 않는다. 멱등(여러 번 호출해도 결과 동일).",
+        description = "받은 롤페 상세 진입 시 호출한다. 보낸 롤페 상세에서는 호출하지 않는다. 멱등(여러 번 호출해도 결과 동일).",
     )
     @ApiResponses(
         value = [
@@ -131,7 +166,7 @@ interface RollingPaperCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "ROLLING_PAPER-404-02 내가 받은 글이 아님·없음·숨김·참여자 행 없음(구분하지 않음)",
+                description = "ROLLING_PAPER-404-02 내가 받은 글이 아님·없음·삭제(구분하지 않음)",
             ),
         ],
     )
@@ -145,6 +180,20 @@ interface RollingPaperCommandApi {
         description =
             "내가 내용을 볼 수 있는 롤페 중 내가 쓴 글이 아닌 것만 신고할 수 있다(받은 사람=전부, 제3자=공개글만, 보낸 사람=불가). " +
                 "사유가 ETC(기타)면 detail 필수(공백 불가·100자 이내). 이벤트 종료 후에도 신고할 수 있다. 같은 글은 1회만.",
+        requestBody =
+            RequestBody(
+                description = "신고 요청",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = RollingPaperReportRequest::class),
+                        examples = [
+                            ExampleObject(name = "일반 사유", value = """{"reason": "SPAM"}"""),
+                            ExampleObject(name = "기타(직접 입력)", value = """{"reason": "ETC", "detail": "욕설이 담겨 있어요"}"""),
+                        ],
+                    ),
+                ],
+            ),
     )
     @ApiResponses(
         value = [
@@ -157,14 +206,14 @@ interface RollingPaperCommandApi {
                 responseCode = "400",
                 description = "ROLLING_PAPER-400-06 신고 사유 형식 오류(ETC 인데 detail 공백·100자 초과)",
             ),
-            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-02 본인이 쓴 글 신고 불가(FE에서 버튼 숨김)"),
+            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-02 본인이 쓴 글은 신고할 수 없음"),
             ApiResponse(
                 responseCode = "404",
-                description = "ROLLING_PAPER-404-02 대상 롤페 없음·삭제·볼 수 없음(남의 비공개 글. 존재 숨김)",
+                description = "ROLLING_PAPER-404-02 대상 롤페 없음·삭제·볼 수 없음(남의 비공개 글. 있는지 알려주지 않음)",
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "ROLLING_PAPER-409-03 이미 신고함 / ROLLING_PAPER-409-02 참여자 생성 동시 충돌",
+                description = "ROLLING_PAPER-409-03 이미 신고함 / 409-02 참여자 동시 생성 충돌 — FE 는 둘 다 '이미 신고함'으로 처리",
             ),
         ],
     )
@@ -173,4 +222,16 @@ interface RollingPaperCommandApi {
         memberId: MemberId,
         request: RollingPaperReportRequest,
     ): CustomResponse<Void>
+
+    companion object {
+        // 작성 3경로(목록·초대링크·답장) 공통 요청 예시
+        private const val WRITE_EXAMPLE = """
+            {
+              "stationery": "HOLLY",
+              "content": "메리 크리스마스! 한 해 고생 많았어요.",
+              "visibility": "PUBLIC",
+              "requestKey": "11111111-1111-1111-1111-111111111111"
+            }
+            """
+    }
 }

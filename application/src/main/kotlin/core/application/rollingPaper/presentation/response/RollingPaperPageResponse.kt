@@ -6,14 +6,14 @@ import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
 /**
- * 친구 롤링페이퍼 페이지(04 디퍼 페이지·D3 초대링크 공용). 주인이 받은 롤페를 본다.
- * 04 는 이 owner 를 디퍼 프로필 카드로 그대로 쓴다(#776 프로필 API 를 따로 부르지 않는다).
+ * 친구 롤링페이퍼 페이지(디퍼 페이지·초대링크 공용). 주인이 받은 롤페를 본다.
+ * 주인 프로필을 그대로 담아 주므로 디퍼 프로필 카드 API 를 따로 부르지 않아도 된다.
  */
-@Schema(description = "친구 롤링페이퍼 페이지(04·D3). 주인 프로필 + 받은 롤페 수 + 목록")
+@Schema(description = "친구 롤링페이퍼 페이지. 주인 프로필 + 받은 롤페 수 + 목록")
 data class RollingPaperPageResponse(
-    @field:Schema(description = "주인 표시(디퍼면 이름·기수·팀·파트, 비디퍼·외부인이면 이름만)")
+    @field:Schema(description = "주인 표시(디퍼면 이름·기수·팀·파트, 비디퍼면 이름만)")
     val owner: RollingPaperParticipantResponse,
-    @field:Schema(description = "주인이 받은 롤페 수(현재 기수·숨김 제외)")
+    @field:Schema(description = "주인이 받은 롤페 수(현재 기수·삭제 제외)")
     val receivedCount: Int,
     val rollingPapers: List<RollingPaperPageItem>,
 )
