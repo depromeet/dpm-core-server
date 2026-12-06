@@ -149,11 +149,14 @@ cors:
     - https://local-core.depromeet.shop:3010
     - https://local-admin.depromeet.shop:3020
     - https://local-core.depromeet.com:3010
+    - https://local-core.depromeet.com:3011
     - https://local-admin.depromeet.com:3020
     - https://dev.depromeet.com
     - https://dev-admin.depromeet.com
+    - https://dev-rolling-paper.depromeet.com
     - https://core.depromeet.com
     - https://admin.depromeet.com
+    - https://rolling-paper.depromeet.com
     - https://api.depromeet.com
     # OAuth2 provider origins (required for OAuth2 callbacks)
     - https://appleid.apple.com
