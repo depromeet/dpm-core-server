@@ -28,6 +28,21 @@ class HttpCookieOAuth2AuthorizationRequestRepositoryTest {
         assertThat(cookies).anyMatch { it.startsWith("OAUTH2_REDIRECT_URI=") }
     }
 
+    @Test
+    fun `save authorization request stores browser redirect cookie for rolling paper web origin`() {
+        val repository = createRepository()
+        val request =
+            MockHttpServletRequest("GET", "/oauth2/authorization/kakao").apply {
+                addHeader("Referer", "https://rolling-paper.depromeet.com/login")
+            }
+        val response = MockHttpServletResponse()
+
+        repository.saveAuthorizationRequest(createAuthorizationRequest(), request, response)
+
+        val cookies = response.getHeaders("Set-Cookie")
+        assertThat(cookies).anyMatch { it.startsWith("OAUTH2_REDIRECT_URI=") }
+    }
+
     private fun createRepository(): HttpCookieOAuth2AuthorizationRequestRepository =
         HttpCookieOAuth2AuthorizationRequestRepository(
             authorizationRequestCookieValueMapper = AuthorizationRequestCookieValueMapper(),
@@ -41,6 +56,7 @@ class HttpCookieOAuth2AuthorizationRequestRepositoryTest {
                                         "https://core.depromeet.com",
                                         "https://admin.depromeet.com",
                                         "https://api.depromeet.com",
+                                        "https://rolling-paper.depromeet.com",
                                         "https://kauth.kakao.com",
                                         "https://appleid.apple.com",
                                     ),
