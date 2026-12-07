@@ -137,7 +137,26 @@ class OAuthCallbackRedirectService(
             ?.value
             ?.takeIf { it.isNotBlank() }
             ?.let(::decode)
-            ?.let(::toAppOriginRedirect)
+            ?.let(::validateStoredRedirectUri)
+
+    // 쿠키에 저장된 URL 은 이미 서버가 직접 쓴 값(코어 origin + "/" 또는 롤페 origin + "/redirect")이므로
+    // origin 허용 여부만 검증하고 path 는 유지한다.
+    // toAppOriginRedirect 로 다시 가공하면 롤페의 "/redirect" 가 "/" 로 돌아가 FE 가 콜백 페이지로 가지 못한다.
+    private fun validateStoredRedirectUri(candidate: String): String? =
+        runCatching {
+            val uri = URI.create(candidate)
+            val host = uri.host.lowercase()
+
+            require(host !in DISALLOWED_REDIRECT_HOSTS && DISALLOWED_REDIRECT_PREFIXES.none(host::startsWith)) {
+                "Disallowed OAuth browser redirect target: $host"
+            }
+
+            if (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+                redirectUriValidator.validate(candidate)
+            }
+
+            candidate
+        }.getOrNull()
 
     /**
      * Remember only the FE origin root ("https://host:port/").
