@@ -200,6 +200,8 @@ class RollingPaperParticipantAssemblerTest {
             provider: OAuthProvider,
             externalId: String,
         ) = throw NotImplementedError("미사용")
+
+        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("미사용")
     }
 
     private class FakeRecipientPort(

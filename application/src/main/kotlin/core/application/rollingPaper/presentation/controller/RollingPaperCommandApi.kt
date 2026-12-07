@@ -7,6 +7,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperInviteRes
 import core.application.rollingPaper.presentation.response.RollingPaperWriteResponse
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
@@ -18,7 +19,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 
 @Tag(
     name = "Rolling Paper Command",
-    description = "롤링페이퍼 작성·초대링크·읽음·신고 API",
+    description = "롤링페이퍼 작성·초대링크·읽음·신고·탈퇴 API",
 )
 interface RollingPaperCommandApi {
     @Operation(
@@ -67,7 +68,7 @@ interface RollingPaperCommandApi {
     @Operation(
         summary = "롤링페이퍼 작성 — 초대링크로",
         description =
-            "로그인한 누구나(비디퍼 포함) 초대링크 주인에게 쓴다. 받는 사람은 경로의 slug(초대링크 주소에서 옴). " +
+            "로그인한 누구나(비디퍼·외부인 포함) 초대링크 주인에게 쓴다. 받는 사람은 경로의 slug(초대링크 주소에서 옴). " +
                 "주인이 PENDING·OB 등 비디퍼여도 받을 수 있고, 탈퇴·삭제된 주인이면 404. " +
                 "내용은 200자 이내·공백만은 불가. requestKey 로 중복 전송을 막는다.",
         requestBody =
@@ -96,14 +97,14 @@ interface RollingPaperCommandApi {
     )
     fun writeViaInvite(
         slug: String,
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
         request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse>
 
     @Operation(
         summary = "롤링페이퍼 작성 — 이어서 답장",
         description =
-            "로그인한 누구나 내가 받은 글에 답장한다. 경로의 rollingPaperId 는 받은 목록의 글 id. " +
+            "로그인한 누구나(외부인 포함) 내가 받은 글에 답장한다. 경로의 rollingPaperId 는 받은 목록의 글 id. " +
                 "받는 사람은 그 글을 보낸 사람으로 자동 지정된다. 내가 받은(현재 기수) 글이 아니면 400. 내용은 200자 이내·공백만은 불가.",
         requestBody =
             RequestBody(
@@ -134,14 +135,14 @@ interface RollingPaperCommandApi {
     )
     fun writeReply(
         rollingPaperId: RollingPaperId,
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
         request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse>
 
     @Operation(
         summary = "내 초대링크 발급",
         description =
-            "로그인한 누구나 자신의 초대링크 slug 를 발급받는다. 여러 번 호출해도 같은 slug. " +
+            "로그인한 누구나(외부인 포함) 자신의 초대링크 slug 를 발급받는다. 여러 번 호출해도 같은 slug. " +
                 "작성과 동일하게 이벤트 진행 중(OPEN)에만 허용한다. 응답은 slug 뿐이고, FE 가 롤페 웹 초대 주소에 이 slug 를 붙여 만든다.",
     )
     @ApiResponses(
@@ -151,7 +152,7 @@ interface RollingPaperCommandApi {
             ApiResponse(responseCode = "409", description = "ROLLING_PAPER-409-02 참여자 생성 동시 충돌(잠시 후 재시도)"),
         ],
     )
-    fun createMyInvite(memberId: MemberId): CustomResponse<RollingPaperInviteResponse>
+    fun createMyInvite(principal: RollingPaperPrincipal): CustomResponse<RollingPaperInviteResponse>
 
     @Operation(
         summary = "받은 롤링페이퍼 한 장 읽음",
@@ -172,7 +173,7 @@ interface RollingPaperCommandApi {
     )
     fun markRead(
         rollingPaperId: RollingPaperId,
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
     ): CustomResponse<Void>
 
     @Operation(
@@ -219,9 +220,30 @@ interface RollingPaperCommandApi {
     )
     fun report(
         rollingPaperId: RollingPaperId,
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
         request: RollingPaperReportRequest,
     ): CustomResponse<Void>
+
+    @Operation(
+        summary = "외부인 탈퇴",
+        description =
+            "외부인 계정을 삭제한다(deleted_at 세팅 + 리프레시 토큰 전부 삭제). " +
+                "외부인 토큰이 아닌 경우(디퍼 회원 등) 404.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "204",
+                description = "탈퇴 성공 (data 없음)",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description = "ROLLING_PAPER-404-05 외부인 계정 없음 또는 외부인 토큰이 아님",
+            ),
+        ],
+    )
+    fun withdrawExternalMember(principal: RollingPaperPrincipal): CustomResponse<Void>
 
     companion object {
         // 작성 3경로(목록·초대링크·답장) 공통 요청 예시

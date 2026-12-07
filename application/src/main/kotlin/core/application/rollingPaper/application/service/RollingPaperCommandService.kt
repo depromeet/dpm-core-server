@@ -7,6 +7,7 @@ import core.application.rollingPaper.application.properties.RollingPaperEventPro
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.port.outbound.ExternalMemberRefreshTokenPersistencePort
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
@@ -21,6 +22,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePo
 import core.domain.rollingPaper.service.InviteSlugGenerator
 import core.domain.rollingPaper.service.ParticipantReachability
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
@@ -41,6 +43,7 @@ class RollingPaperCommandService(
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
     private val rollingPaperMemberPersistencePort: RollingPaperMemberPersistencePort,
     private val externalMemberPersistencePort: ExternalMemberPersistencePort,
+    private val externalMemberRefreshTokenPersistencePort: ExternalMemberRefreshTokenPersistencePort,
     private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
     private val memberQueryUseCase: MemberQueryUseCase,
@@ -69,7 +72,7 @@ class RollingPaperCommandService(
         }
         if (senderMemberId == targetMemberId) throw BusinessException(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED)
         return finishWrite(
-            senderMemberId,
+            RollingPaperPrincipal.Member(senderMemberId),
             cohortId,
             replyToId = null,
             receiver = ReceiverSpec.ForMember(targetMemberId),
@@ -82,7 +85,7 @@ class RollingPaperCommandService(
 
     /** 초대링크(slug)로 쓰기. 로그인한 누구나(비디퍼 포함). 받는 사람 = slug 주인. */
     fun writeViaInvite(
-        senderMemberId: MemberId,
+        senderPrincipal: RollingPaperPrincipal,
         inviteSlug: String,
         stationery: RollingPaperStationery,
         visibility: RollingPaperVisibility,
@@ -93,9 +96,14 @@ class RollingPaperCommandService(
         validateContent(content)
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val owner = resolveInviteOwner(inviteSlug)
-        if (owner.memberId == senderMemberId) throw BusinessException(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED)
+        val isSelf =
+            when (senderPrincipal) {
+                is RollingPaperPrincipal.Member -> owner.memberId == senderPrincipal.memberId
+                is RollingPaperPrincipal.External -> owner.externalMemberId == senderPrincipal.externalMemberId
+            }
+        if (isSelf) throw BusinessException(RollingPaperExceptionCode.SELF_WRITE_NOT_ALLOWED)
         return finishWrite(
-            senderMemberId,
+            senderPrincipal,
             cohortId,
             replyToId = null,
             receiver = ReceiverSpec.Existing(owner),
@@ -108,7 +116,7 @@ class RollingPaperCommandService(
 
     /** 이어서 답장. 로그인한 누구나. 받는 사람 = 원본 글을 보낸 참여자. 내가 받은(현재 기수) 글에만 답장할 수 있다. */
     fun writeReply(
-        senderMemberId: MemberId,
+        senderPrincipal: RollingPaperPrincipal,
         rollingPaperId: Long,
         stationery: RollingPaperStationery,
         visibility: RollingPaperVisibility,
@@ -120,7 +128,7 @@ class RollingPaperCommandService(
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         // 받은 적이 없으면(참여자 행 없음) 답장 대상이 될 수 없다. find 만(행 생성 금지).
         val myParticipant =
-            currentMemberResolver.find(senderMemberId)
+            currentMemberResolver.find(senderPrincipal)
                 ?: throw BusinessException(RollingPaperExceptionCode.CANNOT_REPLY)
         val original =
             rollingPaperPersistencePort.findByIdOrNull(rollingPaperId)
@@ -134,7 +142,7 @@ class RollingPaperCommandService(
         // 받을 사람이 탈퇴·삭제면 로그인해서 볼 수 없으므로 답장을 막는다.
         if (!isReachable(receiver)) throw BusinessException(RollingPaperExceptionCode.CANNOT_REPLY)
         return finishWrite(
-            senderMemberId,
+            senderPrincipal,
             cohortId,
             replyToId = RollingPaperId(rollingPaperId),
             receiver = ReceiverSpec.Existing(receiver),
@@ -151,11 +159,11 @@ class RollingPaperCommandService(
      * 내가 보낸 글은 받는 사람이 내가 아니라 404 → 보낸 글이 읽음 처리될 일이 없다.
      */
     fun markRead(
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
         rollingPaperId: Long,
     ) {
         val participant =
-            currentMemberResolver.find(memberId)
+            currentMemberResolver.find(principal)
                 ?: throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
         val paper =
             rollingPaperPersistencePort.findByIdOrNull(rollingPaperId)
@@ -170,7 +178,7 @@ class RollingPaperCommandService(
     }
 
     private fun finishWrite(
-        senderMemberId: MemberId,
+        senderPrincipal: RollingPaperPrincipal,
         cohortId: CohortId,
         replyToId: RollingPaperId?,
         receiver: ReceiverSpec,
@@ -181,7 +189,7 @@ class RollingPaperCommandService(
     ): Long {
         // ④ 내 참여자가 이미 있으면 requestKey 선조회로 정상 재요청을 걸러 DB 오류 로그를 남기지 않는다.
         //    없으면 이 회원이 보낸 글이 있을 수 없어 건너뛴다.
-        val myExisting = currentMemberResolver.find(senderMemberId)
+        val myExisting = currentMemberResolver.find(senderPrincipal)
         if (myExisting != null &&
             rollingPaperPersistencePort.existsBySenderIdAndRequestKey(myExisting.id!!.value, requestKey)
         ) {
@@ -189,7 +197,7 @@ class RollingPaperCommandService(
         }
 
         // ⑤ 내 참여자 확보 → ⑥ 받는 참여자 확보
-        val senderParticipant = currentMemberResolver.getOrCreate(senderMemberId)
+        val senderParticipant = currentMemberResolver.getOrCreate(senderPrincipal)
         val receiverParticipant =
             when (receiver) {
                 is ReceiverSpec.Existing -> receiver.participant
@@ -217,13 +225,13 @@ class RollingPaperCommandService(
                 throw BusinessException(RollingPaperExceptionCode.DUPLICATE_REQUEST)
             }
 
-        publishWritten(saved, senderMemberId, senderParticipant, receiverParticipant)
+        publishWritten(saved, senderPrincipal, senderParticipant, receiverParticipant)
         return saved.id!!.value
     }
 
     private fun publishWritten(
         saved: RollingPaper,
-        senderMemberId: MemberId,
+        senderPrincipal: RollingPaperPrincipal,
         senderParticipant: RollingPaperMember,
         receiverParticipant: RollingPaperMember,
     ) {
@@ -235,11 +243,32 @@ class RollingPaperCommandService(
                 receiverParticipantId = receiverParticipant.id!!.value,
                 senderMemberId = senderParticipant.memberId?.value,
                 receiverMemberId = receiverParticipant.memberId?.value,
-                // 보낸 사람 이름. 1차에서 작성자는 회원이라 회원 이름을 쓴다(외부인 분기는 다음 이슈에서 여기 한곳에 추가).
-                senderName = memberQueryUseCase.getMemberById(senderMemberId).name,
+                senderName =
+                    when (senderPrincipal) {
+                        is RollingPaperPrincipal.Member ->
+                            memberQueryUseCase.getMemberById(
+                                senderPrincipal.memberId,
+                            ).name
+                        is RollingPaperPrincipal.External ->
+                            externalMemberPersistencePort.findById(senderPrincipal.externalMemberId)?.name ?: ""
+                    },
                 replyToId = saved.replyToId?.value,
             ),
         )
+    }
+
+    /** 외부인 탈퇴. deleted_at 세팅 + 해당 외부인 리프레시 토큰 전부 삭제. 회원 주체면 404. */
+    fun withdrawExternalMember(principal: RollingPaperPrincipal) {
+        when (principal) {
+            is RollingPaperPrincipal.Member ->
+                throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
+            is RollingPaperPrincipal.External -> {
+                externalMemberPersistencePort.findById(principal.externalMemberId)
+                    ?: throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
+                externalMemberRefreshTokenPersistencePort.deleteByExternalMemberId(principal.externalMemberId)
+                externalMemberPersistencePort.softDelete(principal.externalMemberId)
+            }
+        }
     }
 
     private fun resolveInviteOwner(inviteSlug: String): RollingPaperMember {

@@ -10,6 +10,7 @@ import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.aggregate.ExternalMember
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.port.outbound.ExternalMemberRefreshTokenPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.aggregate.Member
 import core.domain.member.enums.MemberStatus
@@ -27,6 +28,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePo
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -203,15 +205,15 @@ class RollingPaperCommandServiceTest {
         val originalId = f.service.writeToMember(sender = 1, target = 2) // 2 가 받음
 
         // 정상: 받은 사람(2)이 읽음 + 멱등(재호출)
-        f.service.markRead(MemberId(2), originalId)
-        f.service.markRead(MemberId(2), originalId)
+        f.service.markRead(RollingPaperPrincipal.Member(MemberId(2)), originalId)
+        f.service.markRead(RollingPaperPrincipal.Member(MemberId(2)), originalId)
 
         // 404: 참여자 행 없는 사람(5)
-        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(5), originalId) }
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(RollingPaperPrincipal.Member(MemberId(5)), originalId) }
         // 404: 보낸 사람(1)이 자기가 보낸 글을 읽기(받는 사람 아님)
-        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(1), originalId) }
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(RollingPaperPrincipal.Member(MemberId(1)), originalId) }
         // 404: 없는 글
-        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(2), 999_999) }
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(RollingPaperPrincipal.Member(MemberId(2)), 999_999) }
 
         // 404: 숨김(deleted) 글 — findByIdOrNull 이 숨김을 제외해 null → 404
         f.papers.seed(
@@ -228,7 +230,7 @@ class RollingPaperCommandServiceTest {
                 deletedAt = open,
             ),
         )
-        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(MemberId(2), 700) }
+        assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) { f.service.markRead(RollingPaperPrincipal.Member(MemberId(2)), 700) }
     }
 
     // --- 기간·내용 ---
@@ -314,6 +316,7 @@ class RollingPaperCommandServiceTest {
                 rollingPaperPersistencePort = paperPort,
                 rollingPaperMemberPersistencePort = memberPort,
                 externalMemberPersistencePort = FakeExternalMemberPersistencePort(),
+                externalMemberRefreshTokenPersistencePort = FakeExternalMemberRefreshTokenPersistencePort(),
                 recipientPersistencePort = FakeRollingPaperRecipientPersistencePort(members, memberships, rolesInCohort, cohort),
                 currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
                 memberQueryUseCase = FakeMemberQueryUseCase(members),
@@ -341,14 +344,14 @@ class RollingPaperCommandServiceTest {
         slug: String,
         content: String = "메리 크리스마스",
         requestKey: String = "key-1",
-    ): Long = writeViaInvite(MemberId(sender), slug, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
+    ): Long = writeViaInvite(RollingPaperPrincipal.Member(MemberId(sender)), slug, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
 
     private fun RollingPaperCommandService.writeReply(
         sender: Long,
         rollingPaperId: Long,
         content: String = "답장",
         requestKey: String = "reply-1",
-    ): Long = writeReply(MemberId(sender), rollingPaperId, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
+    ): Long = writeReply(RollingPaperPrincipal.Member(MemberId(sender)), rollingPaperId, RollingPaperStationery.HOLLY, RollingPaperVisibility.PUBLIC, content, requestKey)
 
     private fun assertCode(
         expected: RollingPaperExceptionCode,
@@ -516,6 +519,40 @@ class RollingPaperCommandServiceTest {
             provider: OAuthProvider,
             externalId: String,
         ): ExternalMember? = null
+
+        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("테스트 미사용")
+    }
+
+    private class FakeExternalMemberRefreshTokenPersistencePort : ExternalMemberRefreshTokenPersistencePort {
+        override fun save(
+            externalMemberId: ExternalMemberId,
+            tokenHash: String,
+            deviceId: String?,
+            issuedAt: java.time.Instant,
+            expiresAt: java.time.Instant,
+            tokenJti: String,
+        ): Unit = throw NotImplementedError("테스트 미사용")
+
+        override fun deleteByExternalMemberIdAndDeviceId(
+            externalMemberId: ExternalMemberId,
+            deviceId: String,
+        ): Unit = throw NotImplementedError("테스트 미사용")
+
+        override fun deleteByExternalMemberId(externalMemberId: ExternalMemberId): Unit = Unit
+
+        override fun countActiveByExternalMemberId(externalMemberId: ExternalMemberId): Long = 0
+
+        override fun deleteOldestActiveExcept(
+            externalMemberId: ExternalMemberId,
+            keep: Int,
+        ): Unit = Unit
+
+        override fun deleteByTokenHashIfExternal(tokenHash: String): ExternalMemberId? = null
+
+        override fun findExternalMemberIdByTokenHashIfNotRotated(
+            tokenHash: String,
+            now: java.time.Instant,
+        ): ExternalMemberId? = null
     }
 
     private class FakeRollingPaperRecipientPersistencePort(

@@ -2,13 +2,13 @@ package core.application.rollingPaper.application.service
 
 import core.application.common.exception.BusinessException
 import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
-import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaperReport
 import core.domain.rollingPaper.enums.RollingPaperReportReason
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperReportConflictException
 import core.domain.rollingPaper.port.outbound.RollingPaperReportPersistencePort
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -30,7 +30,7 @@ class RollingPaperReportService(
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
 ) {
     fun report(
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
         rollingPaperId: Long,
         reason: RollingPaperReportReason,
         detail: String?,
@@ -47,7 +47,7 @@ class RollingPaperReportService(
                 ?: throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
 
         // 내 참여자 행이 없을 수 있다(04 를 구경만 한 디퍼 등). viewerId=null 이면 제3자로 보고 PUBLIC 만 볼 수 있다.
-        val myParticipant = currentMemberResolver.find(memberId)
+        val myParticipant = currentMemberResolver.find(principal)
         if (!paper.isContentVisibleTo(myParticipant?.id)) {
             throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
         }
@@ -57,7 +57,7 @@ class RollingPaperReportService(
         }
 
         // 검증을 모두 통과한 뒤에만 참여자 행을 확보한다(거절 요청이 행을 만들지 않도록).
-        val reporter = currentMemberResolver.getOrCreate(memberId)
+        val reporter = currentMemberResolver.getOrCreate(principal)
 
         try {
             rollingPaperReportPersistencePort.save(

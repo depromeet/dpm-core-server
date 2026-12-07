@@ -15,6 +15,7 @@ import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.enums.RollingPaperReportReason
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import jakarta.servlet.Filter
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -87,7 +88,7 @@ class RollingPaperContractControllerTest {
     @BeforeEach
     fun setup() {
         reset(commandService, inviteService, reportService)
-        Mockito.`when`(inviteService.createMyInvite(MemberId(1))).thenReturn("a1b2c3d4e5f6g7h8")
+        Mockito.`when`(inviteService.createMyInvite(RollingPaperPrincipal.Member(MemberId(1)))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
                 .addFilters<org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder>(
@@ -99,7 +100,7 @@ class RollingPaperContractControllerTest {
     @Test
     fun `신고는 로그인만 하면(역할 없어도) 2xx 이며 report 를 호출한다`() {
         mvc.perform(authenticated(reportEndpoint())).andExpect(status().is2xxSuccessful)
-        verify(reportService).report(MemberId(1), 1, RollingPaperReportReason.SPAM, null)
+        verify(reportService).report(RollingPaperPrincipal.Member(MemberId(1)), 1, RollingPaperReportReason.SPAM, null)
     }
 
     @Test
@@ -127,7 +128,7 @@ class RollingPaperContractControllerTest {
         mvc.perform(authenticated(writeReplyEndpoint())).andExpect(status().is2xxSuccessful)
         mvc.perform(authenticated(createInviteEndpoint())).andExpect(status().is2xxSuccessful)
         verify(commandService).writeViaInvite(
-            MemberId(1),
+            RollingPaperPrincipal.Member(MemberId(1)),
             "a1b2c3d4e5f6g7h8",
             RollingPaperStationery.HOLLY,
             RollingPaperVisibility.PUBLIC,

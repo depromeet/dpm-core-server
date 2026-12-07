@@ -23,4 +23,7 @@ interface ExternalMemberPersistencePort {
         provider: OAuthProvider,
         externalId: String,
     ): ExternalMember?
+
+    /** 외부인을 소프트삭제한다. deleted_at 세팅. */
+    fun softDelete(id: ExternalMemberId)
 }
