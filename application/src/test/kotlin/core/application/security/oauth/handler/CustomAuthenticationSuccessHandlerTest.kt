@@ -9,6 +9,7 @@ import core.application.security.oauth.token.JwtTokenInjector
 import core.domain.member.port.inbound.HandleMemberLoginUseCase
 import core.domain.member.vo.MemberId
 import core.domain.refreshToken.aggregate.RefreshToken
+import core.domain.rollingPaper.port.inbound.RollingPaperLoginUseCase
 import core.domain.security.oauth.dto.LoginResult
 import core.domain.security.oauth.dto.OAuthAttributes
 import org.assertj.core.api.Assertions.assertThat
@@ -28,9 +29,10 @@ import java.time.Instant
 class CustomAuthenticationSuccessHandlerTest {
     private val injector = mock(JwtTokenInjector::class.java)
     private val login = mock(HandleMemberLoginUseCase::class.java)
+    private val rollingPaperLogin = mock(RollingPaperLoginUseCase::class.java)
     private val redirects = mock(OAuthCallbackRedirectService::class.java)
     private val devices = mock(DeviceIdResolver::class.java)
-    private val handler = CustomAuthenticationSuccessHandler(injector, login, redirects, devices)
+    private val handler = CustomAuthenticationSuccessHandler(injector, login, rollingPaperLogin, redirects, devices)
     private val request = MockHttpServletRequest()
     private val response = MockHttpServletResponse()
     private val attributes = mock(OAuthAttributes::class.java)
@@ -96,6 +98,7 @@ class CustomAuthenticationSuccessHandlerTest {
 
         assertThatThrownBy { handler.onAuthenticationSuccess(request, response, authentication) }
             .isInstanceOf(IllegalStateException::class.java)
-        verifyNoMoreInteractions(injector, redirects)
+        // redirects.readClient 는 분기 검사용으로 반드시 호출되지만, 리다이렉트 URI 구성·토큰 주입은 일어나지 않아야 한다.
+        verifyNoMoreInteractions(injector)
     }
 }

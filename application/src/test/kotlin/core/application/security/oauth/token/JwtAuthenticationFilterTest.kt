@@ -1,6 +1,7 @@
 package core.application.security.oauth.token
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.member.port.outbound.MemberPersistencePort
 import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
@@ -19,7 +20,8 @@ class JwtAuthenticationFilterTest {
     private val jwtTokenProvider = mock(JwtTokenProvider::class.java)
     private val members = mock(MemberPersistencePort::class.java)
     private val identities = mock(LoginIdentityValidator::class.java)
-    private val filter = JwtAuthenticationFilter(jwtTokenProvider, JwtTokenResolver(), ObjectMapper(), members, identities, mock(MergedMemberResolver::class.java))
+    private val externalMembers = mock(ExternalMemberPersistencePort::class.java)
+    private val filter = JwtAuthenticationFilter(jwtTokenProvider, JwtTokenResolver(), ObjectMapper(), members, identities, mock(MergedMemberResolver::class.java), externalMembers)
 
     @AfterEach
     fun tearDown() {
@@ -171,7 +173,7 @@ class JwtAuthenticationFilterTest {
     @Test
     fun `merged bearer authenticates as retained member without cookie or client retry`() {
         val resolver = mock(MergedMemberResolver::class.java)
-        val filter = JwtAuthenticationFilter(jwtTokenProvider, JwtTokenResolver(), ObjectMapper(), members, identities, resolver)
+        val filter = JwtAuthenticationFilter(jwtTokenProvider, JwtTokenResolver(), ObjectMapper(), members, identities, resolver, externalMembers)
         `when`(jwtTokenProvider.validateToken("merged")).thenReturn(true)
         `when`(jwtTokenProvider.getMemberId("merged")).thenReturn(1L)
         `when`(resolver.resolve("merged")).thenReturn(MergedMemberResolver.ResolvedMember(2, listOf(1, 2)))

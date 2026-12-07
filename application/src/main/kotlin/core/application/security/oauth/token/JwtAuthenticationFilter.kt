@@ -127,8 +127,10 @@ class JwtAuthenticationFilter(
     private fun resolveSubject(token: String): ResolvedSubject? {
         if (!jwtTokenProvider.validateToken(token)) return null
         val subject = runCatching { jwtTokenProvider.getMemberId(token) }.getOrNull() ?: return null
-        val subjectType =
-            runCatching { jwtTokenProvider.getSubjectType(token) }.getOrDefault(SubjectType.MEMBER)
+        // Mockito 테스트가 반환한 null 이 Kotlin 타입 시스템을 우회할 수 있어 `as? SubjectType` 로 방어.
+        val subjectType: SubjectType =
+            (runCatching { jwtTokenProvider.getSubjectType(token) }.getOrNull() as? SubjectType)
+                ?: SubjectType.MEMBER
         return when (subjectType) {
             SubjectType.MEMBER -> resolveMember(token, subject)?.let { ResolvedSubject(it, SubjectType.MEMBER) }
             SubjectType.EXTERNAL_MEMBER ->

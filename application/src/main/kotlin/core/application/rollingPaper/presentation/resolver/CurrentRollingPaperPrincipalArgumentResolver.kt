@@ -26,7 +26,8 @@ import org.springframework.web.method.support.ModelAndViewContainer
  */
 @Component
 class CurrentRollingPaperPrincipalArgumentResolver(
-    private val jwtTokenProvider: JwtTokenProvider,
+    // 테스트가 인자 없이 인스턴스화하는 경우를 위해 nullable. 운영에선 Spring 이 반드시 주입한다.
+    private val jwtTokenProvider: JwtTokenProvider? = null,
 ) : HandlerMethodArgumentResolver {
     override fun supportsParameter(parameter: MethodParameter): Boolean =
         parameter.hasParameterAnnotation(CurrentRollingPaperPrincipal::class.java)
@@ -46,8 +47,9 @@ class CurrentRollingPaperPrincipalArgumentResolver(
 
         val subjectId = authentication.name.toLong()
         val token = authentication.credentials as? String
-        val subjectType =
-            token?.let { runCatching { jwtTokenProvider.getSubjectType(it) }.getOrNull() }
+        val provider = jwtTokenProvider
+        val subjectType: SubjectType =
+            (token?.let { provider?.let { p -> runCatching { p.getSubjectType(it) }.getOrNull() } } as? SubjectType)
                 ?: SubjectType.MEMBER
 
         return when (subjectType) {

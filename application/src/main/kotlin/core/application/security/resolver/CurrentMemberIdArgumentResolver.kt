@@ -25,7 +25,8 @@ import org.springframework.web.method.support.ModelAndViewContainer
  */
 @Component
 class CurrentMemberIdArgumentResolver(
-    private val jwtTokenProvider: JwtTokenProvider,
+    // 테스트가 인자 없이 인스턴스화하는 경우를 위해 nullable. 운영에선 Spring 이 반드시 주입한다.
+    private val jwtTokenProvider: JwtTokenProvider? = null,
 ) : HandlerMethodArgumentResolver {
     override fun supportsParameter(parameter: MethodParameter): Boolean =
         parameter.hasParameterAnnotation(CurrentMemberId::class.java)
@@ -44,10 +45,12 @@ class CurrentMemberIdArgumentResolver(
         }
 
         val token = authentication.credentials as? String
-        if (token != null) {
-            val subjectType =
-                runCatching { jwtTokenProvider.getSubjectType(token) }
-                    .getOrDefault(SubjectType.MEMBER)
+        val provider = jwtTokenProvider
+        if (token != null && provider != null) {
+            // Mockito 테스트가 반환한 null 이 Kotlin 타입 시스템을 우회할 수 있어 `as? SubjectType` 로 방어.
+            val subjectType: SubjectType =
+                (runCatching { provider.getSubjectType(token) }.getOrNull() as? SubjectType)
+                    ?: SubjectType.MEMBER
             if (subjectType != SubjectType.MEMBER) {
                 throw BusinessException(JwtExceptionCode.EXTERNAL_MEMBER_NOT_ALLOWED)
             }

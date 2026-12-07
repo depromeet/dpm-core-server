@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.common.exception.CustomResponse
 import core.application.refreshToken.application.service.RefreshTokenInvalidateService
 import core.application.refreshToken.application.support.TokenHasher
+import core.application.rollingPaper.application.service.RollingPaperSessionService
 import core.application.security.oauth.token.JwtTokenInjector
 import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
@@ -57,6 +58,7 @@ class CustomLogoutSuccessHandlerTest {
             mock(core.application.security.oauth.token.MergedMemberResolver::class.java).also { resolver ->
                 `when`(resolver.resolve(anyString())).thenReturn(core.application.security.oauth.token.MergedMemberResolver.ResolvedMember(1, listOf(1)))
             },
+            mock(RollingPaperSessionService::class.java),
         )
 
     @AfterEach
