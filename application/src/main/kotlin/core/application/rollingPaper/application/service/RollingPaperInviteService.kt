@@ -3,7 +3,7 @@ package core.application.rollingPaper.application.service
 import core.application.common.exception.BusinessException
 import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
-import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -19,10 +19,10 @@ class RollingPaperInviteService(
     private val eventProperties: RollingPaperEventProperties,
     private val clock: Clock,
 ) {
-    fun createMyInvite(memberId: MemberId): String {
+    fun createMyInvite(principal: RollingPaperPrincipal): String {
         if (!eventProperties.period.isOpenAt(clock.instant())) {
             throw BusinessException(RollingPaperExceptionCode.EVENT_NOT_OPEN)
         }
-        return currentMemberResolver.getOrCreate(memberId).inviteSlug
+        return currentMemberResolver.getOrCreate(principal).inviteSlug
     }
 }

@@ -44,32 +44,32 @@ interface RollingPaperQueryApi {
 
     @Operation(
         summary = "내가 받은 롤링페이퍼 목록",
-        description = "받은 롤페 목록·상세에 쓴다(상세 조회 API 없이 이 목록으로 그린다). 최신순. 내가 받은 글이라 비공개(PRIVATE)도 전부 보인다.",
+        description = "받은 롤페 목록·상세에 쓴다(상세 조회 API 없이 이 목록으로 그린다). 최신순. 내가 받은 글이라 비공개(PRIVATE)도 전부 보인다. 외부인도 허용.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공(받은 글 없으면 빈 목록)", useReturnTypeSchema = true),
         ],
     )
-    fun getMyReceived(memberId: MemberId): CustomResponse<MyReceivedRollingPapersResponse>
+    fun getMyReceived(principal: RollingPaperPrincipal): CustomResponse<MyReceivedRollingPapersResponse>
 
     @Operation(
         summary = "내가 보낸 롤링페이퍼 목록",
-        description = "보낸 롤페 목록. 최신순. 읽음·답장 가능 여부는 내려주지 않는다.",
+        description = "보낸 롤페 목록. 최신순. 읽음·답장 가능 여부는 내려주지 않는다. 외부인도 허용.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공(보낸 글 없으면 빈 목록)", useReturnTypeSchema = true),
         ],
     )
-    fun getMySent(memberId: MemberId): CustomResponse<MySentRollingPapersResponse>
+    fun getMySent(principal: RollingPaperPrincipal): CustomResponse<MySentRollingPapersResponse>
 
     @Operation(
         summary = "보낼 수 있는 디퍼 목록",
         description =
             "현재 기수 롤페 대상 회원(ACTIVE·현재 기수 소속·현재 기수 역할 보유), 본인·QA 계정 제외. " +
                 "정렬: 팀 번호 오름차순 → 같은 팀 안에서 이름 가나다순(팀 미배정은 맨 뒤). 검색·팀/파트 다중 필터는 FE. " +
-                "teamNumber·part 가 null 이면 미배정. alreadyWritten 은 내가 이미 한 장이라도 쓴 사람(삭제된 글 제외, ‘작성함’ 표시).",
+                "teamNumber·part 가 null 이면 미배정. alreadyWritten 은 내가 이미 한 장이라도 쓴 사람(삭제된 글 제외, '작성함' 표시).",
     )
     @ApiResponses(
         value = [
@@ -99,7 +99,7 @@ interface RollingPaperQueryApi {
 
     @Operation(
         summary = "친구 롤링페이퍼 페이지 — 초대링크로",
-        description = "초대링크로 들어가는 친구 페이지. 응답은 디퍼 페이지와 같다. 로그인했으면 비디퍼도 볼 수 있다.",
+        description = "초대링크로 들어가는 친구 페이지. 응답은 디퍼 페이지와 같다. 로그인했으면 비디퍼·외부인도 볼 수 있다.",
     )
     @ApiResponses(
         value = [
@@ -109,7 +109,7 @@ interface RollingPaperQueryApi {
     )
     fun getRollingPapersByInvite(
         slug: String,
-        memberId: MemberId,
+        principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperPageResponse>
 
     @Operation(

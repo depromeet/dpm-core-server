@@ -27,6 +27,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePo
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -121,8 +122,8 @@ class RollingPaperQueryServiceTest {
 
     @Test
     fun `참여자 행이 없으면 받은·보낸 목록은 빈 목록이다`() {
-        assertThat(service(myParticipantExists = false).getMyReceived(MemberId(1)).rollingPapers).isEmpty()
-        assertThat(service(myParticipantExists = false).getMySent(MemberId(1)).rollingPapers).isEmpty()
+        assertThat(service(myParticipantExists = false).getMyReceived(RollingPaperPrincipal.Member(MemberId(1))).rollingPapers).isEmpty()
+        assertThat(service(myParticipantExists = false).getMySent(RollingPaperPrincipal.Member(MemberId(1))).rollingPapers).isEmpty()
     }
 
     @Test
@@ -135,7 +136,7 @@ class RollingPaperQueryServiceTest {
 
         val openResponse =
             service(receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
-                .getMyReceived(MemberId(1))
+                .getMyReceived(RollingPaperPrincipal.Member(MemberId(1)))
         assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 601L }.sender.isDeeper).isTrue()
         assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 601L }.canReply).isTrue()
         assertThat(openResponse.rollingPapers.single { it.rollingPaperId == 602L }.sender.unknown).isTrue()
@@ -144,7 +145,7 @@ class RollingPaperQueryServiceTest {
         // CLOSED 시점(now=end)에는 reachable 여도 전부 false
         val closedResponse =
             service(now = end, receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
-                .getMyReceived(MemberId(1))
+                .getMyReceived(RollingPaperPrincipal.Member(MemberId(1)))
         assertThat(closedResponse.rollingPapers).allMatch { !it.canReply }
     }
 
@@ -259,7 +260,7 @@ class RollingPaperQueryServiceTest {
             .isInstanceOfSatisfying(BusinessException::class.java) {
                 assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.INVITE_NOT_FOUND.code)
             }
-        assertThatThrownBy { service(inviteOwner = null).getRollingPapersByInvite("x", MemberId(1)) }
+        assertThatThrownBy { service(inviteOwner = null).getRollingPapersByInvite("x", RollingPaperPrincipal.Member(MemberId(1))) }
             .isInstanceOfSatisfying(BusinessException::class.java) {
                 assertThat(it.getCode().getCode()).isEqualTo(RollingPaperExceptionCode.INVITE_NOT_FOUND.code)
             }
@@ -506,6 +507,8 @@ class RollingPaperQueryServiceTest {
             provider: OAuthProvider,
             externalId: String,
         ): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("조회 경로 미사용")
     }
 
     private class FakeMemberQuery(

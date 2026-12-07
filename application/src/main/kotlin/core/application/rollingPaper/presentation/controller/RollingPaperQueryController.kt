@@ -40,17 +40,17 @@ class RollingPaperQueryController(
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/v1/rolling-papers/me/received")
     override fun getMyReceived(
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<MyReceivedRollingPapersResponse> =
         CustomResponse.ok(
-            rollingPaperQueryService.getMyReceived(memberId),
+            rollingPaperQueryService.getMyReceived(principal),
         )
 
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/v1/rolling-papers/me/sent")
     override fun getMySent(
-        @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<MySentRollingPapersResponse> = CustomResponse.ok(rollingPaperQueryService.getMySent(memberId))
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<MySentRollingPapersResponse> = CustomResponse.ok(rollingPaperQueryService.getMySent(principal))
 
     @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/rolling-papers/recipients")
@@ -73,9 +73,9 @@ class RollingPaperQueryController(
     @GetMapping("/v1/rolling-papers/invites/{slug}/rolling-papers")
     override fun getRollingPapersByInvite(
         @PathVariable(name = "slug") slug: String,
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperPageResponse> =
-        CustomResponse.ok(rollingPaperQueryService.getRollingPapersByInvite(slug, memberId))
+        CustomResponse.ok(rollingPaperQueryService.getRollingPapersByInvite(slug, principal))
 
     // 초대장 첫 화면은 비로그인으로도 열린다 → @PreAuthorize 없음. 로그인했으면 isMine 계산용으로만 식별자를 읽는다.
     @GetMapping("/v1/rolling-papers/invites/{slug}")

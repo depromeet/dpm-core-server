@@ -16,6 +16,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperReportConflictExceptio
 import core.domain.rollingPaper.port.outbound.RollingPaperReportPersistencePort
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import core.domain.rollingPaper.vo.RollingPaperReportId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -36,8 +37,8 @@ class RollingPaperReportServiceTest {
     fun `받은 사람은 PUBLIC·PRIVATE 둘 다 신고할 수 있다`() {
         val f = fixture()
 
-        f.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ABUSE, null)
-        f.service.report(MemberId(receiverMember), 101, RollingPaperReportReason.ABUSE, null)
+        f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ABUSE, null)
+        f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 101, RollingPaperReportReason.ABUSE, null)
 
         assertThat(f.reports.store).hasSize(2)
         assertThat(f.reports.store.map { it.rollingPaperId.value }).containsExactlyInAnyOrder(100, 101)
@@ -49,7 +50,7 @@ class RollingPaperReportServiceTest {
         val f = fixture()
         assertThat(f.members.findByMemberId(MemberId(strangerMember))).isNull()
 
-        f.service.report(MemberId(strangerMember), 100, RollingPaperReportReason.SPAM, null)
+        f.service.report(RollingPaperPrincipal.Member(MemberId(strangerMember)), 100, RollingPaperReportReason.SPAM, null)
 
         val stranger = f.members.findByMemberId(MemberId(strangerMember))
         assertThat(stranger).isNotNull()
@@ -61,7 +62,7 @@ class RollingPaperReportServiceTest {
         val f = fixture()
 
         assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) {
-            f.service.report(MemberId(strangerMember), 101, RollingPaperReportReason.ABUSE, null)
+            f.service.report(RollingPaperPrincipal.Member(MemberId(strangerMember)), 101, RollingPaperReportReason.ABUSE, null)
         }
         assertThat(f.members.findByMemberId(MemberId(strangerMember))).isNull()
         assertThat(f.reports.store).isEmpty()
@@ -71,7 +72,7 @@ class RollingPaperReportServiceTest {
     fun `보낸 사람은 본인 글을 신고할 수 없다 (403)`() {
         val f = fixture()
         assertCode(RollingPaperExceptionCode.REPORT_OWN_NOT_ALLOWED) {
-            f.service.report(MemberId(senderMember), 100, RollingPaperReportReason.ABUSE, null)
+            f.service.report(RollingPaperPrincipal.Member(MemberId(senderMember)), 100, RollingPaperReportReason.ABUSE, null)
         }
         assertThat(f.reports.store).isEmpty()
     }
@@ -80,53 +81,53 @@ class RollingPaperReportServiceTest {
     fun `없는 글과 삭제된 글은 404 다`() {
         val f = fixture()
         assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) {
-            f.service.report(MemberId(receiverMember), 999_999, RollingPaperReportReason.ABUSE, null)
+            f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 999_999, RollingPaperReportReason.ABUSE, null)
         }
         // 삭제된 글(102): findByIdOrNull 이 숨김을 제외해 null → 404
         assertCode(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND) {
-            f.service.report(MemberId(receiverMember), 102, RollingPaperReportReason.ABUSE, null)
+            f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 102, RollingPaperReportReason.ABUSE, null)
         }
     }
 
     @Test
     fun `같은 글을 다시 신고하면 409 다`() {
         val f = fixture()
-        f.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ABUSE, null)
+        f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ABUSE, null)
         assertCode(RollingPaperExceptionCode.ALREADY_REPORTED) {
-            f.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.SPAM, null)
+            f.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.SPAM, null)
         }
     }
 
     @Test
     fun `기타 사유는 detail 이 없거나 공백이거나 100자 초과면 400 이다`() {
         assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
-            fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, null)
+            fixture().service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, null)
         }
         assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
-            fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "   ")
+            fixture().service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, "   ")
         }
         assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
-            fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "가".repeat(101))
+            fixture().service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, "가".repeat(101))
         }
         // 코드포인트 기준: 이모지 101개(=length 202)도 거절
         assertCode(RollingPaperExceptionCode.REPORT_REASON_INVALID) {
-            fixture().service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "🎄".repeat(101))
+            fixture().service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, "🎄".repeat(101))
         }
     }
 
     @Test
     fun `기타 사유면 detail 을 trim 해 저장하고 기타가 아니면 detail 을 버린다`() {
         val etc = fixture()
-        etc.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "  욕설이 있어요  ")
+        etc.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, "  욕설이 있어요  ")
         assertThat(etc.reports.store.single().detail).isEqualTo("욕설이 있어요")
 
         val notEtc = fixture()
-        notEtc.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ABUSE, "버려질 상세")
+        notEtc.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ABUSE, "버려질 상세")
         assertThat(notEtc.reports.store.single().detail).isNull()
 
         // 코드포인트 기준: 이모지 100개(=length 200)는 허용
         val emoji = fixture()
-        emoji.service.report(MemberId(receiverMember), 100, RollingPaperReportReason.ETC, "🎄".repeat(100))
+        emoji.service.report(RollingPaperPrincipal.Member(MemberId(receiverMember)), 100, RollingPaperReportReason.ETC, "🎄".repeat(100))
         assertThat(emoji.reports.store).hasSize(1)
     }
 

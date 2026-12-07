@@ -32,4 +32,11 @@ class ExternalMemberRepository(
         externalMemberJpaRepository
             .findByProviderAndExternalId(provider.name, externalId)
             ?.toDomain()
+
+    override fun softDelete(id: ExternalMemberId) {
+        val entity = externalMemberJpaRepository.findByIdOrNull(id.value) ?: return
+        val domain = entity.toDomain()
+        domain.delete()
+        externalMemberJpaRepository.save(ExternalMemberEntity.from(domain))
+    }
 }

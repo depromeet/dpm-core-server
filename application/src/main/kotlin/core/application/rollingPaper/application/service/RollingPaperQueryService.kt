@@ -145,11 +145,11 @@ class RollingPaperQueryService(
      * canReply = 이벤트 진행 중(OPEN) && 보낸 사람 reachable. 작성(writeReply)이 OPEN 에만 되므로 기간도 함께 본다(기간 밖이면 버튼 숨김).
      */
     @Transactional(readOnly = true)
-    fun getMyReceived(memberId: MemberId): MyReceivedRollingPapersResponse {
+    fun getMyReceived(principal: RollingPaperPrincipal): MyReceivedRollingPapersResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
         val open = eventProperties.period.isOpenAt(clock.instant())
-        val participant = currentMemberResolver.find(memberId) ?: return MyReceivedRollingPapersResponse(emptyList())
+        val participant = currentMemberResolver.find(principal) ?: return MyReceivedRollingPapersResponse(emptyList())
         val papers = rollingPaperPersistencePort.findReceived(participant.id!!.value, cohortId.value)
         val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
         val items =
@@ -171,10 +171,10 @@ class RollingPaperQueryService(
 
     /** 보낸 롤페 목록(B3 보낸 탭). 최신순·현재 기수·숨김 제외. 받는 사람 표시는 조립기로 한 번에. 읽음 여부는 노출하지 않는다. */
     @Transactional(readOnly = true)
-    fun getMySent(memberId: MemberId): MySentRollingPapersResponse {
+    fun getMySent(principal: RollingPaperPrincipal): MySentRollingPapersResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
-        val participant = currentMemberResolver.find(memberId) ?: return MySentRollingPapersResponse(emptyList())
+        val participant = currentMemberResolver.find(principal) ?: return MySentRollingPapersResponse(emptyList())
         val papers = rollingPaperPersistencePort.findSent(participant.id!!.value, cohortId.value)
         val receivers = participantAssembler.assemble(papers.map { it.receiverId }.toSet(), cohortId, cohort)
         val items =
@@ -212,14 +212,14 @@ class RollingPaperQueryService(
                 cohort,
             ).getValue(targetMemberId.value)
         val ownerParticipantId = currentMemberResolver.find(targetMemberId)?.id
-        return buildPage(owner, ownerParticipantId, viewerMemberId, cohortId, cohort)
+        return buildPage(owner, ownerParticipantId, RollingPaperPrincipal.Member(viewerMemberId), cohortId, cohort)
     }
 
     /** D3 초대링크 페이지. 응답은 04 와 완전히 같다. slug 없음·주인 탈퇴·삭제면 404(이유 구분 안 함). */
     @Transactional(readOnly = true)
     fun getRollingPapersByInvite(
         inviteSlug: String,
-        viewerMemberId: MemberId,
+        viewerPrincipal: RollingPaperPrincipal,
     ): RollingPaperPageResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
@@ -230,7 +230,7 @@ class RollingPaperQueryService(
                 cohortId,
                 cohort,
             ).getValue(ownerParticipant.id!!)
-        return buildPage(owner, ownerParticipant.id, viewerMemberId, cohortId, cohort)
+        return buildPage(owner, ownerParticipant.id, viewerPrincipal, cohortId, cohort)
     }
 
     /** D1 초대장 첫 화면. 비로그인 허용. 개인 식별 정보 없이 이름·받은 수·isMine 만. */
@@ -294,12 +294,12 @@ class RollingPaperQueryService(
     private fun buildPage(
         owner: RollingPaperParticipantResponse,
         ownerParticipantId: RollingPaperMemberId?,
-        viewerMemberId: MemberId,
+        viewerPrincipal: RollingPaperPrincipal,
         cohortId: CohortId,
         cohort: Int?,
     ): RollingPaperPageResponse {
         if (ownerParticipantId == null) return RollingPaperPageResponse(owner, 0, emptyList())
-        val viewerParticipantId = currentMemberResolver.find(viewerMemberId)?.id
+        val viewerParticipantId = currentMemberResolver.find(viewerPrincipal)?.id
         val receivedCount = rollingPaperPersistencePort.countReceived(ownerParticipantId.value, cohortId.value)
         val papers = rollingPaperPersistencePort.findReceived(ownerParticipantId.value, cohortId.value)
         val visibleSenderIds = papers.filter { it.isContentVisibleTo(viewerParticipantId) }.map { it.senderId }.toSet()

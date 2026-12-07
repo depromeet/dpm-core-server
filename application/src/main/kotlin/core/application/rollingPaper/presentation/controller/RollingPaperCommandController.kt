@@ -4,6 +4,7 @@ import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.application.service.RollingPaperCommandService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperReportService
+import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
 import core.application.rollingPaper.presentation.response.RollingPaperInviteResponse
@@ -11,8 +12,10 @@ import core.application.rollingPaper.presentation.response.RollingPaperWriteResp
 import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import jakarta.validation.Valid
 import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -20,7 +23,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * 롤링페이퍼 작성·초대링크·읽음·신고 API.
+ * 롤링페이퍼 작성·초대링크·읽음·신고·탈퇴 API.
  * 작성은 받는 사람 지정 방식에 따라 주소가 셋으로 나뉘고(서비스 로직은 공유), 읽음·신고는 참여자 기준으로 처리한다.
  */
 @RestController
@@ -52,12 +55,12 @@ class RollingPaperCommandController(
     @PostMapping("/v1/rolling-papers/invites/{slug}/rolling-papers")
     override fun writeViaInvite(
         @PathVariable(name = "slug") slug: String,
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
         @Valid @RequestBody request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse> {
         val rollingPaperId =
             rollingPaperCommandService.writeViaInvite(
-                senderMemberId = memberId,
+                senderPrincipal = principal,
                 inviteSlug = slug,
                 stationery = request.stationery,
                 visibility = request.visibility,
@@ -71,12 +74,12 @@ class RollingPaperCommandController(
     @PostMapping("/v1/rolling-papers/{rollingPaperId}/replies")
     override fun writeReply(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
         @Valid @RequestBody request: RollingPaperWriteRequest,
     ): CustomResponse<RollingPaperWriteResponse> {
         val createdId =
             rollingPaperCommandService.writeReply(
-                senderMemberId = memberId,
+                senderPrincipal = principal,
                 rollingPaperId = rollingPaperId.value,
                 stationery = request.stationery,
                 visibility = request.visibility,
@@ -89,17 +92,17 @@ class RollingPaperCommandController(
     @PreAuthorize("isAuthenticated()")
     @PostMapping("/v1/rolling-papers/me/invite")
     override fun createMyInvite(
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperInviteResponse> =
-        CustomResponse.created(RollingPaperInviteResponse(rollingPaperInviteService.createMyInvite(memberId)))
+        CustomResponse.created(RollingPaperInviteResponse(rollingPaperInviteService.createMyInvite(principal)))
 
     @PreAuthorize("isAuthenticated()")
     @PatchMapping("/v1/rolling-papers/{rollingPaperId}/read")
     override fun markRead(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<Void> {
-        rollingPaperCommandService.markRead(memberId, rollingPaperId.value)
+        rollingPaperCommandService.markRead(principal, rollingPaperId.value)
         return CustomResponse.noContent()
     }
 
@@ -107,10 +110,19 @@ class RollingPaperCommandController(
     @PostMapping("/v1/rolling-papers/{rollingPaperId}/reports")
     override fun report(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
-        @CurrentMemberId memberId: MemberId,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
         @RequestBody request: RollingPaperReportRequest,
     ): CustomResponse<Void> {
-        rollingPaperReportService.report(memberId, rollingPaperId.value, request.reason, request.detail)
+        rollingPaperReportService.report(principal, rollingPaperId.value, request.reason, request.detail)
+        return CustomResponse.noContent()
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @DeleteMapping("/v1/rolling-papers/me")
+    override fun withdrawExternalMember(
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<Void> {
+        rollingPaperCommandService.withdrawExternalMember(principal)
         return CustomResponse.noContent()
     }
 }
