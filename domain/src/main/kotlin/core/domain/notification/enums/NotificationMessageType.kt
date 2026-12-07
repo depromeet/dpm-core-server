@@ -105,6 +105,11 @@ enum class NotificationMessageType(
         bodyTemplate = "어떤 답장이 왔는지 확인해보세요!",
         description = "내가 쓴 롤링페이퍼에 답장이 달렸을 때 받는 회원(현재 기수 디퍼)에게 발송",
     ),
+    ROLLING_PAPER_TEAM_NUDGE(
+        title = "우리 팀 절반 이상이 롤링페이퍼를 썼어요!",
+        bodyTemplate = "나도 팀원에게 롤링페이퍼를 써볼까요?",
+        description = "같은 팀원에게 롤링페이퍼를 쓴 팀원이 절반(올림) 이상이 되면 아직 안 쓴 팀원에게 발송(팀당 1회)",
+    ),
     ;
 
     fun format(variables: Map<String, Any>): String {
