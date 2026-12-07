@@ -53,4 +53,34 @@ interface RollingPaperJpaRepository : JpaRepository<RollingPaperEntity, Long> {
         receiverId: Long,
         cohortId: Long,
     ): Long
+
+    /**
+     * [senderMemberId] 가 같은 팀원([teamMemberIds])에게 쓴(숨김 deleted_at 제외) 글 중 가장 작은 롤페 id. 없으면 null.
+     * sender_id/receiver_id 는 참여자 id 라 rolling_paper_members 로 조인해 회원 id 로 본다(팀 격려 트리거 판정용, #773).
+     */
+    @Query(
+        """
+        SELECT MIN(rp.id) FROM RollingPaperEntity rp, RollingPaperMemberEntity sm, RollingPaperMemberEntity rm
+        WHERE rp.senderId = sm.id AND rp.receiverId = rm.id AND rp.deletedAt IS NULL AND rp.cohortId = :cohortId
+          AND sm.memberId = :senderMemberId AND rm.memberId IN :teamMemberIds
+        """,
+    )
+    fun findMinWrittenIdWithinTeam(
+        @Param("senderMemberId") senderMemberId: Long,
+        @Param("teamMemberIds") teamMemberIds: List<Long>,
+        @Param("cohortId") cohortId: Long,
+    ): Long?
+
+    /** 같은 팀원([teamMemberIds]) 안에서 같은 팀원에게 쓴 회원 id 목록(중복 없음, 숨김 제외). 집계·발송 대상 계산용(#773). */
+    @Query(
+        """
+        SELECT DISTINCT sm.memberId FROM RollingPaperEntity rp, RollingPaperMemberEntity sm, RollingPaperMemberEntity rm
+        WHERE rp.senderId = sm.id AND rp.receiverId = rm.id AND rp.deletedAt IS NULL AND rp.cohortId = :cohortId
+          AND sm.memberId IN :teamMemberIds AND rm.memberId IN :teamMemberIds
+        """,
+    )
+    fun findTeamMembersWhoWroteWithinTeam(
+        @Param("teamMemberIds") teamMemberIds: List<Long>,
+        @Param("cohortId") cohortId: Long,
+    ): List<Long>
 }
