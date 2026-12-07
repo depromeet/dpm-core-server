@@ -25,6 +25,17 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenEntity, Long> {
         deviceId: String,
     )
 
+    // ---- 외부인(롤링페이퍼) 전용. 롤페 기능 제거 시 아래 메서드들을 모두 삭제해도 멤버 경로는 영향 없음. ----
+
+    fun findAllByExternalMemberId(externalMemberId: Long): List<RefreshTokenEntity>
+
+    fun deleteByExternalMemberIdAndDeviceId(
+        externalMemberId: Long,
+        deviceId: String,
+    )
+
+    fun deleteByExternalMemberId(externalMemberId: Long)
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update RefreshTokenEntity t set t.rotatedAt = :rotatedAt where t.tokenHash = :tokenHash")
     fun markRotated(

@@ -241,7 +241,7 @@ class MemberDeletionMySqlIntegrationTest {
         val provider = JwtTokenProvider(TokenProperties("dGVzdC1zZWNyZXQta2V5LWZvci1kZWxldGlvbi10ZXN0LXNlY3JldA==", TokenProperties.ExpirationTime(7200, 2592000)), roles)
         val access = provider.generateAccessToken("1", null)
         val refresh = provider.generateRefreshToken("1", null)
-        val filter = JwtAuthenticationFilter(provider, JwtTokenResolver(), ObjectMapper(), members, mock(core.application.security.oauth.token.LoginIdentityValidator::class.java), mock(core.application.security.oauth.token.MergedMemberResolver::class.java))
+        val filter = JwtAuthenticationFilter(provider, JwtTokenResolver(), ObjectMapper(), members, mock(core.application.security.oauth.token.LoginIdentityValidator::class.java), mock(core.application.security.oauth.token.MergedMemberResolver::class.java), mock(core.domain.externalMember.port.outbound.ExternalMemberPersistencePort::class.java))
         deletion.delete(listOf(1), 3)
         listOf("accessToken" to access, "refreshToken" to refresh).forEach { (name, token) ->
             val response = MockHttpServletResponse()

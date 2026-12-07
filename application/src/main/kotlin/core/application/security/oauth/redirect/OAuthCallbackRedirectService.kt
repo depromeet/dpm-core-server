@@ -3,6 +3,7 @@ package core.application.security.oauth.redirect
 import core.application.security.properties.SecurityProperties
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.ResponseCookie
 import org.springframework.stereotype.Component
 import org.springframework.web.util.UriComponentsBuilder
@@ -15,6 +16,10 @@ import java.util.Base64
 class OAuthCallbackRedirectService(
     private val redirectUriValidator: OAuthRedirectUriValidator,
     private val securityProperties: SecurityProperties,
+    // 롤링페이퍼 웹 origin. `client=rolling-paper` 로 들어온 요청의 로그인 성공 후 돌아갈 주소.
+    // 롤페 기능 종료 시 이 @Value 와 아래 `rolling-paper` 분기 두 지점만 제거하면 된다.
+    @Value("\${rolling-paper.web-url:}")
+    private val rollingPaperWebUrl: String = "",
 ) {
     fun rememberClientRedirectUri(
         request: HttpServletRequest,
@@ -31,6 +36,52 @@ class OAuthCallbackRedirectService(
             ),
         )
     }
+
+    /**
+     * 로그인 진입점([client])을 쿠키에 기록해 OAuth 성공 콜백에서 분기할 수 있게 한다.
+     *
+     * - `rolling-paper` : 로그인 후 롤페 웹 origin 으로 돌아가고, 성공 핸들러는 외부인 경로를 탄다.
+     * - `null` 또는 알 수 없는 값: 기존 Referer 기반 동작([rememberClientRedirectUri]) 으로 폴백한다.
+     *
+     * 알 수 없는 [client] 를 조용히 무시해 폴백을 유지하는 이유는, 신규 클라이언트 식별값이
+     * 서버에 등록되기 전에도 코어 로그인이 깨지지 않게 하기 위함이다.
+     */
+    fun rememberClient(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        client: String?,
+    ) {
+        if (client == CLIENT_ROLLING_PAPER && rollingPaperWebUrl.isNotBlank()) {
+            // 롤페 웹으로 강제 리다이렉트: Referer/Origin 을 무시하고 서버 설정값을 쓴다.
+            response.addHeader(
+                SET_COOKIE_HEADER,
+                buildCookie(
+                    name = REDIRECT_COOKIE_NAME,
+                    value = encode(rollingPaperWebUrl),
+                    maxAgeSeconds = REDIRECT_COOKIE_MAX_AGE_SECONDS,
+                ),
+            )
+            response.addHeader(
+                SET_COOKIE_HEADER,
+                buildCookie(
+                    name = CLIENT_COOKIE_NAME,
+                    value = client,
+                    maxAgeSeconds = CLIENT_COOKIE_MAX_AGE_SECONDS,
+                ),
+            )
+            return
+        }
+        rememberClientRedirectUri(request, response)
+    }
+
+    /**
+     * OAuth 성공 콜백에서 진입점을 확인할 때 쓴다. 쿠키가 없으면 null.
+     */
+    fun readClient(request: HttpServletRequest): String? =
+        request.cookies
+            ?.firstOrNull { it.name == CLIENT_COOKIE_NAME }
+            ?.value
+            ?.takeIf { it.isNotBlank() }
 
     fun buildSuccessRedirectUri(request: HttpServletRequest): String =
         buildRedirectUri(
@@ -54,6 +105,15 @@ class OAuthCallbackRedirectService(
             SET_COOKIE_HEADER,
             buildCookie(
                 name = REDIRECT_COOKIE_NAME,
+                value = "",
+                maxAgeSeconds = 0,
+            ),
+        )
+        // 진입점 쿠키도 함께 지운다.
+        response.addHeader(
+            SET_COOKIE_HEADER,
+            buildCookie(
+                name = CLIENT_COOKIE_NAME,
                 value = "",
                 maxAgeSeconds = 0,
             ),
@@ -181,6 +241,9 @@ class OAuthCallbackRedirectService(
         private const val SET_COOKIE_HEADER = "Set-Cookie"
         private const val REDIRECT_COOKIE_NAME = "OAUTH2_REDIRECT_URI"
         private const val REDIRECT_COOKIE_MAX_AGE_SECONDS = 180L
+        private const val CLIENT_COOKIE_NAME = "OAUTH2_CLIENT"
+        private const val CLIENT_COOKIE_MAX_AGE_SECONDS = 180L
+        const val CLIENT_ROLLING_PAPER = "rolling-paper"
         private const val REFERER = "Referer"
         private const val ORIGIN = "Origin"
         private const val SAME_SITE_NONE = "None"

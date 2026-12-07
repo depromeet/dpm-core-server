@@ -117,7 +117,7 @@ class RollingPaperContractControllerTest {
 
     @Test
     fun `목록 경로 작성은 requestKey 가 UUID 형식이 아니면 저장 전에 400 이다`() {
-        mvc.perform(authenticated(json(post("/v3/members/2/rolling-papers"), INVALID_KEY_BODY), "read:member"))
+        mvc.perform(authenticated(json(post("/v1/members/2/rolling-papers"), INVALID_KEY_BODY), "read:member"))
             .andExpect(status().isBadRequest)
     }
 
@@ -181,16 +181,16 @@ class RollingPaperContractControllerTest {
         val document =
             mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
         // 신고(#772): 더 이상 스텁 아님 → 501 없이 200
-        val report = document.path("paths").path("/v3/rolling-papers/{rollingPaperId}/reports").path("post")
+        val report = document.path("paths").path("/v1/rolling-papers/{rollingPaperId}/reports").path("post")
         assertTrue(!report.isMissingNode, "신고 경로 없음")
         assertFalse(report.path("responses").has("501"), "신고 경로에 501 이 남아있다")
         assertTrue(report.path("responses").has("204"), "신고 경로에 204 이 없다")
         val writePaths =
             listOf(
-                "/v3/members/{memberId}/rolling-papers",
-                "/v3/rolling-papers/invites/{slug}/rolling-papers",
-                "/v3/rolling-papers/{rollingPaperId}/replies",
-                "/v3/rolling-papers/me/invite",
+                "/v1/members/{memberId}/rolling-papers",
+                "/v1/rolling-papers/invites/{slug}/rolling-papers",
+                "/v1/rolling-papers/{rollingPaperId}/replies",
+                "/v1/rolling-papers/me/invite",
             )
         writePaths.forEach { path ->
             val write = document.path("paths").path(path).path("post")
@@ -199,24 +199,24 @@ class RollingPaperContractControllerTest {
             assertTrue(write.path("responses").has("201"), "작성/초대 경로에 201 이 없다: $path")
         }
 
-        val event = document.path("paths").path("/v3/rolling-papers/event").path("get")
+        val event = document.path("paths").path("/v1/rolling-papers/event").path("get")
         assertTrue(!event.isMissingNode, "이벤트 경로 없음")
         assertFalse(event.path("responses").has("501"), "이벤트 경로에 501 이 남아있다")
         assertTrue(event.path("responses").has("200"), "이벤트 경로에 200 이 없다")
 
-        val recipients = document.path("paths").path("/v3/rolling-papers/recipients").path("get")
+        val recipients = document.path("paths").path("/v1/rolling-papers/recipients").path("get")
         assertTrue(!recipients.isMissingNode, "받는 사람 목록 경로 없음")
         assertFalse(recipients.path("responses").has("501"), "받는 사람 목록 경로에 501 이 남아있다")
         assertTrue(recipients.path("responses").has("200"), "받는 사람 목록 경로에 200 이 없다")
 
         // #768·#769 신규 구현 조회 경로: 501 없이 200
         listOf(
-            "/v3/rolling-papers/me",
-            "/v3/rolling-papers/me/received",
-            "/v3/rolling-papers/me/sent",
-            "/v3/members/{memberId}/rolling-papers",
-            "/v3/rolling-papers/invites/{slug}/rolling-papers",
-            "/v3/rolling-papers/invites/{slug}",
+            "/v1/rolling-papers/me",
+            "/v1/rolling-papers/me/received",
+            "/v1/rolling-papers/me/sent",
+            "/v1/members/{memberId}/rolling-papers",
+            "/v1/rolling-papers/invites/{slug}/rolling-papers",
+            "/v1/rolling-papers/invites/{slug}",
         ).forEach { path ->
             val op = document.path("paths").path(path).path("get")
             assertTrue(!op.isMissingNode, "조회 경로 없음: $path")
@@ -224,38 +224,38 @@ class RollingPaperContractControllerTest {
             assertTrue(op.path("responses").has("200"), "조회 경로에 200 이 없다: $path")
         }
         // 한 장 읽음 PATCH: 501 없음
-        val read = document.path("paths").path("/v3/rolling-papers/{rollingPaperId}/read").path("patch")
+        val read = document.path("paths").path("/v1/rolling-papers/{rollingPaperId}/read").path("patch")
         assertTrue(!read.isMissingNode, "읽음 경로 없음")
         assertFalse(read.path("responses").has("501"), "읽음 경로에 501 이 남아있다")
     }
 
-    private fun reportEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/1/reports"), REPORT_BODY)
+    private fun reportEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/rolling-papers/1/reports"), REPORT_BODY)
 
-    private fun memberPageEndpoint(): MockHttpServletRequestBuilder = get("/v3/members/2/rolling-papers")
+    private fun memberPageEndpoint(): MockHttpServletRequestBuilder = get("/v1/members/2/rolling-papers")
 
-    private fun invitePageEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers")
+    private fun invitePageEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers")
 
-    private fun invitePreviewEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8")
+    private fun invitePreviewEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/invites/a1b2c3d4e5f6g7h8")
 
-    private fun myEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me")
+    private fun myEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/me")
 
-    private fun myReceivedEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me/received")
+    private fun myReceivedEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/me/received")
 
-    private fun mySentEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/me/sent")
+    private fun mySentEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/me/sent")
 
-    private fun markReadEndpoint(): MockHttpServletRequestBuilder = patch("/v3/rolling-papers/1/read")
+    private fun markReadEndpoint(): MockHttpServletRequestBuilder = patch("/v1/rolling-papers/1/read")
 
-    private fun writeMemberEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/members/2/rolling-papers"), WRITE_BODY)
+    private fun writeMemberEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/members/2/rolling-papers"), WRITE_BODY)
 
-    private fun writeInviteEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers"), WRITE_BODY)
+    private fun writeInviteEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/rolling-papers/invites/a1b2c3d4e5f6g7h8/rolling-papers"), WRITE_BODY)
 
-    private fun writeReplyEndpoint(): MockHttpServletRequestBuilder = json(post("/v3/rolling-papers/1/replies"), WRITE_BODY)
+    private fun writeReplyEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/rolling-papers/1/replies"), WRITE_BODY)
 
-    private fun createInviteEndpoint(): MockHttpServletRequestBuilder = post("/v3/rolling-papers/me/invite")
+    private fun createInviteEndpoint(): MockHttpServletRequestBuilder = post("/v1/rolling-papers/me/invite")
 
-    private fun eventEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/event")
+    private fun eventEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/event")
 
-    private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v3/rolling-papers/recipients")
+    private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/recipients")
 
     /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. 신고는 isAuthenticated 라 여기 없음. */
     private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = listOf(writeMemberEndpoint(), recipientsEndpoint(), memberPageEndpoint())
@@ -314,6 +314,8 @@ class RollingPaperContractControllerTest {
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())
             resolvers.add(CurrentMemberIdOrNullArgumentResolver())
+            // 롤페 /me 는 @CurrentRollingPaperPrincipal 로 바뀌었으므로 리졸버를 추가해야 2xx 가 나온다.
+            resolvers.add(core.application.rollingPaper.presentation.resolver.CurrentRollingPaperPrincipalArgumentResolver())
         }
 
         @Bean

@@ -26,6 +26,7 @@ image:
     # 로컬 전용 버킷. dev/prod 버킷(OCI_OBJECT_STORAGE_BUCKET)으로 떨어지지 않게 기본값을 비운다. 비면 이미지 API 만 503
     bucket: ${LOCAL_OCI_OBJECT_STORAGE_BUCKET:}
 rolling-paper:
+  web-url: http://localhost:3000
   # 로컬 테스트용 임시 기간(오늘 포함 → OPEN).
   event:
     start-at: ${ROLLING_PAPER_EVENT_START_AT:2026-11-24T00:00:00+09:00}

@@ -22,6 +22,8 @@ import java.time.Instant
     indexes = [
         Index(name = "idx_rt_member_id", columnList = "member_id"),
         Index(name = "idx_rt_member_device", columnList = "member_id, device_id"),
+        Index(name = "idx_rt_external_member_id", columnList = "external_member_id"),
+        Index(name = "idx_rt_external_member_device", columnList = "external_member_id, device_id"),
         Index(name = "idx_rt_expires_at", columnList = "expires_at"),
     ],
 )
@@ -30,8 +32,11 @@ class RefreshTokenEntity(
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "token_id", nullable = false, updatable = false)
     val id: Long = 0L,
-    @Column(name = "member_id", nullable = false)
-    val memberId: Long,
+    // member_id 와 external_member_id 는 정확히 하나만 값이 있다(DB CHECK: chk_refresh_tokens_subject).
+    @Column(name = "member_id", nullable = true)
+    val memberId: Long? = null,
+    @Column(name = "external_member_id", nullable = true)
+    val externalMemberId: Long? = null,
     @Column(name = "token_hash", nullable = false, length = 64, updatable = false)
     val tokenHash: String,
     /** Legacy plaintext column retained for schema compatibility; new tokens are stored only as hashes. */
@@ -55,11 +60,19 @@ class RefreshTokenEntity(
     @Column(name = "continuation_member_id")
     val continuationMemberId: Long? = null,
 ) {
-    /** @param plainToken 방금 발급한 경우에만 전달한다. DB 조회 결과에는 null 이다. */
-    fun toDomain(plainToken: String? = null): RefreshToken =
-        RefreshToken(
+    /**
+     * 회원 토큰만 도메인([RefreshToken])으로 변환한다. 외부인 토큰(external_member_id 설정)은 지원하지 않는다.
+     * 외부인 토큰 플로우는 별도 경로(롤링페이퍼 로그인·탈퇴 서비스)에서 엔티티로 직접 다룬다.
+     *
+     * @param plainToken 방금 발급한 경우에만 전달한다. DB 조회 결과에는 null 이다.
+     */
+    fun toDomain(plainToken: String? = null): RefreshToken {
+        val mid =
+            this.memberId
+                ?: error("외부인 토큰은 RefreshToken 도메인으로 변환하지 않는다. tokenId=$id")
+        return RefreshToken(
             tokenId = this.id,
-            memberId = MemberId(this.memberId),
+            memberId = MemberId(mid),
             tokenHash = this.tokenHash,
             deviceId = this.deviceId,
             issuedAt = this.issuedAt,
@@ -71,12 +84,14 @@ class RefreshTokenEntity(
             successorTokenHash = successorTokenHash,
             continuationMemberId = continuationMemberId,
         )
+    }
 
     companion object {
         fun from(domain: RefreshToken): RefreshTokenEntity =
             RefreshTokenEntity(
                 id = domain.tokenId ?: 0L,
                 memberId = domain.memberId.value,
+                externalMemberId = null,
                 tokenHash = domain.tokenHash,
                 token = null,
                 deviceId = domain.deviceId,

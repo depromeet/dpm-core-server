@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.common.exception.CustomResponse
 import core.application.common.logging.MdcLoggingFilter
 import core.application.security.oauth.exception.JwtExceptionCode
+import core.domain.auth.vo.SubjectType
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.vo.MemberId
 import jakarta.servlet.FilterChain
@@ -23,6 +26,8 @@ class JwtAuthenticationFilter(
     private val members: MemberPersistencePort,
     private val identities: LoginIdentityValidator,
     private val mergedMembers: MergedMemberResolver,
+    // 외부인(롤링페이퍼) 토큰 식별용. 롤페 기능 제거 시 이 필드·관련 분기만 제거하면 된다.
+    private val externalMembers: ExternalMemberPersistencePort,
 ) : OncePerRequestFilter() {
     companion object {
         private const val HEADER_AUTHORIZATION = "Authorization"
@@ -66,7 +71,7 @@ class JwtAuthenticationFilter(
 
         val resolved =
             tokenCandidates.firstNotNullOfOrNull { token ->
-                resolveMember(token)?.let { token to it }
+                resolveSubject(token)?.let { token to it }
             }
         val authenticatedToken = resolved?.first
 
@@ -77,17 +82,22 @@ class JwtAuthenticationFilter(
             return
         }
         if (authenticatedToken != null) {
-            val memberId = resolved.second
+            val resolvedSubject = resolved.second
             val authentication =
-                if (memberId == jwtTokenProvider.getMemberId(authenticatedToken)) {
-                    jwtTokenProvider.getAuthentication(authenticatedToken)
-                } else {
-                    jwtTokenProvider.getAuthentication(authenticatedToken, memberId)
+                when (resolvedSubject.type) {
+                    SubjectType.MEMBER ->
+                        if (resolvedSubject.id == jwtTokenProvider.getMemberId(authenticatedToken)) {
+                            jwtTokenProvider.getAuthentication(authenticatedToken)
+                        } else {
+                            jwtTokenProvider.getAuthentication(authenticatedToken, resolvedSubject.id)
+                        }
+                    SubjectType.EXTERNAL_MEMBER ->
+                        jwtTokenProvider.getExternalMemberAuthentication(authenticatedToken, resolvedSubject.id)
                 }
             SecurityContextHolder.getContext().authentication = authentication
             // 알림은 AsyncAppender 의 워커 스레드에서 조립되어 SecurityContext 를 볼 수 없다.
             // MDC 는 로그 이벤트에 스냅샷으로 실려 넘어가므로, 인증 직후 여기서 넣어둔다. 정리는 MdcLoggingFilter 가 한다.
-            putAuthenticatedMdc(authentication.name)
+            putAuthenticatedMdc(authentication.name, resolvedSubject.type)
         } else if (authorizationHeader != null &&
             authorizationHeader.isNotEmpty() &&
             !authorizationHeader.startsWith(TOKEN_PREFIX)
@@ -112,19 +122,51 @@ class JwtAuthenticationFilter(
         filterChain.doFilter(request, response)
     }
 
-    private fun resolveMember(token: String): Long? {
+    private data class ResolvedSubject(val id: Long, val type: SubjectType)
+
+    private fun resolveSubject(token: String): ResolvedSubject? {
         if (!jwtTokenProvider.validateToken(token)) return null
-        val memberId = runCatching { jwtTokenProvider.getMemberId(token) }.getOrNull() ?: return null
+        val subject = runCatching { jwtTokenProvider.getMemberId(token) }.getOrNull() ?: return null
+        // Mockito 테스트가 반환한 null 이 Kotlin 타입 시스템을 우회할 수 있어 `as? SubjectType` 로 방어.
+        val subjectType: SubjectType =
+            (runCatching { jwtTokenProvider.getSubjectType(token) }.getOrNull() as? SubjectType)
+                ?: SubjectType.MEMBER
+        return when (subjectType) {
+            SubjectType.MEMBER -> resolveMember(token, subject)?.let { ResolvedSubject(it, SubjectType.MEMBER) }
+            SubjectType.EXTERNAL_MEMBER ->
+                resolveExternalMember(subject)?.let { ResolvedSubject(it, SubjectType.EXTERNAL_MEMBER) }
+        }
+    }
+
+    private fun resolveMember(
+        token: String,
+        memberId: Long,
+    ): Long? {
         if (members.isLoginAvailable(memberId)) {
             if (identities.isValid(memberId, jwtTokenProvider.getSessionIdentity(token))) return memberId
         }
         return mergedMembers.resolve(token)?.memberId
     }
 
-    private fun putAuthenticatedMdc(memberIdValue: String) {
-        MDC.put(MdcLoggingFilter.MEMBER_ID, memberIdValue)
-        MDC.put(MdcLoggingFilter.USER_ID, memberIdValue)
-        val memberId = memberIdValue.toLongOrNull() ?: return
+    /**
+     * 외부인 토큰 검증: 외부인이 존재하고 탈퇴(deleted_at) 하지 않았는지.
+     * 롤페 기능 제거 시 이 메서드와 [externalMembers] 의존성을 삭제하면 된다.
+     */
+    private fun resolveExternalMember(externalMemberId: Long): Long? {
+        val externalMember =
+            runCatching { externalMembers.findById(ExternalMemberId(externalMemberId)) }.getOrNull()
+                ?: return null
+        return if (externalMember.deletedAt == null) externalMemberId else null
+    }
+
+    private fun putAuthenticatedMdc(
+        subjectIdValue: String,
+        subjectType: SubjectType,
+    ) {
+        MDC.put(MdcLoggingFilter.MEMBER_ID, subjectIdValue)
+        MDC.put(MdcLoggingFilter.USER_ID, subjectIdValue)
+        if (subjectType != SubjectType.MEMBER) return
+        val memberId = subjectIdValue.toLongOrNull() ?: return
         val member = runCatching { members.findById(MemberId(memberId)) }.getOrNull()
         val email = member?.email?.takeIf { it.isNotBlank() } ?: member?.signupEmail?.takeIf { it.isNotBlank() }
         if (!email.isNullOrBlank()) {

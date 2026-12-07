@@ -30,7 +30,7 @@ class RollingPaperCommandController(
     private val rollingPaperReportService: RollingPaperReportService,
 ) : RollingPaperCommandApi {
     @PreAuthorize("hasAuthority('read:member')")
-    @PostMapping("/v3/members/{memberId}/rolling-papers")
+    @PostMapping("/v1/members/{memberId}/rolling-papers")
     override fun writeToMember(
         @PathVariable(name = "memberId") targetMemberId: MemberId,
         @CurrentMemberId memberId: MemberId,
@@ -49,7 +49,7 @@ class RollingPaperCommandController(
     }
 
     @PreAuthorize("isAuthenticated()")
-    @PostMapping("/v3/rolling-papers/invites/{slug}/rolling-papers")
+    @PostMapping("/v1/rolling-papers/invites/{slug}/rolling-papers")
     override fun writeViaInvite(
         @PathVariable(name = "slug") slug: String,
         @CurrentMemberId memberId: MemberId,
@@ -68,7 +68,7 @@ class RollingPaperCommandController(
     }
 
     @PreAuthorize("isAuthenticated()")
-    @PostMapping("/v3/rolling-papers/{rollingPaperId}/replies")
+    @PostMapping("/v1/rolling-papers/{rollingPaperId}/replies")
     override fun writeReply(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
         @CurrentMemberId memberId: MemberId,
@@ -87,14 +87,14 @@ class RollingPaperCommandController(
     }
 
     @PreAuthorize("isAuthenticated()")
-    @PostMapping("/v3/rolling-papers/me/invite")
+    @PostMapping("/v1/rolling-papers/me/invite")
     override fun createMyInvite(
         @CurrentMemberId memberId: MemberId,
     ): CustomResponse<RollingPaperInviteResponse> =
         CustomResponse.created(RollingPaperInviteResponse(rollingPaperInviteService.createMyInvite(memberId)))
 
     @PreAuthorize("isAuthenticated()")
-    @PatchMapping("/v3/rolling-papers/{rollingPaperId}/read")
+    @PatchMapping("/v1/rolling-papers/{rollingPaperId}/read")
     override fun markRead(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
         @CurrentMemberId memberId: MemberId,
@@ -104,7 +104,7 @@ class RollingPaperCommandController(
     }
 
     @PreAuthorize("isAuthenticated()")
-    @PostMapping("/v3/rolling-papers/{rollingPaperId}/reports")
+    @PostMapping("/v1/rolling-papers/{rollingPaperId}/reports")
     override fun report(
         @PathVariable(name = "rollingPaperId") rollingPaperId: RollingPaperId,
         @CurrentMemberId memberId: MemberId,

@@ -3,6 +3,7 @@ package core.application.security.oauth.handler
 import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.common.exception.CustomResponse
 import core.application.refreshToken.application.support.TokenHasher
+import core.application.rollingPaper.application.service.RollingPaperSessionService
 import core.application.security.oauth.token.JwtTokenInjector
 import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
@@ -27,6 +28,8 @@ class CustomLogoutSuccessHandler(
     private val refreshTokenPersistencePort: RefreshTokenPersistencePort,
     private val objectMapper: ObjectMapper,
     private val mergedMembers: core.application.security.oauth.token.MergedMemberResolver,
+    // 외부인 세션 삭제용. 롤페 기능 제거 시 이 필드와 아래 분기 한 줄만 삭제한다.
+    private val rollingPaperSessionService: RollingPaperSessionService,
 ) : LogoutSuccessHandler {
     private val logger = KotlinLogging.logger { }
 
@@ -53,6 +56,12 @@ class CustomLogoutSuccessHandler(
     ) {
         tokenInjector.invalidateAccessToken(response)
         tokenInjector.invalidateRefreshToken(response)
+
+        // 외부인(롤링페이퍼) 세션은 member 테이블에 없으므로 별도 경로로 삭제한다.
+        if (rollingPaperSessionService.destroyExternalDeviceSession(request)) {
+            finish(response)
+            return
+        }
 
         if (destroyCurrentDeviceSession(request)) {
             finish(response)
