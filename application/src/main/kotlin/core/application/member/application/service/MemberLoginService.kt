@@ -102,6 +102,30 @@ class MemberLoginService(
         return handleExistingMemberLogin(member, deviceId, LoginIdentity(loginMethod, savedOAuth.id!!.value))
     }
 
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    @TrackMemberBadges
+    override fun loginExistingMemberOnly(
+        authAttributes: OAuthAttributes,
+        deviceId: String?,
+    ): LoginResult? {
+        val provider = authAttributes.getProvider()
+        val externalId = authAttributes.getExternalId()
+        val loginMethod = LoginMethod.from(provider)
+
+        val memberOAuth =
+            memberOAuthService.findByProviderAndExternalId(provider, externalId)
+                ?: return null // OAuth 연동 없음 → 외부인 경로로 폴백
+
+        identityLock.lockOAuth(memberOAuth)
+        val member =
+            memberPersistencePort.findById(memberOAuth.memberId)
+                ?: return null // 고아 OAuth → 외부인으로 처리
+
+        if (member.deletedAt != null || member.status == MemberStatus.WITHDRAWN) return LoginResult(null)
+        memberOAuthService.syncEmail(authAttributes)
+        return handleExistingMemberLogin(member, deviceId, LoginIdentity(loginMethod, memberOAuth.id!!.value))
+    }
+
     private fun recoverOrCreateMemberForOrphanedOAuth(authAttributes: OAuthAttributes): Member =
         createNewMember(authAttributes.getEmail(), authAttributes.getName())
 
