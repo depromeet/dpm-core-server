@@ -70,6 +70,27 @@ class CustomAuthenticationSuccessHandler(
         oAuth2User: CustomOAuth2User,
         deviceId: String?,
     ) {
+        // 1. 기존 디퍼 회원이면 일반 멤버 토큰 발급 (신규 회원 생성 없음)
+        val memberResult =
+            try {
+                handleMemberLoginUseCase.loginExistingMemberOnly(oAuth2User.authAttributes, deviceId)
+            } catch (exception: MemberDeletedException) {
+                redirectFailure(request, response, exception.getCode().getCode())
+                return
+            }
+
+        if (memberResult != null) {
+            val token = memberResult.refreshToken
+            if (token == null) {
+                redirectFailure(request, response, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode())
+                return
+            }
+            tokenInjector.injectRefreshToken(token, response)
+            completeRedirect(request, response)
+            return
+        }
+
+        // 2. 디퍼 회원 아님 → 외부인 경로
         val loginResult =
             try {
                 rollingPaperLoginUseCase.handleLoginSuccess(oAuth2User.authAttributes, deviceId)

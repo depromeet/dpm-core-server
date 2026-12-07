@@ -16,4 +16,17 @@ interface HandleMemberLoginUseCase {
         authAttributes: OAuthAttributes,
         deviceId: String? = null,
     ): LoginResult
+
+    /**
+     * 롤링페이퍼 진입점 전용: 기존 디퍼 회원이면 로그인 처리, 아니면 null 반환.
+     * 신규 회원을 생성하지 않는다.
+     *
+     * - null 반환: OAuth 연동 없음 → 외부인 경로로 폴백
+     * - LoginResult(null) 반환: 회원이지만 탈퇴/삭제 → 실패 처리
+     * - LoginResult(token) 반환: 정상 회원 → 멤버 토큰 발급
+     */
+    fun loginExistingMemberOnly(
+        authAttributes: OAuthAttributes,
+        deviceId: String? = null,
+    ): LoginResult?
 }
