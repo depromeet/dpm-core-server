@@ -240,12 +240,31 @@ interface RollingPaperCommandApi {
             ApiResponse(
                 responseCode = "404",
                 description = "ROLLING_PAPER-404-05 외부인 계정 없음 또는 외부인 토큰이 아님",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        examples = [
+                            ExampleObject(
+                                name = "외부인 계정 없음·디퍼 토큰",
+                                value = WITHDRAW_NOT_FOUND_EXAMPLE,
+                            ),
+                        ],
+                    ),
+                ],
             ),
         ],
     )
     fun withdrawExternalMember(principal: RollingPaperPrincipal): CustomResponse<Void>
 
     companion object {
+        private const val WITHDRAW_NOT_FOUND_EXAMPLE = """
+            {
+              "status": "NOT_FOUND",
+              "message": "외부인 계정을 찾을 수 없습니다",
+              "code": "ROLLING_PAPER-404-05"
+            }
+            """
+
         // 작성 3경로(목록·초대링크·답장) 공통 요청 예시
         private const val WRITE_EXAMPLE = """
             {
