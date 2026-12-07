@@ -52,12 +52,19 @@ class OAuthCallbackRedirectService(
         client: String?,
     ) {
         if (client == CLIENT_ROLLING_PAPER && rollingPaperWebUrl.isNotBlank()) {
-            // 롤페 웹으로 강제 리다이렉트: Referer/Origin 을 무시하고 서버 설정값을 쓴다.
+            // Referer/Origin 기반으로 먼저 시도해 로컬·dev·운영 모든 환경에서 출발지로 돌아간다.
+            // Referer 가 없거나 허용 목록 외 origin 이면 서버 설정값으로 폴백한다.
+            val redirectUri =
+                listOfNotNull(request.getHeader(REFERER), request.getHeader(ORIGIN))
+                    .firstNotNullOfOrNull { toAppOriginRedirect(it, ROLLING_PAPER_REDIRECT_PATH) }
+                    ?: toAppOriginRedirect(rollingPaperWebUrl, ROLLING_PAPER_REDIRECT_PATH)
+                    ?: rollingPaperWebUrl
+
             response.addHeader(
                 SET_COOKIE_HEADER,
                 buildCookie(
                     name = REDIRECT_COOKIE_NAME,
-                    value = encode(rollingPaperWebUrl),
+                    value = encode(redirectUri),
                     maxAgeSeconds = REDIRECT_COOKIE_MAX_AGE_SECONDS,
                 ),
             )
@@ -136,17 +143,24 @@ class OAuthCallbackRedirectService(
      * Remember only the FE origin root ("https://host:port/").
      * Using the full Referer would bounce users back to /login after Kakao OAuth.
      */
-    private fun toAppOriginRedirect(candidate: String): String? =
+    private fun toAppOriginRedirect(
+        candidate: String,
+        path: String = "/",
+    ): String? =
         runCatching {
-            val validatedUri = redirectUriValidator.validate(candidate)
-            val uri = URI.create(validatedUri)
+            val uri = URI.create(candidate)
             val host = uri.host.lowercase()
 
             require(host !in DISALLOWED_REDIRECT_HOSTS && DISALLOWED_REDIRECT_PREFIXES.none(host::startsWith)) {
                 "Disallowed OAuth browser redirect target: $host"
             }
 
-            URI(uri.scheme, uri.authority, "/", null, null).toString()
+            // localhost는 개발 환경이므로 CORS 화이트리스트 없이 허용한다.
+            if (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+                redirectUriValidator.validate(candidate)
+            }
+
+            URI(uri.scheme, uri.authority, path, null, null).toString()
         }.getOrNull()
 
     private fun buildRedirectUri(
@@ -244,6 +258,7 @@ class OAuthCallbackRedirectService(
         private const val CLIENT_COOKIE_NAME = "OAUTH2_CLIENT"
         private const val CLIENT_COOKIE_MAX_AGE_SECONDS = 180L
         const val CLIENT_ROLLING_PAPER = "rolling-paper"
+        private const val ROLLING_PAPER_REDIRECT_PATH = "/redirect"
         private const val REFERER = "Referer"
         private const val ORIGIN = "Origin"
         private const val SAME_SITE_NONE = "None"
