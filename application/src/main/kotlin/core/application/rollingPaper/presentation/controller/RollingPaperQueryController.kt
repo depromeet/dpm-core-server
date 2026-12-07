@@ -2,6 +2,7 @@ package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.application.service.RollingPaperQueryService
+import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
@@ -12,6 +13,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperRecipient
 import core.application.security.annotation.CurrentMemberId
 import core.application.security.annotation.CurrentMemberIdOrNull
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -32,8 +34,8 @@ class RollingPaperQueryController(
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/v3/rolling-papers/me")
     override fun getMyRollingPaper(
-        @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<MyRollingPaperResponse> = CustomResponse.ok(rollingPaperQueryService.getMyRollingPaper(memberId))
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<MyRollingPaperResponse> = CustomResponse.ok(rollingPaperQueryService.getMyRollingPaper(principal))
 
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/v3/rolling-papers/me/received")

@@ -2,6 +2,7 @@ package core.application.security.oauth.token
 
 import core.application.refreshToken.application.support.TokenHasher
 import core.application.security.properties.TokenProperties
+import core.domain.auth.vo.SubjectType
 import core.domain.authorization.port.inbound.RoleQueryUseCase
 import core.domain.member.enums.LoginMethod
 import core.domain.member.vo.LoginIdentity
@@ -29,12 +30,21 @@ class JwtTokenProvider(
         memberId: String,
         loginIdentity: LoginIdentity?,
         sessionTokenHash: String? = null,
-    ): String = generateToken(memberId, tokenProperties.expirationTime.accessToken, loginIdentity, sessionTokenHash)
+        subjectType: SubjectType = SubjectType.MEMBER,
+    ): String =
+        generateToken(
+            memberId = memberId,
+            expirationTime = tokenProperties.expirationTime.accessToken,
+            loginIdentity = loginIdentity,
+            sessionTokenHash = sessionTokenHash,
+            subjectType = subjectType,
+        )
 
     fun generateAccessTokenWithPermissions(
         memberId: String,
         permissions: List<SimpleGrantedAuthority>,
         loginIdentity: LoginIdentity?,
+        subjectType: SubjectType = SubjectType.MEMBER,
     ): String {
         val currentTimeMillis = System.currentTimeMillis()
         val now = Date(currentTimeMillis)
@@ -46,6 +56,7 @@ class JwtTokenProvider(
             .subject(memberId)
             .claim("permissions", permissions.map { it.authority }) // Store permissions in token
             .withLoginIdentity(loginIdentity)
+            .withSubjectType(subjectType)
             .issuedAt(now)
             .expiration(expiration)
             .signWith(secretKey)
@@ -66,14 +77,16 @@ class JwtTokenProvider(
     fun generateRefreshToken(
         memberId: String,
         loginIdentity: LoginIdentity?,
+        subjectType: SubjectType = SubjectType.MEMBER,
     ): String {
         val now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         return generateRefreshToken(
-            memberId,
-            loginIdentity,
-            UUID.randomUUID().toString(),
-            now,
-            now.plusSeconds(tokenProperties.expirationTime.refreshToken),
+            memberId = memberId,
+            loginIdentity = loginIdentity,
+            jti = UUID.randomUUID().toString(),
+            issuedAt = now,
+            expiresAt = now.plusSeconds(tokenProperties.expirationTime.refreshToken),
+            subjectType = subjectType,
         )
     }
 
@@ -84,11 +97,13 @@ class JwtTokenProvider(
         jti: String,
         issuedAt: java.time.Instant,
         expiresAt: java.time.Instant,
+        subjectType: SubjectType = SubjectType.MEMBER,
     ): String =
         Jwts.builder()
             .id(jti)
             .subject(memberId)
             .withLoginIdentity(loginIdentity)
+            .withSubjectType(subjectType)
             .issuedAt(Date.from(issuedAt))
             .expiration(Date.from(expiresAt))
             .signWith(getSigningKey())
@@ -99,6 +114,7 @@ class JwtTokenProvider(
         expirationTime: Long,
         loginIdentity: LoginIdentity?,
         sessionTokenHash: String? = null,
+        subjectType: SubjectType = SubjectType.MEMBER,
     ): String {
         val currentTimeMillis = System.currentTimeMillis()
         val now = Date(currentTimeMillis)
@@ -109,6 +125,7 @@ class JwtTokenProvider(
             .builder()
             .subject(memberId)
             .withLoginIdentity(loginIdentity)
+            .withSubjectType(subjectType)
             .apply { sessionTokenHash?.let { claim(SESSION_CLAIM, it) } }
             .issuedAt(now)
             .expiration(expiration)
@@ -134,6 +151,21 @@ class JwtTokenProvider(
         )
     }
 
+    /**
+     * 외부인(롤링페이퍼) 토큰용 Authentication. 권한(authorities) 은 비어 있다.
+     * `hasAuthority('read:member')` 같은 회원 권한 검사에는 걸리지 않고,
+     * `isAuthenticated()` 수준의 보호만 통과한다.
+     */
+    fun getExternalMemberAuthentication(
+        token: String?,
+        externalMemberId: Long,
+    ): Authentication =
+        UsernamePasswordAuthenticationToken(
+            User(externalMemberId.toString(), "", emptyList()),
+            token,
+            emptyList(),
+        )
+
     fun validateToken(token: String?): Boolean =
         try {
             Jwts
@@ -153,6 +185,17 @@ class JwtTokenProvider(
     fun getMemberId(token: String?): Long {
         val claims = getClaims(token)
         return claims.subject.toLong()
+    }
+
+    /**
+     * 토큰 소유자 타입을 반환한다. claim 이 없으면(배포 전 발급분) [SubjectType.MEMBER] 로 간주한다.
+     * 외부인 토큰이 회원 id 로 해석되는 것을 막기 위해 [core.application.security.resolver.CurrentMemberIdArgumentResolver] 등
+     * 모든 subject 사용 지점에서 이 값을 확인해야 한다.
+     */
+    fun getSubjectType(token: String?): SubjectType {
+        val claims = getClaims(token)
+        val raw = claims[SubjectType.CLAIM_NAME] as? String
+        return SubjectType.fromOrDefault(raw)
     }
 
     /** 로그인 계정 클레임이 없는 토큰(배포 전 발급분)이면 null 을 반환한다. */
@@ -180,6 +223,13 @@ class JwtTokenProvider(
                 claim(LOGIN_ACCOUNT_ID_CLAIM, it.accountId)
             }
         }
+
+    /**
+     * 모든 신규 발급 토큰에 소유자 타입을 명시한다.
+     * 하위 호환을 위해 기본값은 [SubjectType.MEMBER] 이므로 기존 호출부는 코드 변경 없이 동일 동작한다.
+     */
+    private fun JwtBuilder.withSubjectType(subjectType: SubjectType): JwtBuilder =
+        apply { claim(SubjectType.CLAIM_NAME, subjectType.name) }
 
     private fun getClaims(token: String?): Claims =
         Jwts

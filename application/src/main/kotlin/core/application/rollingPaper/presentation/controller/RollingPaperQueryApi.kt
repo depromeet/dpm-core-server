@@ -9,6 +9,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperInvitePre
 import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
@@ -30,14 +31,16 @@ interface RollingPaperQueryApi {
 
     @Operation(
         summary = "내 롤링페이퍼 요약",
-        description = "홈 뱃지와 디퍼/비디퍼 홈 분기에 쓴다. 비디퍼도 조회할 수 있다.",
+        description =
+            "홈 뱃지와 디퍼/비디퍼 홈 분기에 쓴다. 비디퍼도 조회할 수 있다. " +
+                "외부인(롤페 웹 로그인) 토큰도 허용되며, 그 경우 `isDeeper=false`, `name` 은 카카오에서 받은 이름이다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
         ],
     )
-    fun getMyRollingPaper(memberId: MemberId): CustomResponse<MyRollingPaperResponse>
+    fun getMyRollingPaper(principal: RollingPaperPrincipal): CustomResponse<MyRollingPaperResponse>
 
     @Operation(
         summary = "내가 받은 롤링페이퍼 목록",

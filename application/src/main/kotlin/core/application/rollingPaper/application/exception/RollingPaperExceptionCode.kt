@@ -28,6 +28,7 @@ enum class RollingPaperExceptionCode(
     ROLLING_PAPER_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-02", "롤링페이퍼를 찾을 수 없습니다"),
     INVITE_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-03", "유효하지 않은 초대링크입니다"),
     PAGE_OWNER_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-04", "해당 디퍼를 찾을 수 없습니다"),
+    EXTERNAL_MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "ROLLING_PAPER-404-05", "외부인 계정을 찾을 수 없습니다"),
     DUPLICATE_REQUEST(
         HttpStatus.CONFLICT,
         "ROLLING_PAPER-409-01",

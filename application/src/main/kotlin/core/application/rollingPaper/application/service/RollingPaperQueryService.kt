@@ -28,6 +28,7 @@ import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePo
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
 import core.domain.rollingPaper.service.ParticipantReachability
 import core.domain.rollingPaper.vo.RollingPaperMemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.text.Collator
@@ -101,11 +102,31 @@ class RollingPaperQueryService(
      * 참여자 행이 없으면(아직 주고받은 적 없음) 숫자는 모두 0. find 만 써서 조회가 참여자를 만들지 않는다.
      */
     @Transactional(readOnly = true)
-    fun getMyRollingPaper(memberId: MemberId): MyRollingPaperResponse {
+    fun getMyRollingPaper(memberId: MemberId): MyRollingPaperResponse =
+        getMyRollingPaper(RollingPaperPrincipal.Member(memberId))
+
+    /**
+     * 외부인·회원 공용. 외부인은 `isDeeper = false` 고 name 은 external_members.name 이다.
+     * 참여자 행이 아직 없으면(가입 직후) 숫자는 모두 0 이고 응답은 정상적으로 내려간다.
+     */
+    @Transactional(readOnly = true)
+    fun getMyRollingPaper(principal: RollingPaperPrincipal): MyRollingPaperResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
-        val isDeeper = recipientPersistencePort.isRecipient(memberId, cohortId)
-        val name = memberQueryUseCase.getMemberById(memberId).name
-        val participantId = currentMemberResolver.find(memberId)?.id?.value
+        val (isDeeper, name) =
+            when (principal) {
+                is RollingPaperPrincipal.Member -> {
+                    val deeper = recipientPersistencePort.isRecipient(principal.memberId, cohortId)
+                    val memberName = memberQueryUseCase.getMemberById(principal.memberId).name
+                    deeper to memberName
+                }
+                is RollingPaperPrincipal.External -> {
+                    val external =
+                        externalMemberPersistencePort.findById(principal.externalMemberId)
+                            ?: throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
+                    false to external.name
+                }
+            }
+        val participantId = currentMemberResolver.find(principal)?.id?.value
         val receivedCount = participantId?.let { rollingPaperPersistencePort.countReceived(it, cohortId.value) } ?: 0
         val sentCount = participantId?.let { rollingPaperPersistencePort.countSent(it, cohortId.value) } ?: 0
         val newCount = participantId?.let { rollingPaperPersistencePort.countNewReceived(it, cohortId.value) } ?: 0
