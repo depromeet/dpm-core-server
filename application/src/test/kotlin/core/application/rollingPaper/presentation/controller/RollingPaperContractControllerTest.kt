@@ -10,7 +10,6 @@ import core.application.rollingPaper.application.service.RollingPaperInviteServi
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.rollingPaper.application.service.RollingPaperReportService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
-import core.application.security.resolver.CurrentMemberIdOrNullArgumentResolver
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.enums.RollingPaperReportReason
 import core.domain.rollingPaper.enums.RollingPaperStationery
@@ -83,11 +82,13 @@ class RollingPaperContractControllerTest {
 
     @Autowired lateinit var reportService: RollingPaperReportService
 
+    @Autowired lateinit var queryService: RollingPaperQueryService
+
     private lateinit var mvc: MockMvc
 
     @BeforeEach
     fun setup() {
-        reset(commandService, inviteService, reportService)
+        reset(commandService, inviteService, reportService, queryService)
         Mockito.`when`(inviteService.createMyInvite(RollingPaperPrincipal.Member(MemberId(1)))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
@@ -150,6 +151,12 @@ class RollingPaperContractControllerTest {
         mvc.perform(authenticated(memberPageEndpoint(), "read:member")).andExpect(status().is2xxSuccessful) // 04
         mvc.perform(authenticated(invitePageEndpoint())).andExpect(status().is2xxSuccessful) // D3(역할 없어도 로그인이면)
         mvc.perform(invitePreviewEndpoint()).andExpect(status().is2xxSuccessful) // D1(비로그인)
+    }
+
+    @Test
+    fun `초대장 미리보기는 로그인 상태면 요청자 principal 을 넘기며 2xx 다`() {
+        mvc.perform(authenticated(invitePreviewEndpoint(), actorMemberId = 7)).andExpect(status().is2xxSuccessful)
+        verify(queryService).getInvitePreview("a1b2c3d4e5f6g7h8", RollingPaperPrincipal.Member(MemberId(7)))
     }
 
     @Test
@@ -314,9 +321,13 @@ class RollingPaperContractControllerTest {
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())
-            resolvers.add(CurrentMemberIdOrNullArgumentResolver())
             // 롤페 /me 는 @CurrentRollingPaperPrincipal 로 바뀌었으므로 리졸버를 추가해야 2xx 가 나온다.
             resolvers.add(core.application.rollingPaper.presentation.resolver.CurrentRollingPaperPrincipalArgumentResolver())
+            resolvers.add(
+                core.application.rollingPaper.presentation.resolver.CurrentRollingPaperPrincipalOrNullArgumentResolver(
+                    core.application.rollingPaper.presentation.resolver.CurrentRollingPaperPrincipalArgumentResolver(),
+                ),
+            )
         }
 
         @Bean

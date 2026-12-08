@@ -61,11 +61,12 @@ class RollingPaperQueryServiceTest {
         assembleMembers: List<Member> = emptyList(),
         deeperTeams: Map<Long, Int?> = emptyMap(),
         inviteOwner: RollingPaperMember? = null,
+        externalMembers: List<ExternalMember> = emptyList(),
     ): RollingPaperQueryService {
         val memberPort = FakeMemberPort(myParticipantExists, assembleParticipants, inviteOwner)
         val recipientPort = FakeRecipientPort(recipients, myTeamNumber, cohort, isDeeper, deeperTeams)
         val memberQuery = FakeMemberQuery(memberName, assembleMembers)
-        val externalPort = FakeExternalPort()
+        val externalPort = FakeExternalPort(externalMembers)
         val assembler = RollingPaperParticipantAssembler(memberPort, memberQuery, externalPort, recipientPort)
         return RollingPaperQueryService(
             eventProperties = properties,
@@ -221,7 +222,7 @@ class RollingPaperQueryServiceTest {
         // 참여자 id == 회원 id 로 맞춘다(FakeMemberPort.findByMemberId 가 id=회원id 인 참여자를 주므로).
         val owner = assembleParticipant(50, 50)
 
-        fun preview(viewer: MemberId?) =
+        fun preview(viewer: RollingPaperPrincipal?) =
             service(
                 inviteOwner = owner,
                 assembleParticipants = listOf(owner),
@@ -230,11 +231,12 @@ class RollingPaperQueryServiceTest {
                 receivedCount = 3,
             ).getInvitePreview("slug", viewer)
 
-        val mine = preview(MemberId(50))
+        val mine = preview(RollingPaperPrincipal.Member(MemberId(50)))
         assertThat(mine.ownerName).isEqualTo("회원50")
         assertThat(mine.receivedCount).isEqualTo(3)
         assertThat(mine.isMine).isTrue()
-        assertThat(preview(MemberId(99)).isMine).isFalse() // 다른 사람
+        assertThat(preview(RollingPaperPrincipal.Member(MemberId(99))).isMine).isFalse() // 다른 사람
+        assertThat(preview(RollingPaperPrincipal.External(ExternalMemberId(50))).isMine).isFalse() // 숫자만 같은 외부인(#802)
         assertThat(preview(null).isMine).isFalse() // 비로그인
     }
 
@@ -248,10 +250,26 @@ class RollingPaperQueryServiceTest {
                 assembleParticipants = listOf(owner),
                 assembleMembers = listOf(assembleMember(50, MemberStatus.PENDING)),
                 deeperTeams = emptyMap(),
-            ).getInvitePreview("slug", MemberId(50))
+            ).getInvitePreview("slug", RollingPaperPrincipal.Member(MemberId(50)))
 
         assertThat(preview.isMine).isTrue()
         assertThat(preview.ownerName).isEqualTo("회원50")
+    }
+
+    @Test
+    fun `외부인 주인이 자기 D1 을 열면 isMine true 다`() {
+        // 외부인 참여자(60)는 memberId 가 없고 externalMemberId(7)로만 찾힌다(#802).
+        val owner = RollingPaperMember(id = RollingPaperMemberId(60), externalMemberId = ExternalMemberId(7), inviteSlug = "a".repeat(16))
+
+        fun preview(viewer: RollingPaperPrincipal) =
+            service(
+                inviteOwner = owner,
+                assembleParticipants = listOf(owner),
+                externalMembers = listOf(ExternalMember(id = ExternalMemberId(7), provider = OAuthProvider.KAKAO, externalId = "k7", name = "외부인7")),
+            ).getInvitePreview("slug", viewer)
+
+        assertThat(preview(RollingPaperPrincipal.External(ExternalMemberId(7))).isMine).isTrue()
+        assertThat(preview(RollingPaperPrincipal.External(ExternalMemberId(8))).isMine).isFalse()
     }
 
     @Test
@@ -491,17 +509,19 @@ class RollingPaperQueryServiceTest {
 
         override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = participants.filter { it.id in ids }
 
-        override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+        override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = participants.firstOrNull { it.externalMemberId == externalMemberId }
 
         override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = inviteOwner
     }
 
-    private class FakeExternalPort : ExternalMemberPersistencePort {
-        override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = emptyList()
+    private class FakeExternalPort(
+        private val externals: List<ExternalMember> = emptyList(),
+    ) : ExternalMemberPersistencePort {
+        override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = externals.filter { it.id in ids }
 
         override fun save(externalMember: ExternalMember): ExternalMember = throw NotImplementedError("조회 경로 미사용")
 
-        override fun findById(id: ExternalMemberId): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
+        override fun findById(id: ExternalMemberId): ExternalMember? = externals.firstOrNull { it.id == id }
 
         override fun findByProviderAndExternalId(
             provider: OAuthProvider,

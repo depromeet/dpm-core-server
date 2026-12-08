@@ -126,6 +126,6 @@ interface RollingPaperQueryApi {
     )
     fun getInvitePreview(
         slug: String,
-        memberId: MemberId?,
+        principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperInvitePreviewResponse>
 }
