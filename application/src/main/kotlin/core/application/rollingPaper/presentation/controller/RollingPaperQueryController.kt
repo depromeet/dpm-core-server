@@ -3,6 +3,7 @@ package core.application.rollingPaper.presentation.controller
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
+import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipalOrNull
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
@@ -11,7 +12,6 @@ import core.application.rollingPaper.presentation.response.RollingPaperInvitePre
 import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.application.security.annotation.CurrentMemberId
-import core.application.security.annotation.CurrentMemberIdOrNull
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.security.access.prepost.PreAuthorize
@@ -81,7 +81,7 @@ class RollingPaperQueryController(
     @GetMapping("/v1/rolling-papers/invites/{slug}")
     override fun getInvitePreview(
         @PathVariable(name = "slug") slug: String,
-        @CurrentMemberIdOrNull memberId: MemberId?,
+        @CurrentRollingPaperPrincipalOrNull principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperInvitePreviewResponse> =
-        CustomResponse.ok(rollingPaperQueryService.getInvitePreview(slug, memberId))
+        CustomResponse.ok(rollingPaperQueryService.getInvitePreview(slug, principal))
 }

@@ -221,7 +221,7 @@ class RollingPaperQueryServiceTest {
         // 참여자 id == 회원 id 로 맞춘다(FakeMemberPort.findByMemberId 가 id=회원id 인 참여자를 주므로).
         val owner = assembleParticipant(50, 50)
 
-        fun preview(viewer: MemberId?) =
+        fun preview(viewer: RollingPaperPrincipal?) =
             service(
                 inviteOwner = owner,
                 assembleParticipants = listOf(owner),
@@ -230,11 +230,12 @@ class RollingPaperQueryServiceTest {
                 receivedCount = 3,
             ).getInvitePreview("slug", viewer)
 
-        val mine = preview(MemberId(50))
+        val mine = preview(RollingPaperPrincipal.Member(MemberId(50)))
         assertThat(mine.ownerName).isEqualTo("회원50")
         assertThat(mine.receivedCount).isEqualTo(3)
         assertThat(mine.isMine).isTrue()
-        assertThat(preview(MemberId(99)).isMine).isFalse() // 다른 사람
+        assertThat(preview(RollingPaperPrincipal.Member(MemberId(99))).isMine).isFalse() // 다른 사람
+        assertThat(preview(RollingPaperPrincipal.External(ExternalMemberId(50))).isMine).isFalse() // 숫자만 같은 외부인(#802)
         assertThat(preview(null).isMine).isFalse() // 비로그인
     }
 
@@ -248,7 +249,7 @@ class RollingPaperQueryServiceTest {
                 assembleParticipants = listOf(owner),
                 assembleMembers = listOf(assembleMember(50, MemberStatus.PENDING)),
                 deeperTeams = emptyMap(),
-            ).getInvitePreview("slug", MemberId(50))
+            ).getInvitePreview("slug", RollingPaperPrincipal.Member(MemberId(50)))
 
         assertThat(preview.isMine).isTrue()
         assertThat(preview.ownerName).isEqualTo("회원50")
@@ -491,7 +492,7 @@ class RollingPaperQueryServiceTest {
 
         override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = participants.filter { it.id in ids }
 
-        override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = throw NotImplementedError("조회 경로 미사용")
+        override fun findByExternalMemberId(externalMemberId: ExternalMemberId): RollingPaperMember? = null
 
         override fun findByInviteSlug(inviteSlug: String): RollingPaperMember? = inviteOwner
     }

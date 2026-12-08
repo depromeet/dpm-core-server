@@ -237,7 +237,7 @@ class RollingPaperQueryService(
     @Transactional(readOnly = true)
     fun getInvitePreview(
         inviteSlug: String,
-        viewerMemberId: MemberId?,
+        viewerPrincipal: RollingPaperPrincipal?,
     ): RollingPaperInvitePreviewResponse {
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
@@ -250,7 +250,7 @@ class RollingPaperQueryService(
             ).getValue(ownerParticipant.id!!)
         val receivedCount = rollingPaperPersistencePort.countReceived(ownerParticipant.id!!.value, cohortId.value)
         // isMine 은 표시용 memberId(디퍼만 값)가 아니라 참여자 id 로 비교한다 → 디퍼·비디퍼·외부인 모두 동일 규칙.
-        val viewerParticipantId = viewerMemberId?.let { currentMemberResolver.find(it)?.id }
+        val viewerParticipantId = viewerPrincipal?.let { currentMemberResolver.find(it)?.id }
         val isMine = viewerParticipantId != null && viewerParticipantId == ownerParticipant.id
         return RollingPaperInvitePreviewResponse(
             ownerName = requireNotNull(owner.name),
