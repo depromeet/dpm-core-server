@@ -1,7 +1,6 @@
 package core.application.security.resolver
 
 import core.application.security.annotation.CurrentMemberIdOrNull
-import core.domain.member.vo.MemberId
 import org.springframework.core.MethodParameter
 import org.springframework.security.authentication.AnonymousAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
@@ -33,6 +32,7 @@ class CurrentMemberIdOrNullArgumentResolver : HandlerMethodArgumentResolver {
         ) {
             return null
         }
-        return authentication.name.toLongOrNull()?.let { MemberId(it) }
+        // MemberId 는 value class 라 Spring 이 Long 을 받아 직접 감싼다. 여기서 MemberId 로 감싸면 argument type mismatch(500).
+        return authentication.name.toLongOrNull()
     }
 }

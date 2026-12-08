@@ -83,11 +83,13 @@ class RollingPaperContractControllerTest {
 
     @Autowired lateinit var reportService: RollingPaperReportService
 
+    @Autowired lateinit var queryService: RollingPaperQueryService
+
     private lateinit var mvc: MockMvc
 
     @BeforeEach
     fun setup() {
-        reset(commandService, inviteService, reportService)
+        reset(commandService, inviteService, reportService, queryService)
         Mockito.`when`(inviteService.createMyInvite(RollingPaperPrincipal.Member(MemberId(1)))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
@@ -150,6 +152,12 @@ class RollingPaperContractControllerTest {
         mvc.perform(authenticated(memberPageEndpoint(), "read:member")).andExpect(status().is2xxSuccessful) // 04
         mvc.perform(authenticated(invitePageEndpoint())).andExpect(status().is2xxSuccessful) // D3(역할 없어도 로그인이면)
         mvc.perform(invitePreviewEndpoint()).andExpect(status().is2xxSuccessful) // D1(비로그인)
+    }
+
+    @Test
+    fun `초대장 미리보기는 로그인 상태면 회원 id 를 넘기며 2xx 다`() {
+        mvc.perform(authenticated(invitePreviewEndpoint(), actorMemberId = 7)).andExpect(status().is2xxSuccessful)
+        verify(queryService).getInvitePreview("a1b2c3d4e5f6g7h8", MemberId(7))
     }
 
     @Test
