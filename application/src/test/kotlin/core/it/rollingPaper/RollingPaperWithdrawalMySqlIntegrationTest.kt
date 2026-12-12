@@ -7,8 +7,10 @@ import core.application.rollingPaper.application.service.CurrentRollingPaperMemb
 import core.application.rollingPaper.application.service.RollingPaperCommandService
 import core.application.rollingPaper.application.service.RollingPaperLoginService
 import core.application.rollingPaper.application.service.RollingPaperSessionService
+import core.application.security.oauth.token.JwtTokenInjector
 import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
+import core.application.security.properties.SecurityProperties
 import core.application.security.properties.TokenProperties
 import core.domain.auth.vo.SubjectType
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
@@ -20,6 +22,7 @@ import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import core.domain.security.oauth.dto.OAuthAttributes
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.persistence.externalMember.repository.ExternalMemberRefreshTokenRepository
+import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
@@ -108,6 +111,25 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
         val sessions = RollingPaperSessionService(externals, tokenStore, provider, JwtTokenResolver(), mock(), properties, mock())
         sessions.reissue(request, MockHttpServletResponse())
     }!!
+
+    @Test
+    fun `탈퇴한 외부인 쿠키를 만료시키고 숫자 ID가 같은 코어 쿠키는 유지한다`() {
+        val account = login()
+        val id = account.externalMemberId
+        val principal = RollingPaperPrincipal.External(id)
+        val injector = JwtTokenInjector(properties, SecurityProperties("/logout", SecurityProperties.Cookie("", true, true)))
+        val sessions = RollingPaperSessionService(externals, tokens, provider, JwtTokenResolver(), injector, properties, mock())
+        val request = MockHttpServletRequest()
+        val response = MockHttpServletResponse()
+        val memberToken = provider.generateAccessToken(id.value.toString(), null)
+        request.setCookies(Cookie("refreshToken", account.refreshToken), Cookie("accessToken", memberToken))
+
+        withdraw(principal)
+        sessions.clearWithdrawnCookies(principal, request, response)
+
+        assertThat(response.getCookie("refreshToken")?.maxAge).isZero()
+        assertThat(response.getCookie("accessToken")).isNull()
+    }
 
     @Test
     fun `회원 토큰은 같은 숫자의 외부인 계정을 삭제할 수 없다`() {

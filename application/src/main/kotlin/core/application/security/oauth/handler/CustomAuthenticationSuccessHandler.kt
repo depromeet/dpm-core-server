@@ -85,6 +85,7 @@ class CustomAuthenticationSuccessHandler(
                 redirectFailure(request, response, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode())
                 return
             }
+            tokenInjector.invalidateAccessToken(response)
             tokenInjector.injectRefreshToken(token, response)
             completeRedirect(request, response)
             return
@@ -99,6 +100,8 @@ class CustomAuthenticationSuccessHandler(
                 return
             }
 
+        // 쿠키 인증은 accessToken을 먼저 읽으므로 이전 코어 계정의 쿠키를 함께 비운다.
+        tokenInjector.invalidateAccessToken(response)
         tokenInjector.injectRefreshToken(loginResult.refreshToken, response)
         completeRedirect(request, response)
     }

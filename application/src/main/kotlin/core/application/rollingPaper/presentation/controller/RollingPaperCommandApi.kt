@@ -16,6 +16,8 @@ import io.swagger.v3.oas.annotations.parameters.RequestBody
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 
 @Tag(
     name = "Rolling Paper Command",
@@ -255,7 +257,11 @@ interface RollingPaperCommandApi {
             ),
         ],
     )
-    fun withdrawExternalMember(principal: RollingPaperPrincipal): CustomResponse<Void>
+    fun withdrawExternalMember(
+        principal: RollingPaperPrincipal,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ): CustomResponse<Void>
 
     companion object {
         private const val WITHDRAW_NOT_FOUND_EXAMPLE = """

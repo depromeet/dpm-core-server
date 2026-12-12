@@ -4,6 +4,7 @@ import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.application.service.RollingPaperCommandService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperReportService
+import core.application.rollingPaper.application.service.RollingPaperSessionService
 import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
@@ -13,6 +14,8 @@ import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
+import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import jakarta.validation.Valid
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -31,6 +34,7 @@ class RollingPaperCommandController(
     private val rollingPaperCommandService: RollingPaperCommandService,
     private val rollingPaperInviteService: RollingPaperInviteService,
     private val rollingPaperReportService: RollingPaperReportService,
+    private val rollingPaperSessionService: RollingPaperSessionService,
 ) : RollingPaperCommandApi {
     @PreAuthorize("hasAuthority('read:member')")
     @PostMapping("/v1/members/{memberId}/rolling-papers")
@@ -121,8 +125,11 @@ class RollingPaperCommandController(
     @DeleteMapping("/v1/rolling-papers/me")
     override fun withdrawExternalMember(
         @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
     ): CustomResponse<Void> {
         rollingPaperCommandService.withdrawExternalMember(principal)
+        rollingPaperSessionService.clearWithdrawnCookies(principal, request, response)
         return CustomResponse.noContent()
     }
 }
