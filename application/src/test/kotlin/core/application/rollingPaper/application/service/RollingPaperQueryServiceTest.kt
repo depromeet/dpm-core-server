@@ -5,6 +5,8 @@ import core.application.rollingPaper.application.exception.RollingPaperException
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.support.MutableClock
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.port.outbound.CohortPersistencePort
+import core.domain.cohort.port.outbound.query.CohortTeamQueryModel
 import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.aggregate.ExternalMember
@@ -31,6 +33,8 @@ import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -68,7 +72,12 @@ class RollingPaperQueryServiceTest {
         val memberQuery = FakeMemberQuery(memberName, assembleMembers)
         val externalPort = FakeExternalPort(externalMembers)
         val assembler = RollingPaperParticipantAssembler(memberPort, memberQuery, externalPort, recipientPort)
+        val teams = mock(CohortPersistencePort::class.java)
+        `when`(teams.findTeamsByCohortId(CohortId(cohort))).thenReturn(
+            listOf(CohortTeamQueryModel(31, 1), CohortTeamQueryModel(42, 8, "운영진팀"), CohortTeamQueryModel(43, 9, "코어팀")),
+        )
         return RollingPaperQueryService(
+            cohortTeams = teams,
             eventProperties = properties,
             cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
             recipientPersistencePort = recipientPort,
@@ -83,6 +92,15 @@ class RollingPaperQueryServiceTest {
     }
 
     // --- 이벤트 ---
+
+    @Test
+    fun `받는 사람이 없어도 현재 기수의 일반팀과 운영진 코어 필터를 제공한다`() {
+        val response = service().getRecipients(MemberId(1))
+        assertThat(response.teams.map { it.number }).containsExactly(1, 8, 9)
+        assertThat(response.teams.map { it.displayName }).containsExactly("1팀", "운영진팀", "코어팀")
+        assertThat(response.recipients).isEmpty()
+        assertThat(response.myTeamNumber).isNull()
+    }
 
     @Test
     fun `이벤트 상태를 시작 직전·시작 정각·종료 직전·종료 정각 경계로 계산한다`() {

@@ -17,6 +17,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperParticipa
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientInfo
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.port.outbound.CohortPersistencePort
 import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.member.port.inbound.MemberQueryUseCase
@@ -39,6 +40,7 @@ import java.util.Locale
 class RollingPaperQueryService(
     private val eventProperties: RollingPaperEventProperties,
     private val cohortQueryUseCase: CohortQueryUseCase,
+    private val cohortTeams: CohortPersistencePort,
     private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
@@ -94,7 +96,11 @@ class RollingPaperQueryService(
                     )
                 }
                 .toList()
-        return RollingPaperRecipientsResponse(myTeamNumber = myTeamNumber, recipients = recipients)
+        val teams =
+            cohortTeams.findTeamsByCohortId(cohortId).map {
+                RollingPaperRecipientsResponse.TeamOption(it.number, it.displayName)
+            }
+        return RollingPaperRecipientsResponse(myTeamNumber = myTeamNumber, recipients = recipients, teams = teams)
     }
 
     /**

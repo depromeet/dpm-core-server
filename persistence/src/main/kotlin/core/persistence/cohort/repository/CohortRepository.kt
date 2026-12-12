@@ -78,6 +78,27 @@ class CohortRepository(
             .set(COHORTS.ACTIVATED_AT, LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC))
             .set(COHORTS.UPDATED_AT, System.currentTimeMillis())
             .where(COHORTS.COHORT_ID.eq(cohortId.value)).execute()
+        // 활성화 UPDATE로 기수 행을 잠근 상태에서 같은 트랜잭션으로 등록한다.
+        val generation = findById(cohortId)?.value?.toIntOrNull() ?: return
+        if (generation >= 19) ensureStaffTeams(cohortId)
+    }
+
+    private fun ensureStaffTeams(cohortId: CohortId) {
+        val teams = findTeamsByCohortId(cohortId)
+        // 일반 팀을 나중에 추가할 수 있도록 낮은 번호는 비워 둔다.
+        var number = maxOf(10_000, teams.maxOfOrNull { it.number } ?: 0)
+        val now = System.currentTimeMillis()
+        for (label in listOf("운영진팀", "코어팀")) {
+            if (teams.any { it.displayName == label }) continue
+            number = Math.incrementExact(number)
+            dsl.insertInto(TEAMS)
+                .set(TEAMS.COHORT_ID, cohortId.value)
+                .set(TEAMS.NUMBER, number)
+                .set(TEAMS.DISPLAY_NAME, label)
+                .set(TEAMS.CREATED_AT, now)
+                .set(TEAMS.UPDATED_AT, now)
+                .execute()
+        }
     }
 
     private fun CohortsRecord.toDomain() =
@@ -92,11 +113,18 @@ class CohortRepository(
 
     override fun findTeamsByCohortId(cohortId: CohortId): List<CohortTeamQueryModel> =
         dsl
-            .select(TEAMS.TEAM_ID, TEAMS.NUMBER)
+            .select(TEAMS.TEAM_ID, TEAMS.NUMBER, TEAMS.DISPLAY_NAME)
             .from(TEAMS)
             .where(TEAMS.COHORT_ID.eq(cohortId.value))
             .orderBy(TEAMS.NUMBER.asc(), TEAMS.TEAM_ID.asc())
-            .fetch { CohortTeamQueryModel(id = it[TEAMS.TEAM_ID]!!, number = it[TEAMS.NUMBER]!!) }
+            .fetch {
+                val number = requireNotNull(it[TEAMS.NUMBER])
+                CohortTeamQueryModel(
+                    id = requireNotNull(it[TEAMS.TEAM_ID]),
+                    number = number,
+                    displayName = it[TEAMS.DISPLAY_NAME]?.takeIf(String::isNotBlank) ?: "${number}팀",
+                )
+            }
 
     override fun deleteById(cohortId: CohortId) {
         cohortJpaRepository.deleteById(cohortId.value)
