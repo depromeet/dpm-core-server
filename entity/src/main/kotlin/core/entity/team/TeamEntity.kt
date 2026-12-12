@@ -32,6 +32,8 @@ class TeamEntity(
     val createdAt: Long,
     @Column(name = "updated_at", nullable = false)
     val updatedAt: Long,
+    @Column(name = "display_name", length = 50)
+    val displayName: String? = null,
     @OneToMany(mappedBy = "team", fetch = FetchType.LAZY, cascade = [CascadeType.ALL], orphanRemoval = true)
     val memberTeams: MutableList<MemberTeamEntity> = mutableListOf(),
 )
