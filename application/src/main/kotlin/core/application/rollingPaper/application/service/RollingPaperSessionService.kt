@@ -4,13 +4,16 @@ import core.application.refreshToken.application.dto.ReissueResult
 import core.application.refreshToken.application.exception.TokenInvalidException
 import core.application.refreshToken.application.support.TokenHasher
 import core.application.security.oauth.token.DeviceIdResolver
+import core.application.security.oauth.token.JwtTokenConstant
 import core.application.security.oauth.token.JwtTokenInjector
 import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
 import core.application.security.properties.TokenProperties
 import core.domain.auth.vo.SubjectType
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.externalMember.port.outbound.ExternalMemberRefreshTokenPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
+import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -29,6 +32,7 @@ import java.util.UUID
  */
 @Service
 class RollingPaperSessionService(
+    private val externalMemberPort: ExternalMemberPersistencePort,
     private val externalMemberRefreshTokenPort: ExternalMemberRefreshTokenPersistencePort,
     private val tokenProvider: JwtTokenProvider,
     private val tokenResolver: JwtTokenResolver,
@@ -52,8 +56,11 @@ class RollingPaperSessionService(
             resolveValidExternalToken(request, now)
                 ?: throw TokenInvalidException()
 
-        // 이전 토큰 행 삭제 (회원 경로의 markRotated 와 달리 외부인은 단순 삭제로 체인 관리 안 함)
-        externalMemberRefreshTokenPort.deleteByTokenHashIfExternal(hash)
+        val account = externalMemberPort.findByIdForUpdate(externalMemberId)
+        if (account == null || account.deletedAt != null) throw TokenInvalidException()
+        if (externalMemberRefreshTokenPort.deleteByTokenHashIfExternal(hash) != externalMemberId) {
+            throw TokenInvalidException()
+        }
 
         val expiresAt = now.plusSeconds(tokenProperties.expirationTime.refreshToken)
         val jti = UUID.randomUUID().toString()
@@ -85,6 +92,7 @@ class RollingPaperSessionService(
                 subjectType = SubjectType.EXTERNAL_MEMBER,
             )
 
+        tokenInjector.invalidateAccessToken(response)
         tokenInjector.injectRefreshToken(newRefreshToken, response)
 
         return ReissueResult(
@@ -116,6 +124,30 @@ class RollingPaperSessionService(
             }
         }
         return false
+    }
+
+    /** 명시적 Bearer와 함께 온 다른 계정의 쿠키는 유지한다. */
+    fun clearWithdrawnCookies(
+        principal: RollingPaperPrincipal,
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ) {
+        if (principal !is RollingPaperPrincipal.External) return
+        for (cookie in request.cookies.orEmpty()) {
+            if (cookie.name != "accessToken" && cookie.name != JwtTokenConstant.REFRESH_TOKEN_CAMEL_CASE) continue
+            val token = cookie.value
+            if (!tokenProvider.validateToken(token)) continue
+            val belongsToAccount =
+                runCatching {
+                    tokenProvider.getSubjectType(token) == SubjectType.EXTERNAL_MEMBER &&
+                        tokenProvider.getMemberId(token) == principal.externalMemberId.value
+                }.getOrDefault(false)
+            if (!belongsToAccount) continue
+            when (cookie.name) {
+                "accessToken" -> tokenInjector.invalidateAccessToken(response)
+                JwtTokenConstant.REFRESH_TOKEN_CAMEL_CASE -> tokenInjector.invalidateRefreshToken(response)
+            }
+        }
     }
 
     private data class ValidExternalToken(val hash: String, val externalMemberId: ExternalMemberId)

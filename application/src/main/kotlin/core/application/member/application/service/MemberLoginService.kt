@@ -5,6 +5,7 @@ import core.application.member.application.service.oauth.MemberOAuthService
 import core.application.member.application.service.role.MemberRoleService
 import core.application.member.application.service.team.MemberTeamService
 import core.application.refreshToken.application.service.RefreshTokenIssueService
+import core.domain.authorization.vo.RoleType
 import core.domain.member.aggregate.Member
 import core.domain.member.enums.LoginMethod
 import core.domain.member.enums.MemberStatus
@@ -122,6 +123,13 @@ class MemberLoginService(
                 ?: return null // 고아 OAuth → 외부인으로 처리
 
         if (member.deletedAt != null || member.status == MemberStatus.WITHDRAWN) return LoginResult(null)
+        // 재신청한 기존 회원은 현재 기수 권한이 없어도 과거 기수의 활동 역할로 식별한다.
+        if (!member.isAllowed() &&
+            memberRoleService.getRoleNamesByMemberId(memberOAuth.memberId).none { it in ACTIVITY_ROLES }
+        ) {
+            return null
+        }
+
         memberOAuthService.syncEmail(authAttributes)
         return handleExistingMemberLogin(member, deviceId, LoginIdentity(loginMethod, memberOAuth.id!!.value))
     }
@@ -133,4 +141,8 @@ class MemberLoginService(
         email: String,
         name: String,
     ): Member = memberPersistencePort.save(Member.createPending(email, name))
+
+    private companion object {
+        val ACTIVITY_ROLES = setOf(RoleType.Deeper.code, RoleType.Organizer.code, RoleType.Core.code)
+    }
 }

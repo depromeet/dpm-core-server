@@ -87,6 +87,8 @@ class RollingPaperInviteServiceTest {
     private class FakeMemberPort(
         private val conflictOnMemberIds: Set<Long>,
     ) : RollingPaperMemberPersistencePort {
+        override fun lockActiveExternalMember(id: core.domain.externalMember.vo.ExternalMemberId): Boolean = true
+
         val store = mutableListOf<RollingPaperMember>()
         private var seq = 0L
 

@@ -91,11 +91,12 @@ class RollingPaperMemberMySqlIntegrationTest {
     fun `외부인을 저장하고 provider 와 externalId 로 조회하며 중복은 거부된다`() {
         externals.save(ExternalMember.of(OAuthProvider.KAKAO, "kakao-100", "가람", "garam@example.com"))
 
-        val found = externals.findByProviderAndExternalId(OAuthProvider.KAKAO, "kakao-100")
+        val found = externals.findLockedByProviderAndExternalId(OAuthProvider.KAKAO, "kakao-100")
+        assertThat(externals.findByIdForShare(requireNotNull(found?.id))?.name).isEqualTo("가람")
         assertThat(found?.name).isEqualTo("가람")
         assertThat(found?.email).isEqualTo("garam@example.com")
         // 다른 provider 는 매칭되지 않는다
-        assertThat(externals.findByProviderAndExternalId(OAuthProvider.APPLE, "kakao-100")).isNull()
+        assertThat(externals.findLockedByProviderAndExternalId(OAuthProvider.APPLE, "kakao-100")).isNull()
 
         assertThatThrownBy {
             externals.save(ExternalMember.of(OAuthProvider.KAKAO, "kakao-100", "또가람", null))

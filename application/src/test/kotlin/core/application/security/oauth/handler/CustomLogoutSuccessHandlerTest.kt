@@ -10,6 +10,7 @@ import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
 import core.application.security.properties.SecurityProperties
 import core.application.security.properties.TokenProperties
+import core.domain.auth.vo.SubjectType
 import core.domain.authorization.port.inbound.RoleQueryUseCase
 import core.domain.member.enums.LoginMethod
 import core.domain.member.vo.LoginIdentity
@@ -95,6 +96,22 @@ class CustomLogoutSuccessHandlerTest {
 
         verify(tokens).deleteByTokenHash(hash)
         verify(tokens, never()).deleteByMemberId(anyLong())
+    }
+
+    @Test
+    fun `이미 삭제된 외부인 세션과 코어 액세스 토큰이 함께 와도 전 기기 로그아웃하지 않는다`() {
+        val memberToken = provider.generateAccessToken("1", LoginIdentity(LoginMethod.KAKAO, 10L))
+        val externalRefresh = provider.generateRefreshToken("1", null, SubjectType.EXTERNAL_MEMBER)
+        val request =
+            MockHttpServletRequest().apply {
+                addHeader("Authorization", "Bearer $memberToken")
+                setCookies(Cookie("refreshToken", externalRefresh))
+            }
+
+        logoutAndAssertResponse(request)
+
+        verify(tokens, never()).deleteByMemberId(anyLong())
+        verify(tokens, never()).deleteByTokenHash(anyString())
     }
 
     @Test

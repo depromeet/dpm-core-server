@@ -70,7 +70,7 @@ class CustomAuthenticationSuccessHandler(
         oAuth2User: CustomOAuth2User,
         deviceId: String?,
     ) {
-        // 1. 기존 디퍼 회원이면 일반 멤버 토큰 발급 (신규 회원 생성 없음)
+        // 승인 회원과 이전 기수 활동 회원은 기존 코어 계정으로 로그인한다.
         val memberResult =
             try {
                 handleMemberLoginUseCase.loginExistingMemberOnly(oAuth2User.authAttributes, deviceId)
@@ -85,12 +85,13 @@ class CustomAuthenticationSuccessHandler(
                 redirectFailure(request, response, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode())
                 return
             }
+            tokenInjector.invalidateAccessToken(response)
             tokenInjector.injectRefreshToken(token, response)
             completeRedirect(request, response)
             return
         }
 
-        // 2. 디퍼 회원 아님 → 외부인 경로
+        // 미가입자와 활동 이력이 없는 가입 대기자·반려자는 외부인으로 로그인한다.
         val loginResult =
             try {
                 rollingPaperLoginUseCase.handleLoginSuccess(oAuth2User.authAttributes, deviceId)
@@ -99,6 +100,8 @@ class CustomAuthenticationSuccessHandler(
                 return
             }
 
+        // 쿠키 인증은 accessToken을 먼저 읽으므로 이전 코어 계정의 쿠키를 함께 비운다.
+        tokenInjector.invalidateAccessToken(response)
         tokenInjector.injectRefreshToken(loginResult.refreshToken, response)
         completeRedirect(request, response)
     }

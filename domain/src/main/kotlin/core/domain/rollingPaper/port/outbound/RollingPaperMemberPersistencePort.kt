@@ -14,6 +14,9 @@ import core.domain.rollingPaper.vo.RollingPaperMemberId
  * 이 처리는 호출 측(작성·초대장, #782)에서 한다.
  */
 interface RollingPaperMemberPersistencePort {
+    /** 쓰기 트랜잭션 동안 외부인 탈퇴와 참여자 생성·글 저장의 경합을 막는다. */
+    fun lockActiveExternalMember(id: ExternalMemberId): Boolean
+
     fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember
 
     fun findById(id: RollingPaperMemberId): RollingPaperMember?

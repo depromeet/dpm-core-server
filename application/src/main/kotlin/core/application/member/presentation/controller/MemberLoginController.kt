@@ -27,7 +27,8 @@ class MemberLoginController(
         summary = "Kakao OAuth2 Login Redirect",
         description =
             "Initiates Kakao OAuth2 authorization flow.\n\n" +
-                "`client` 파라미터로 진입점을 명시할 수 있다. 롤페 웹은 `client=rolling-paper` 를 붙여 외부인 계정으로 로그인한다. " +
+                "`client` 파라미터로 진입점을 명시할 수 있다. `client=rolling-paper`로 진입하면 승인 회원과 이전 기수 활동 회원은 코어 계정으로 로그인한다. " +
+                "활동 이력이 없는 가입 대기자·반려자와 미가입자는 롤링페이퍼 외부인으로 로그인한다. " +
                 "값이 없거나 알 수 없으면 Referer 기반 코어 로그인으로 동작한다.",
     )
     fun login(

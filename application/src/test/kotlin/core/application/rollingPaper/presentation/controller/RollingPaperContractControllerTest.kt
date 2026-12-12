@@ -9,6 +9,7 @@ import core.application.rollingPaper.application.service.RollingPaperCommandServ
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.rollingPaper.application.service.RollingPaperReportService
+import core.application.rollingPaper.application.service.RollingPaperSessionService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.enums.RollingPaperReportReason
@@ -315,6 +316,9 @@ class RollingPaperContractControllerTest {
 
         @Bean
         fun rollingPaperReportService(): RollingPaperReportService = mock(RollingPaperReportService::class.java)
+
+        @Bean
+        fun rollingPaperSessionService(): RollingPaperSessionService = mock(RollingPaperSessionService::class.java)
 
         @Bean
         fun rollingPaperQueryService(): RollingPaperQueryService = mock(RollingPaperQueryService::class.java)

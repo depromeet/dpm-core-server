@@ -11,6 +11,7 @@ import core.application.member.application.service.MemberProfileService
 import core.application.member.application.service.MemberQueryService
 import core.application.member.application.service.auth.EmailPasswordAuthService
 import core.application.member.application.service.oauth.MemberOAuthService
+import core.application.member.application.service.role.MemberRoleService
 import core.application.member.presentation.request.AppleMemberProfileUpdateRequest
 import core.application.refreshToken.application.service.RefreshTokenIssueService
 import core.application.security.oauth.token.JwtTokenProvider
@@ -28,9 +29,11 @@ import core.persistence.member.repository.MemberMergeRepository
 import core.persistence.member.repository.MemberProfileRepository
 import core.persistence.member.repository.MemberRepository
 import core.persistence.member.repository.oauth.MemberOAuthRepository
+import core.persistence.member.repository.role.MemberRoleRepository
 import core.persistence.membercredential.repository.MemberCredentialRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -75,11 +78,13 @@ class MemberIdentityMySqlIntegrationTest {
 
     @Autowired lateinit var jdbc: JdbcTemplate
 
+    @Autowired lateinit var dsl: DSLContext
+
     @Autowired lateinit var tx: PlatformTransactionManager
 
     @BeforeEach
     fun fixture() {
-        listOf("member_credentials", "member_oauth", "member_cohorts", "members").forEach { jdbc.execute("delete from $it") }
+        listOf("member_credentials", "member_oauth", "member_roles", "roles", "member_cohorts", "members").forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into members (member_id, name, signup_email, part, status, created_at) values (1, '홍길동', 'social@example.com', 'SERVER', 'PENDING', now(6))")
     }
 
@@ -149,6 +154,58 @@ class MemberIdentityMySqlIntegrationTest {
         assertThat(jdbc.queryForObject("select count(*) from members where signup_email='social@example.com'", Int::class.java)).isEqualTo(2)
         rc().execute { service.handleLoginSuccess(attributes, null) }
         assertThat(jdbc.queryForObject("select count(*) from members", Int::class.java)).isEqualTo(2)
+    }
+
+    @Test
+    fun `롤링페이퍼에서 활동 이력 없는 가입 신청자는 코어 계정을 변경하지 않고 외부인으로 로그인한다`() {
+        val issuer = stub<RefreshTokenIssueService>()
+        val login = rollingPaperLogin(issuer)
+        val attributes = KakaoAuthAttributes("external", "new@example.com", "홍길동", OAuthProvider.KAKAO)
+        assertThat(rc().execute { login.loginExistingMemberOnly(attributes, null) }).isNull()
+
+        jdbc.update("insert into member_oauth (member_oauth_id, member_id, external_id, provider) values (10, 1, 'external', 'KAKAO')")
+        jdbc.update("insert into roles (role_id, name) values (1, 'GUEST'), (2, 'DEEPER')")
+        jdbc.update("insert into member_roles (member_id, role_id, granted_at) values (1, 1, now(6))")
+        jdbc.update("insert into member_roles (member_id, role_id, cohort_id, granted_at, deleted_at) values (1, 2, 17, now(6), now(6))")
+        listOf("PENDING", "REJECTED").forEach { status ->
+            jdbc.update("update members set status = ? where member_id = 1", status)
+            assertThat(rc().execute { login.loginExistingMemberOnly(attributes, null) }).isNull()
+            assertThat(oauths.findByProviderAndExternalId(OAuthProvider.KAKAO, "external")!!.email).isNull()
+        }
+        jdbc.update("update members set status = 'WITHDRAWN' where member_id = 1")
+        assertThatThrownBy { rc().execute { login.loginExistingMemberOnly(attributes, null) } }.isInstanceOf(MemberDeletedException::class.java)
+        verifyNoInteractions(issuer)
+    }
+
+    @Test
+    fun `롤링페이퍼에서 승인 회원과 이전 기수 활동 이력이 있는 신청자는 코어 토큰을 받는다`() {
+        jdbc.update("insert into member_oauth (member_oauth_id, member_id, external_id, provider) values (10, 1, 'external', 'KAKAO')")
+        jdbc.update("insert into roles (role_id, name) values (1, 'DEEPER'), (2, 'ORGANIZER'), (3, 'CORE'), (4, 'GUEST')")
+        jdbc.update("insert into member_roles (member_id, role_id, granted_at) values (1, 4, now(6))")
+        val issuer = stub<RefreshTokenIssueService>()
+        val issued = RefreshToken(memberId = MemberId(1), tokenHash = "hash", plainToken = "refresh", issuedAt = Instant.now(), expiresAt = Instant.now().plusSeconds(60))
+        `when`(issuer.issueForLogin(MemberId(1), null, LoginIdentity(LoginMethod.KAKAO, 10))).thenReturn(issued)
+        val login = rollingPaperLogin(issuer)
+        val attributes = KakaoAuthAttributes("external", "social@example.com", "홍길동", OAuthProvider.KAKAO)
+
+        fun assertMemberLogin(status: String) {
+            jdbc.update("update members set status = ? where member_id = 1", status)
+            assertThat(rc().execute { login.loginExistingMemberOnly(attributes, null) }?.refreshToken).isSameAs(issued)
+        }
+
+        assertMemberLogin("ACTIVE")
+        assertMemberLogin("INACTIVE")
+        for (roleId in 1..3) {
+            jdbc.update("insert into member_roles (member_id, role_id, cohort_id, granted_at) values (1, ?, 17, now(6))", roleId)
+            assertMemberLogin("PENDING")
+            assertMemberLogin("REJECTED")
+            jdbc.update("delete from member_roles where member_id = 1 and cohort_id = 17")
+        }
+    }
+
+    private fun rollingPaperLogin(issuer: RefreshTokenIssueService): MemberLoginService {
+        val roles = MemberRoleService(MemberRoleRepository(dsl), stub(), stub(), stub())
+        return MemberLoginService(members, locks, MemberOAuthService(oauths), issuer, roles, stub())
     }
 
     @Test
