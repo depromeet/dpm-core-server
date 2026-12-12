@@ -3,6 +3,7 @@ package core.application.security.oauth.redirect
 import core.application.security.properties.SecurityProperties
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.ResponseCookie
 import org.springframework.stereotype.Component
 import org.springframework.web.util.UriComponentsBuilder
@@ -15,6 +16,10 @@ import java.util.Base64
 class OAuthCallbackRedirectService(
     private val redirectUriValidator: OAuthRedirectUriValidator,
     private val securityProperties: SecurityProperties,
+    // 롤링페이퍼 웹 origin. `client=rolling-paper` 로 들어온 요청의 로그인 성공 후 돌아갈 주소.
+    // 롤페 기능 종료 시 이 @Value 와 아래 `rolling-paper` 분기 두 지점만 제거하면 된다.
+    @Value("\${rolling-paper.web-url:}")
+    private val rollingPaperWebUrl: String = "",
 ) {
     fun rememberClientRedirectUri(
         request: HttpServletRequest,
@@ -31,6 +36,59 @@ class OAuthCallbackRedirectService(
             ),
         )
     }
+
+    /**
+     * 로그인 진입점([client])을 쿠키에 기록해 OAuth 성공 콜백에서 분기할 수 있게 한다.
+     *
+     * - `rolling-paper` : 로그인 후 롤페 웹 origin 으로 돌아가고, 성공 핸들러는 외부인 경로를 탄다.
+     * - `null` 또는 알 수 없는 값: 기존 Referer 기반 동작([rememberClientRedirectUri]) 으로 폴백한다.
+     *
+     * 알 수 없는 [client] 를 조용히 무시해 폴백을 유지하는 이유는, 신규 클라이언트 식별값이
+     * 서버에 등록되기 전에도 코어 로그인이 깨지지 않게 하기 위함이다.
+     */
+    fun rememberClient(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        client: String?,
+    ) {
+        if (client == CLIENT_ROLLING_PAPER && rollingPaperWebUrl.isNotBlank()) {
+            // Referer/Origin 기반으로 먼저 시도해 로컬·dev·운영 모든 환경에서 출발지로 돌아간다.
+            // Referer 가 없거나 허용 목록 외 origin 이면 서버 설정값으로 폴백한다.
+            val redirectUri =
+                listOfNotNull(request.getHeader(REFERER), request.getHeader(ORIGIN))
+                    .firstNotNullOfOrNull { toAppOriginRedirect(it, ROLLING_PAPER_REDIRECT_PATH) }
+                    ?: toAppOriginRedirect(rollingPaperWebUrl, ROLLING_PAPER_REDIRECT_PATH)
+                    ?: rollingPaperWebUrl
+
+            response.addHeader(
+                SET_COOKIE_HEADER,
+                buildCookie(
+                    name = REDIRECT_COOKIE_NAME,
+                    value = encode(redirectUri),
+                    maxAgeSeconds = REDIRECT_COOKIE_MAX_AGE_SECONDS,
+                ),
+            )
+            response.addHeader(
+                SET_COOKIE_HEADER,
+                buildCookie(
+                    name = CLIENT_COOKIE_NAME,
+                    value = client,
+                    maxAgeSeconds = CLIENT_COOKIE_MAX_AGE_SECONDS,
+                ),
+            )
+            return
+        }
+        rememberClientRedirectUri(request, response)
+    }
+
+    /**
+     * OAuth 성공 콜백에서 진입점을 확인할 때 쓴다. 쿠키가 없으면 null.
+     */
+    fun readClient(request: HttpServletRequest): String? =
+        request.cookies
+            ?.firstOrNull { it.name == CLIENT_COOKIE_NAME }
+            ?.value
+            ?.takeIf { it.isNotBlank() }
 
     fun buildSuccessRedirectUri(request: HttpServletRequest): String =
         buildRedirectUri(
@@ -58,6 +116,15 @@ class OAuthCallbackRedirectService(
                 maxAgeSeconds = 0,
             ),
         )
+        // 진입점 쿠키도 함께 지운다.
+        response.addHeader(
+            SET_COOKIE_HEADER,
+            buildCookie(
+                name = CLIENT_COOKIE_NAME,
+                value = "",
+                maxAgeSeconds = 0,
+            ),
+        )
     }
 
     private fun resolveClientRedirectUri(request: HttpServletRequest): String? =
@@ -70,23 +137,49 @@ class OAuthCallbackRedirectService(
             ?.value
             ?.takeIf { it.isNotBlank() }
             ?.let(::decode)
-            ?.let(::toAppOriginRedirect)
+            ?.let(::validateStoredRedirectUri)
 
-    /**
-     * Remember only the FE origin root ("https://host:port/").
-     * Using the full Referer would bounce users back to /login after Kakao OAuth.
-     */
-    private fun toAppOriginRedirect(candidate: String): String? =
+    // 쿠키에 저장된 URL 은 이미 서버가 직접 쓴 값(코어 origin + "/" 또는 롤페 origin + "/redirect")이므로
+    // origin 허용 여부만 검증하고 path 는 유지한다.
+    // toAppOriginRedirect 로 다시 가공하면 롤페의 "/redirect" 가 "/" 로 돌아가 FE 가 콜백 페이지로 가지 못한다.
+    private fun validateStoredRedirectUri(candidate: String): String? =
         runCatching {
-            val validatedUri = redirectUriValidator.validate(candidate)
-            val uri = URI.create(validatedUri)
+            val uri = URI.create(candidate)
             val host = uri.host.lowercase()
 
             require(host !in DISALLOWED_REDIRECT_HOSTS && DISALLOWED_REDIRECT_PREFIXES.none(host::startsWith)) {
                 "Disallowed OAuth browser redirect target: $host"
             }
 
-            URI(uri.scheme, uri.authority, "/", null, null).toString()
+            if (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+                redirectUriValidator.validate(candidate)
+            }
+
+            candidate
+        }.getOrNull()
+
+    /**
+     * Remember only the FE origin root ("https://host:port/").
+     * Using the full Referer would bounce users back to /login after Kakao OAuth.
+     */
+    private fun toAppOriginRedirect(
+        candidate: String,
+        path: String = "/",
+    ): String? =
+        runCatching {
+            val uri = URI.create(candidate)
+            val host = uri.host.lowercase()
+
+            require(host !in DISALLOWED_REDIRECT_HOSTS && DISALLOWED_REDIRECT_PREFIXES.none(host::startsWith)) {
+                "Disallowed OAuth browser redirect target: $host"
+            }
+
+            // localhost는 개발 환경이므로 CORS 화이트리스트 없이 허용한다.
+            if (host != "localhost" && host != "127.0.0.1" && host != "::1") {
+                redirectUriValidator.validate(candidate)
+            }
+
+            URI(uri.scheme, uri.authority, path, null, null).toString()
         }.getOrNull()
 
     private fun buildRedirectUri(
@@ -181,6 +274,10 @@ class OAuthCallbackRedirectService(
         private const val SET_COOKIE_HEADER = "Set-Cookie"
         private const val REDIRECT_COOKIE_NAME = "OAUTH2_REDIRECT_URI"
         private const val REDIRECT_COOKIE_MAX_AGE_SECONDS = 180L
+        private const val CLIENT_COOKIE_NAME = "OAUTH2_CLIENT"
+        private const val CLIENT_COOKIE_MAX_AGE_SECONDS = 180L
+        const val CLIENT_ROLLING_PAPER = "rolling-paper"
+        private const val ROLLING_PAPER_REDIRECT_PATH = "/redirect"
         private const val REFERER = "Referer"
         private const val ORIGIN = "Origin"
         private const val SAME_SITE_NONE = "None"

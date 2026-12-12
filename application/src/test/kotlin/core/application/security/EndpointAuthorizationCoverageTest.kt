@@ -91,6 +91,10 @@ class EndpointAuthorizationCoverageTest {
                 "GET /v3/members/me",
                 // 디프만 앱 홈이 서버 렌더링에서 토큰 없이 불러오는 활성 기수 공지 목록(회원 정보 없음)
                 "GET /v1/announcements",
+                // 외부인 비로그인 홈(롤페 이벤트 메인)이 토큰 없이 불러오는 이벤트 기간·상태(회원 정보 없음)
+                "GET /v1/rolling-papers/event",
+                // 초대장 첫 화면(D1) — 비로그인 공개, 개인 식별 정보 없음(이름·받은 수·isMine 만)
+                "GET /v1/rolling-papers/invites/{slug}",
             )
     }
 }

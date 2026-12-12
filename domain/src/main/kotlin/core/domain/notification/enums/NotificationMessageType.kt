@@ -95,6 +95,21 @@ enum class NotificationMessageType(
         bodyTemplate = "{title} 세션은 어떠셨나요? 피드백을 남겨주세요!",
         description = "세션 피드백 수집 기간 중 아직 알림을 받지 않은 작성 대상자에게 발송",
     ),
+    ROLLING_PAPER_RECEIVED(
+        title = "새 롤링페이퍼가 도착했어요",
+        bodyTemplate = "지금 바로 확인해보세요!",
+        description = "롤링페이퍼를 받았을 때 받는 회원(현재 기수 디퍼)에게 발송",
+    ),
+    ROLLING_PAPER_REPLIED(
+        title = "내 롤링페이퍼에 답변이 달렸어요",
+        bodyTemplate = "어떤 답장이 왔는지 확인해보세요!",
+        description = "내가 쓴 롤링페이퍼에 답장이 달렸을 때 받는 회원(현재 기수 디퍼)에게 발송",
+    ),
+    ROLLING_PAPER_TEAM_NUDGE(
+        title = "우리 팀 절반 이상이 롤링페이퍼를 썼어요!",
+        bodyTemplate = "나도 팀원에게 롤링페이퍼를 써볼까요?",
+        description = "같은 팀원에게 롤링페이퍼를 쓴 팀원이 절반(올림) 이상이 되면 아직 안 쓴 팀원에게 발송(팀당 1회)",
+    ),
     ;
 
     fun format(variables: Map<String, Any>): String {

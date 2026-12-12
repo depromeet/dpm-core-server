@@ -922,6 +922,33 @@ class MemberRepository(
         dsl.deleteFrom(REFRESH_TOKENS)
             .where(field(name("member_id"), Long::class.java).eq(value))
             .execute()
+        // 롤링페이퍼(#782): 참여자 행이 있으면 '받은' 롤페를 지우고(보낸 롤페는 남겨 작성자를 '알 수 없는 디퍼'로 익명화),
+        // 참여자 행 자체를 지운다. 참여자 행이 없는 회원은 아무것도 지우지 않고 통과한다.
+        val rollingPaperMemberId =
+            dsl.select(field(name("rolling_paper_member_id"), Long::class.java))
+                .from(DSL.table("rolling_paper_members"))
+                .where(field(name("member_id"), Long::class.java).eq(value))
+                .fetchOne(field(name("rolling_paper_member_id"), Long::class.java))
+        if (rollingPaperMemberId != null) {
+            // 신고(#772) 정리: 지워질 '받은 롤페'에 달린 신고 + 이 참여자가 한 신고. 롤페·참여자 행보다 먼저 지운다.
+            dsl.deleteFrom(DSL.table("rolling_paper_reports"))
+                .where(
+                    field(name("reporter_id"), Long::class.java).eq(rollingPaperMemberId)
+                        .or(
+                            field(name("rolling_paper_id"), Long::class.java).`in`(
+                                DSL.select(field(name("rolling_paper_id"), Long::class.java))
+                                    .from(DSL.table("rolling_papers"))
+                                    .where(field(name("receiver_id"), Long::class.java).eq(rollingPaperMemberId)),
+                            ),
+                        ),
+                ).execute()
+            dsl.deleteFrom(DSL.table("rolling_papers"))
+                .where(field(name("receiver_id"), Long::class.java).eq(rollingPaperMemberId))
+                .execute()
+            dsl.deleteFrom(DSL.table("rolling_paper_members"))
+                .where(field(name("rolling_paper_member_id"), Long::class.java).eq(rollingPaperMemberId))
+                .execute()
+        }
         dsl.deleteFrom(MEMBERS)
             .where(MEMBERS.MEMBER_ID.eq(value))
             .execute()

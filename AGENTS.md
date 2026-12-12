@@ -36,9 +36,8 @@ codegen → (jOOQ 클래스 생성, build 의존만)
 - 인증: `@PreAuthorize("hasAuthority('permission:name')")` + `@CurrentMemberId memberId: MemberId`
 - 에러코드 형식: `도메인-HTTP상태코드-순번` (예: `ATTENDANCE-403-01`)
 - URL 버전 정책:
-  - `/v3/` 는 신규 표준. 신규 엔드포인트는 전부 `/v3/`로 시작한다.
-  - `/v1/` · `/v2/` 는 application 모듈에서 현재 운영 중(출석·세션 피드백·사유서·공지 등). 레거시 아님.
-  - **버전 올리기 규칙**: DTO·파라미터 변경이 생기면 버전을 올리고(`/v2/` → `/v3/`), 기존 버전은 유지한 채 배포. 프론트 작업이 끝나면 기존 버전을 삭제한다.
+  - `/v1/` · `/v2/` · `/v3/` 모두 application 모듈에서 현재 운영 중. 레거시 아님.
+  - **버전 올리기 규칙**: DTO·파라미터 변경이 생기면 버전을 올리고(예: `/v1/` → `/v2/`), 기존 버전은 유지한 채 배포. 프론트 작업이 끝나면 기존 버전을 삭제한다.
 - 상세: `.agents/skills/api-design/SKILL.md`
 
 ## 커밋 · PR

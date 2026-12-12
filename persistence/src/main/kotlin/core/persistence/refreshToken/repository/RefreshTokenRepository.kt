@@ -24,7 +24,10 @@ class RefreshTokenRepository(
             .toDomain(refreshToken.plainToken)
 
     override fun findByTokenHash(tokenHash: String): RefreshToken? =
-        refreshTokenJpaRepository.findByTokenHash(tokenHash)?.toDomain()
+        refreshTokenJpaRepository.findByTokenHash(tokenHash)
+            // 외부인 토큰은 member_id 가 NULL 이라 RefreshToken 도메인으로 변환할 수 없다. 멤버 경로는 skip.
+            ?.takeIf { it.memberId != null }
+            ?.toDomain()
 
     override fun lockByTokenHash(tokenHash: String): RefreshToken? {
         // JPA의 1차 캐시와 MySQL 반복 읽기 스냅샷을 피하고 잠금 후 최신 행을 읽는다.
@@ -44,10 +47,12 @@ class RefreshTokenRepository(
             continuationMemberId,
         )
             .from(table(name("refresh_tokens"))).where(hash.eq(tokenHash)).forUpdate()
+            // 외부인 토큰은 member_id 가 NULL 이라 여기선 건너뛴다. 외부인 세션은 별도 서비스가 다룬다.
             .fetchOne { row ->
+                val mid = row[memberId] ?: return@fetchOne null
                 RefreshToken(
                     tokenId = row[tokenId],
-                    memberId = MemberId(requireNotNull(row[memberId])),
+                    memberId = MemberId(mid),
                     tokenHash = requireNotNull(row[hash]),
                     deviceId = row[deviceId],
                     issuedAt = requireNotNull(row[issuedAt]).toInstant(ZoneOffset.UTC),

@@ -7,6 +7,7 @@ import core.application.security.oauth.redirect.OAuthCallbackRedirectService
 import core.application.security.oauth.token.DeviceIdResolver
 import core.application.security.oauth.token.JwtTokenInjector
 import core.domain.member.port.inbound.HandleMemberLoginUseCase
+import core.domain.rollingPaper.port.inbound.RollingPaperLoginUseCase
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.security.core.Authentication
@@ -18,6 +19,8 @@ import org.springframework.stereotype.Component
 class CustomAuthenticationSuccessHandler(
     private val tokenInjector: JwtTokenInjector,
     private val handleMemberLoginUseCase: HandleMemberLoginUseCase,
+    // 롤페 전용 로그인 유스케이스. 롤페 기능 제거 시 이 필드·분기만 삭제하면 된다.
+    private val rollingPaperLoginUseCase: RollingPaperLoginUseCase,
     private val oAuthCallbackRedirectService: OAuthCallbackRedirectService,
     private val deviceIdResolver: DeviceIdResolver,
 ) : AuthenticationSuccessHandler {
@@ -28,7 +31,21 @@ class CustomAuthenticationSuccessHandler(
     ) {
         val oAuth2User = authentication.principal as CustomOAuth2User
         val deviceId = deviceIdResolver.resolve(request, response)
+        val client = oAuthCallbackRedirectService.readClient(request)
 
+        if (client == OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER) {
+            handleRollingPaperLogin(request, response, oAuth2User, deviceId)
+        } else {
+            handleMemberLogin(request, response, oAuth2User, deviceId)
+        }
+    }
+
+    private fun handleMemberLogin(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        oAuth2User: CustomOAuth2User,
+        deviceId: String?,
+    ) {
         val loginResult =
             try {
                 handleMemberLoginUseCase.handleLoginSuccess(oAuth2User.authAttributes, deviceId)
@@ -44,6 +61,52 @@ class CustomAuthenticationSuccessHandler(
         }
         tokenInjector.injectRefreshToken(refreshToken, response)
 
+        completeRedirect(request, response)
+    }
+
+    private fun handleRollingPaperLogin(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+        oAuth2User: CustomOAuth2User,
+        deviceId: String?,
+    ) {
+        // 1. 기존 디퍼 회원이면 일반 멤버 토큰 발급 (신규 회원 생성 없음)
+        val memberResult =
+            try {
+                handleMemberLoginUseCase.loginExistingMemberOnly(oAuth2User.authAttributes, deviceId)
+            } catch (exception: MemberDeletedException) {
+                redirectFailure(request, response, exception.getCode().getCode())
+                return
+            }
+
+        if (memberResult != null) {
+            val token = memberResult.refreshToken
+            if (token == null) {
+                redirectFailure(request, response, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode())
+                return
+            }
+            tokenInjector.injectRefreshToken(token, response)
+            completeRedirect(request, response)
+            return
+        }
+
+        // 2. 디퍼 회원 아님 → 외부인 경로
+        val loginResult =
+            try {
+                rollingPaperLoginUseCase.handleLoginSuccess(oAuth2User.authAttributes, deviceId)
+            } catch (exception: RuntimeException) {
+                redirectFailure(request, response, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode())
+                return
+            }
+
+        tokenInjector.injectRefreshToken(loginResult.refreshToken, response)
+        completeRedirect(request, response)
+    }
+
+    private fun completeRedirect(
+        request: HttpServletRequest,
+        response: HttpServletResponse,
+    ) {
         val redirectUri = oAuthCallbackRedirectService.buildSuccessRedirectUri(request)
         oAuthCallbackRedirectService.clearClientRedirectUri(response)
         response.sendRedirect(redirectUri)
