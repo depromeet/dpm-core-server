@@ -22,5 +22,7 @@ data class MyReceivedRollingPaperItem(
     val isNew: Boolean,
     @field:Schema(description = "답장 가능 여부. 이벤트 진행 중이고 보낸 사람이 탈퇴·삭제되지 않았으면 true")
     val canReply: Boolean,
+    @field:Schema(description = "이 글이 내가 보낸 글에 대한 답장인지(카드 우상단 답장 뱃지). 답장으로 작성된 글이면 true")
+    val isReply: Boolean,
     val createdAt: Instant,
 )

@@ -122,6 +122,20 @@ class RollingPaperQueryServiceTest {
     }
 
     @Test
+    fun `내 요약 isExternal 은 회원이면 false 외부인이면 true 다`() {
+        val member = service(memberName = "회원").getMyRollingPaper(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(member.isExternal).isFalse()
+
+        val external =
+            service(
+                externalMembers = listOf(ExternalMember(id = ExternalMemberId(7), provider = OAuthProvider.KAKAO, externalId = "k7", name = "외부인7")),
+            ).getMyRollingPaper(RollingPaperPrincipal.External(ExternalMemberId(7)))
+        assertThat(external.isExternal).isTrue()
+        assertThat(external.isDeeper).isFalse()
+        assertThat(external.name).isEqualTo("외부인7")
+    }
+
+    @Test
     fun `참여자 행이 없으면 받은·보낸 목록은 빈 목록이다`() {
         assertThat(service(myParticipantExists = false).getMyReceived(RollingPaperPrincipal.Member(MemberId(1))).rollingPapers).isEmpty()
         assertThat(service(myParticipantExists = false).getMySent(RollingPaperPrincipal.Member(MemberId(1))).rollingPapers).isEmpty()
@@ -148,6 +162,24 @@ class RollingPaperQueryServiceTest {
             service(now = end, receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
                 .getMyReceived(RollingPaperPrincipal.Member(MemberId(1)))
         assertThat(closedResponse.rollingPapers).allMatch { !it.canReply }
+    }
+
+    @Test
+    fun `받은 목록 isReply 는 답장(replyToId 있음)이면 true 없으면 false 다`() {
+        val papers = listOf(receivedPaper(601, senderParticipant = 501), receivedPaper(602, senderParticipant = 501, replyTo = 500))
+        val participants = listOf(assembleParticipant(501, 10))
+        val membersForAssemble = listOf(assembleMember(10))
+
+        val response =
+            service(
+                receivedPapers = papers,
+                assembleParticipants = participants,
+                assembleMembers = membersForAssemble,
+                deeperTeams = mapOf(10L to 1),
+            ).getMyReceived(RollingPaperPrincipal.Member(MemberId(1)))
+
+        assertThat(response.rollingPapers.single { it.rollingPaperId == 601L }.isReply).isFalse()
+        assertThat(response.rollingPapers.single { it.rollingPaperId == 602L }.isReply).isTrue()
     }
 
     // --- 04 친구 페이지 ---
@@ -401,6 +433,7 @@ class RollingPaperQueryServiceTest {
     private fun receivedPaper(
         id: Long,
         senderParticipant: Long,
+        replyTo: Long? = null,
     ): RollingPaper =
         RollingPaper(
             id = RollingPaperId(id),
@@ -410,6 +443,7 @@ class RollingPaperQueryServiceTest {
             stationery = RollingPaperStationery.HOLLY,
             visibility = RollingPaperVisibility.PUBLIC,
             content = "내용",
+            replyToId = replyTo?.let { RollingPaperId(it) },
             requestKey = "r$id",
             createdAt = Instant.parse("2026-12-22T00:00:00Z"),
         )
