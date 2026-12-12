@@ -26,6 +26,11 @@ interface PushTokenJpaRepository : JpaRepository<NotificationTokenEntity, Long> 
 
     fun deleteByMemberId(memberId: Long)
 
+    fun deleteByMemberIdAndToken(
+        memberId: Long,
+        token: String,
+    )
+
     @Query(
         """select distinct t.token from NotificationTokenEntity t where t.memberId in :memberIds
         and not exists (select o.id from NotificationTokenEntity o

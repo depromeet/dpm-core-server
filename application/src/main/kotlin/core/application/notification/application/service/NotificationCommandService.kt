@@ -59,10 +59,9 @@ class NotificationCommandService(
         memberId: MemberId,
         token: String,
     ) {
-        val existingToken =
-            notificationPersistencePort.findByMemberIdAndToken(memberId, token)
-                ?: throw NotificationTokenNotFoundException()
-        notificationPersistencePort.deleteByToken(token)
+        notificationPersistencePort.findByMemberIdAndToken(memberId, token)
+            ?: throw NotificationTokenNotFoundException()
+        notificationPersistencePort.deleteByMemberIdAndToken(memberId, token)
     }
 
     @Transactional

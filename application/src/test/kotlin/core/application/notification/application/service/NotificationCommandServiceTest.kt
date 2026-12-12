@@ -57,6 +57,17 @@ class NotificationCommandServiceTest {
         assertThat(port.findTokensForRecipients(listOf(MemberId(2)))).containsExactly("T")
     }
 
+    @Test
+    fun `deletePushToken 은 본인 행만 지우고 같은 기기의 다른 회원 행은 보존한다`() {
+        port.save(NotificationToken.create(MemberId(1), "T"))
+        port.save(NotificationToken.create(MemberId(2), "T"))
+
+        service.deletePushToken(MemberId(2), "T")
+
+        assertThat(port.rows).hasSize(1)
+        assertThat(port.rows.single().memberId).isEqualTo(MemberId(1))
+    }
+
     private class FakeNotificationPort : NotificationPersistencePort {
         val rows = mutableListOf<NotificationToken>()
         private var seq = 0L
@@ -88,6 +99,13 @@ class NotificationCommandServiceTest {
             memberId: MemberId,
         ) {
             rows.removeAll { it.token == token && it.memberId != memberId }
+        }
+
+        override fun deleteByMemberIdAndToken(
+            memberId: MemberId,
+            token: String,
+        ) {
+            rows.removeAll { it.memberId == memberId && it.token == token }
         }
 
         override fun deleteByMemberId(memberId: MemberId) {

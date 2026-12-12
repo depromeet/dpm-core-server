@@ -22,6 +22,12 @@ interface NotificationPersistencePort {
         memberId: MemberId,
     )
 
+    /** 해당 회원이 등록한 그 토큰 행만 지운다(같은 기기의 다른 회원 행은 보존). */
+    fun deleteByMemberIdAndToken(
+        memberId: MemberId,
+        token: String,
+    )
+
     fun deleteByMemberId(memberId: MemberId)
 
     fun findById(id: NotificationTokenId): NotificationToken?
