@@ -16,6 +16,12 @@ interface NotificationPersistencePort {
 
     fun deleteByToken(token: String)
 
+    /** 같은 기기 토큰이 다른 회원에게 남아 있으면 지운다(한 기기 = 마지막 로그인 계정). */
+    fun deleteByTokenExceptMember(
+        token: String,
+        memberId: MemberId,
+    )
+
     fun deleteByMemberId(memberId: MemberId)
 
     fun findById(id: NotificationTokenId): NotificationToken?
