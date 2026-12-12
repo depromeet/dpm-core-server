@@ -7,6 +7,7 @@ import core.application.rollingPaper.application.service.RollingPaperSessionServ
 import core.application.security.oauth.token.JwtTokenInjector
 import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
+import core.domain.auth.vo.SubjectType
 import core.domain.member.vo.MemberId
 import core.domain.refreshToken.port.inbound.RefreshTokenInvalidator
 import core.domain.refreshToken.port.outbound.RefreshTokenPersistencePort
@@ -103,6 +104,15 @@ class CustomLogoutSuccessHandler(
         if (token.isNullOrBlank() || !tokenProvider.validateToken(token)) {
             return
         }
+
+        // 외부인 세션이 탈퇴·재발급으로 먼저 삭제된 경우 코어 계정의 다른 기기까지 로그아웃하지 않는다.
+        val externalRefreshPresented =
+            tokenResolver.resolveRefreshTokenCandidatesFromRequest(request).any { candidate ->
+                tokenProvider.validateToken(candidate) &&
+                    tokenProvider.isRefreshToken(candidate) &&
+                    tokenProvider.getSubjectType(candidate) == SubjectType.EXTERNAL_MEMBER
+            }
+        if (externalRefreshPresented) return
 
         val memberId = MemberId(mergedMembers.resolve(token)?.memberId ?: return)
         logger.warn {

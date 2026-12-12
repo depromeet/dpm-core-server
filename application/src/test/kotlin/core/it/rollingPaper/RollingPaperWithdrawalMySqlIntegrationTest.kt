@@ -94,10 +94,12 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
         )
     }
 
+    private fun <T : Any> inTransaction(action: () -> T): T = requireNotNull(tx.execute { action() })
+
     private fun login() =
-        tx.execute {
+        inTransaction {
             RollingPaperLoginService(externals, tokens, provider, properties).handleLoginSuccess(attributes, null)
-        }!!
+        }
 
     private fun withdraw(principal: RollingPaperPrincipal) {
         tx.executeWithoutResult { commands.withdrawExternalMember(principal) }
@@ -106,11 +108,11 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
     private fun reissue(
         token: String,
         tokenStore: ExternalMemberRefreshTokenPersistencePort = tokens,
-    ) = tx.execute {
+    ) = inTransaction {
         val request = MockHttpServletRequest().apply { addHeader("Authorization", "Bearer $token") }
         val sessions = RollingPaperSessionService(externals, tokenStore, provider, JwtTokenResolver(), mock(), properties, mock())
         sessions.reissue(request, MockHttpServletResponse())
-    }!!
+    }
 
     @Test
     fun `탈퇴한 외부인 쿠키를 만료시키고 숫자 ID가 같은 코어 쿠키는 유지한다`() {
@@ -149,10 +151,10 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
         val session = reissue(account.refreshToken)
         assertThat(provider.getSubjectType(session.accessToken)).isEqualTo(SubjectType.EXTERNAL_MEMBER)
         val resolver = CurrentRollingPaperMemberResolver(participants)
-        val me = tx.execute { resolver.getOrCreate(id) }!!
-        val other = tx.execute { resolver.getOrCreate(MemberId(id.value)) }!!
-        val sender = me.id!!.value
-        val receiver = other.id!!.value
+        val me = inTransaction { resolver.getOrCreate(id) }
+        val other = inTransaction { resolver.getOrCreate(MemberId(id.value)) }
+        val sender = requireNotNull(me.id).value
+        val receiver = requireNotNull(other.id).value
         val received = paper(receiver, sender)
         val sent = paper(sender, receiver, received)
         report(received, sender)
@@ -162,7 +164,7 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
 
         assertThat(externals.findById(id)).isNull()
         assertThat(participants.findByInviteSlug(me.inviteSlug)).isNull()
-        assertThrows<BusinessException> { tx.execute { resolver.getOrCreate(id) } }
+        assertThrows<BusinessException> { inTransaction { resolver.getOrCreate(id) } }
         assertThat(participants.findByMemberId(MemberId(id.value))).isNotNull()
         assertThat(count("rolling_papers", "rolling_paper_id", received)).isZero()
         assertThat(count("rolling_papers", "rolling_paper_id", sent)).isOne()
@@ -227,7 +229,7 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
             key,
             replyTo,
         )
-        return jdbc.queryForObject("select rolling_paper_id from rolling_papers where request_key = ?", Long::class.java, key)!!
+        return requireNotNull(jdbc.queryForObject("select rolling_paper_id from rolling_papers where request_key = ?", Long::class.java, key))
     }
 
     private fun report(
@@ -245,7 +247,7 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
         table: String,
         column: String,
         id: Long,
-    ) = jdbc.queryForObject("select count(*) from $table where $column = ?", Long::class.java, id)!!
+    ) = requireNotNull(jdbc.queryForObject("select count(*) from $table where $column = ?", Long::class.java, id))
 
     companion object {
         @JvmStatic
