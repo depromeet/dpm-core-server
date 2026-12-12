@@ -132,6 +132,7 @@ class RollingPaperQueryService(
         val newCount = participantId?.let { rollingPaperPersistencePort.countNewReceived(it, cohortId.value) } ?: 0
         return MyRollingPaperResponse(
             isDeeper = isDeeper,
+            isExternal = principal is RollingPaperPrincipal.External,
             name = name,
             receivedCount = receivedCount,
             sentCount = sentCount,
@@ -163,6 +164,7 @@ class RollingPaperQueryService(
                     visibility = paper.visibility,
                     isNew = paper.readAt == null,
                     canReply = open && !sender.unknown,
+                    isReply = paper.isReply,
                     createdAt = requireNotNull(paper.createdAt),
                 )
             }
