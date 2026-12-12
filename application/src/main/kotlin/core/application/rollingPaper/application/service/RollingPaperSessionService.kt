@@ -9,6 +9,7 @@ import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.oauth.token.JwtTokenResolver
 import core.application.security.properties.TokenProperties
 import core.domain.auth.vo.SubjectType
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.externalMember.port.outbound.ExternalMemberRefreshTokenPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -29,6 +30,7 @@ import java.util.UUID
  */
 @Service
 class RollingPaperSessionService(
+    private val externalMemberPort: ExternalMemberPersistencePort,
     private val externalMemberRefreshTokenPort: ExternalMemberRefreshTokenPersistencePort,
     private val tokenProvider: JwtTokenProvider,
     private val tokenResolver: JwtTokenResolver,
@@ -52,8 +54,11 @@ class RollingPaperSessionService(
             resolveValidExternalToken(request, now)
                 ?: throw TokenInvalidException()
 
-        // 이전 토큰 행 삭제 (회원 경로의 markRotated 와 달리 외부인은 단순 삭제로 체인 관리 안 함)
-        externalMemberRefreshTokenPort.deleteByTokenHashIfExternal(hash)
+        val account = externalMemberPort.findByIdForUpdate(externalMemberId)
+        if (account == null || account.deletedAt != null) throw TokenInvalidException()
+        if (externalMemberRefreshTokenPort.deleteByTokenHashIfExternal(hash) != externalMemberId) {
+            throw TokenInvalidException()
+        }
 
         val expiresAt = now.plusSeconds(tokenProperties.expirationTime.refreshToken)
         val jti = UUID.randomUUID().toString()

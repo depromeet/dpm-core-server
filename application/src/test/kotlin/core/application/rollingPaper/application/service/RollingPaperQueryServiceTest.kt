@@ -526,6 +526,8 @@ class RollingPaperQueryServiceTest {
         private val participants: List<RollingPaperMember>,
         private val inviteOwner: RollingPaperMember?,
     ) : RollingPaperMemberPersistencePort {
+        override fun lockActiveExternalMember(id: core.domain.externalMember.vo.ExternalMemberId): Boolean = true
+
         override fun findByMemberId(memberId: MemberId): RollingPaperMember? =
             if (exists) {
                 RollingPaperMember(
@@ -562,7 +564,9 @@ class RollingPaperQueryServiceTest {
             externalId: String,
         ): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
 
-        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("조회 경로 미사용")
+        override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
+
+        override fun hardDelete(id: ExternalMemberId): Unit = throw NotImplementedError("조회 경로 미사용")
     }
 
     private class FakeMemberQuery(

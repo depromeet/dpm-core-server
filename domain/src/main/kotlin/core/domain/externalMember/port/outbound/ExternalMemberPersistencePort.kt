@@ -24,6 +24,8 @@ interface ExternalMemberPersistencePort {
         externalId: String,
     ): ExternalMember?
 
-    /** 외부인을 소프트삭제한다. deleted_at 세팅. */
-    fun softDelete(id: ExternalMemberId)
+    /** 탈퇴와 토큰 발급이 같은 외부인 행을 먼저 잠근다. */
+    fun findByIdForUpdate(id: ExternalMemberId): ExternalMember?
+
+    fun hardDelete(id: ExternalMemberId)
 }

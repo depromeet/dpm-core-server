@@ -5,11 +5,16 @@ import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.enums.OAuthProvider
 import core.entity.externalMember.ExternalMemberEntity
+import core.persistence.rollingPaper.repository.deleteRollingPaperParticipant
+import org.jooq.DSLContext
+import org.jooq.impl.DSL.field
+import org.jooq.impl.DSL.name
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 
 @Repository
 class ExternalMemberRepository(
+    private val dsl: DSLContext,
     private val externalMemberJpaRepository: ExternalMemberJpaRepository,
 ) : ExternalMemberPersistencePort {
     override fun save(externalMember: ExternalMember): ExternalMember =
@@ -33,10 +38,12 @@ class ExternalMemberRepository(
             .findByProviderAndExternalId(provider.name, externalId)
             ?.toDomain()
 
-    override fun softDelete(id: ExternalMemberId) {
-        val entity = externalMemberJpaRepository.findByIdOrNull(id.value) ?: return
-        val domain = entity.toDomain()
-        domain.delete()
-        externalMemberJpaRepository.save(ExternalMemberEntity.from(domain))
+    override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? =
+        externalMemberJpaRepository.findLockedById(id.value)?.toDomain()
+
+    override fun hardDelete(id: ExternalMemberId) {
+        dsl.deleteRollingPaperParticipant(field(name("external_member_id"), Long::class.java).eq(id.value))
+        externalMemberJpaRepository.deleteById(id.value)
+        externalMemberJpaRepository.flush()
     }
 }

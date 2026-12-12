@@ -227,7 +227,8 @@ interface RollingPaperCommandApi {
     @Operation(
         summary = "외부인 탈퇴",
         description =
-            "외부인 계정을 삭제한다(deleted_at 세팅 + 리프레시 토큰 전부 삭제). " +
+            "외부인 계정과 세션, 초대 링크, 받은 글을 영구 삭제한다. 보낸 글은 작성자 정보 없이 남는다. " +
+                "같은 카카오 계정으로 재가입하면 새 외부인 계정으로 시작한다. " +
                 "외부인 토큰이 아닌 경우(디퍼 회원 등) 404.",
     )
     @ApiResponses(
