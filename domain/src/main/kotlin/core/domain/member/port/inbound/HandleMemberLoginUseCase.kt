@@ -18,10 +18,10 @@ interface HandleMemberLoginUseCase {
     ): LoginResult
 
     /**
-     * 롤링페이퍼 진입점 전용: 기존 디퍼 회원이면 로그인 처리, 아니면 null 반환.
+     * 롤링페이퍼 진입점에서 승인 회원과 과거 활동 이력이 있는 회원을 로그인시킨다.
      * 신규 회원을 생성하지 않는다.
      *
-     * - null 반환: OAuth 연동 없음 → 외부인 경로로 폴백
+     * - null 반환: 연결된 회원이 없거나 활동 이력 없는 가입 대기·반려 회원 → 외부인 로그인
      * - LoginResult(null) 반환: 회원이지만 탈퇴/삭제 → 실패 처리
      * - LoginResult(token) 반환: 정상 회원 → 멤버 토큰 발급
      */
