@@ -57,6 +57,7 @@ class RollingPaperReportService(
         }
 
         // 검증을 모두 통과한 뒤에만 참여자 행을 확보한다(거절 요청이 행을 만들지 않도록).
+        currentMemberResolver.requireReceiverForUpdate(paper.receiverId)
         val reporter = currentMemberResolver.getOrCreate(principal)
 
         try {

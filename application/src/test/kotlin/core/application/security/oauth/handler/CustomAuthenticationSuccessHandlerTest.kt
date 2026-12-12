@@ -6,12 +6,17 @@ import core.application.security.oauth.exception.OAuthExceptionCode
 import core.application.security.oauth.redirect.OAuthCallbackRedirectService
 import core.application.security.oauth.token.DeviceIdResolver
 import core.application.security.oauth.token.JwtTokenInjector
+import core.application.security.properties.SecurityProperties
+import core.application.security.properties.TokenProperties
+import core.domain.externalMember.vo.ExternalMemberId
 import core.domain.member.port.inbound.HandleMemberLoginUseCase
 import core.domain.member.vo.MemberId
 import core.domain.refreshToken.aggregate.RefreshToken
+import core.domain.rollingPaper.port.inbound.RollingPaperLoginResult
 import core.domain.rollingPaper.port.inbound.RollingPaperLoginUseCase
 import core.domain.security.oauth.dto.LoginResult
 import core.domain.security.oauth.dto.OAuthAttributes
+import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
@@ -41,6 +46,26 @@ class CustomAuthenticationSuccessHandlerTest {
 
     init {
         `when`(devices.resolve(request, response)).thenReturn("device")
+    }
+
+    @Test
+    fun `롤페 외부인 로그인 시 기존 코어 액세스 쿠키를 만료시킨다`() {
+        val cookies =
+            JwtTokenInjector(
+                TokenProperties("unused", TokenProperties.ExpirationTime(60, 600)),
+                SecurityProperties("/logout", SecurityProperties.Cookie("", true, true)),
+            )
+        request.setCookies(Cookie("accessToken", "old-member"))
+        `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
+        `when`(redirects.buildSuccessRedirectUri(request)).thenReturn("/redirect")
+        `when`(rollingPaperLogin.handleLoginSuccess(attributes, "device"))
+            .thenReturn(RollingPaperLoginResult("external-refresh", ExternalMemberId(1), true))
+
+        CustomAuthenticationSuccessHandler(cookies, login, rollingPaperLogin, redirects, devices)
+            .onAuthenticationSuccess(request, response, authentication)
+
+        assertThat(response.getCookie("accessToken")?.maxAge).isZero()
+        assertThat(response.getCookie("refreshToken")?.value).isEqualTo("external-refresh")
     }
 
     @AfterEach

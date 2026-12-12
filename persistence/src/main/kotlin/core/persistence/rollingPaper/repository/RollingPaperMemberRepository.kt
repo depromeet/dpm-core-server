@@ -6,13 +6,24 @@ import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.vo.RollingPaperMemberId
 import core.entity.rollingPaper.RollingPaperMemberEntity
+import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 
 @Repository
 class RollingPaperMemberRepository(
+    private val dsl: DSLContext,
     private val rollingPaperMemberJpaRepository: RollingPaperMemberJpaRepository,
 ) : RollingPaperMemberPersistencePort {
+    override fun lockActiveExternalMember(id: ExternalMemberId): Boolean =
+        dsl.selectOne()
+            .from(DSL.table("external_members"))
+            .where(DSL.field("external_member_id", Long::class.java).eq(id.value))
+            .and(DSL.field("deleted_at").isNull)
+            .forShare()
+            .fetchOne() != null
+
     override fun save(rollingPaperMember: RollingPaperMember): RollingPaperMember =
         rollingPaperMemberJpaRepository.save(RollingPaperMemberEntity.from(rollingPaperMember)).toDomain()
 

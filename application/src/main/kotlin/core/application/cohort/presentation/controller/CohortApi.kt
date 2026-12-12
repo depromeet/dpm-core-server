@@ -47,9 +47,11 @@ interface CohortApi {
                                 "code": "GLOBAL-200-01",
                                 "data": {
                                     "teams": [
-                                        { "id": 31, "number": 1 },
-                                        { "id": 32, "number": 2 },
-                                        { "id": 37, "number": 7 }
+                                        { "id": 31, "number": 1, "displayName": "1팀" },
+                                        { "id": 32, "number": 2, "displayName": "2팀" },
+                                        { "id": 37, "number": 7, "displayName": "7팀" },
+                                        { "id": 38, "number": 10001, "displayName": "운영진팀" },
+                                        { "id": 39, "number": 10002, "displayName": "코어팀" }
                                     ]
                                 }
                             }
@@ -63,7 +65,7 @@ interface CohortApi {
         summary = "현재 기수 팀 목록 조회 API (운영진)",
         description =
             "현재 활성 기수에 만들어진 모든 팀을 팀 번호, 팀 ID 오름차순으로 조회합니다. 파라미터는 없습니다. " +
-                "멤버가 배정되지 않은 팀도 포함하며 출석 명단과 무관합니다.",
+                "빈 팀도 포함합니다. 표시는 displayName, 필터는 number, 배정은 id를 사용합니다.",
     )
     fun getCurrentCohortTeams(): CustomResponse<CohortTeamsResponse>
 

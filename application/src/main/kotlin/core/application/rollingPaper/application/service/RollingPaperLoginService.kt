@@ -11,8 +11,8 @@ import core.domain.rollingPaper.port.inbound.RollingPaperLoginResult
 import core.domain.rollingPaper.port.inbound.RollingPaperLoginUseCase
 import core.domain.security.oauth.dto.OAuthAttributes
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -39,7 +39,8 @@ class RollingPaperLoginService(
 ) : RollingPaperLoginUseCase {
     private val logger = KotlinLogging.logger { }
 
-    @Transactional
+    // 첫 로그인에서 존재하지 않는 소셜 키를 조회할 때 갭 잠금 경합을 줄인다. 중복 생성은 UNIQUE로 막는다.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     override fun handleLoginSuccess(
         authAttributes: OAuthAttributes,
         deviceId: String?,
@@ -47,30 +48,27 @@ class RollingPaperLoginService(
         val provider = authAttributes.getProvider()
         val externalId = authAttributes.getExternalId()
 
-        // 1) 외부인 조회 or 생성. (provider, external_id) UNIQUE 충돌 시 재조회로 복구한다.
-        val existing = externalMemberPort.findByProviderAndExternalId(provider, externalId)
-        val (externalMember, isNewUser) =
-            if (existing != null) {
-                existing to false
+        val existing = externalMemberPort.findLockedByProviderAndExternalId(provider, externalId)
+        // 이전 버전에서 소프트 삭제한 계정도 재가입 시 새 ID를 받는다.
+        if (existing?.deletedAt != null) {
+            val oldId = requireNotNull(existing.id)
+            externalMemberRefreshTokenPort.deleteByExternalMemberId(oldId)
+            externalMemberPort.hardDelete(oldId)
+        }
+
+        val isNewUser = existing == null || existing.deletedAt != null
+        val externalMember =
+            if (isNewUser) {
+                externalMemberPort.save(
+                    ExternalMember.of(
+                        provider = provider,
+                        externalId = externalId,
+                        name = authAttributes.getName(),
+                        email = authAttributes.getEmail(),
+                    ),
+                )
             } else {
-                try {
-                    val created =
-                        externalMemberPort.save(
-                            ExternalMember.of(
-                                provider = provider,
-                                externalId = externalId,
-                                name = authAttributes.getName(),
-                                email = authAttributes.getEmail(),
-                            ),
-                        )
-                    created to true
-                } catch (ex: DataIntegrityViolationException) {
-                    // 동시 생성: 다른 요청이 먼저 저장한 외부인을 재조회해 사용한다(신규 아님).
-                    val recovered =
-                        externalMemberPort.findByProviderAndExternalId(provider, externalId)
-                            ?: throw ex
-                    recovered to false
-                }
+                requireNotNull(existing)
             }
 
         val externalMemberId =
@@ -78,7 +76,7 @@ class RollingPaperLoginService(
                 "저장된 외부인에는 id 가 있어야 한다"
             }
 
-        // 2) 리프레시 토큰 발급 (subject_type=EXTERNAL_MEMBER). 같은 기기의 이전 체인은 정리한다.
+        // 리프레시 토큰 발급 (subject_type=EXTERNAL_MEMBER). 같은 기기의 이전 체인은 정리한다.
         deviceId?.let {
             externalMemberRefreshTokenPort.deleteByExternalMemberIdAndDeviceId(externalMemberId, it)
         }

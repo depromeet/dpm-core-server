@@ -188,6 +188,8 @@ class RollingPaperReportServiceTest {
     }
 
     private class FakeMemberPort : RollingPaperMemberPersistencePort {
+        override fun lockActiveExternalMember(id: core.domain.externalMember.vo.ExternalMemberId): Boolean = true
+
         val store = mutableListOf<RollingPaperMember>()
         private var seq = 9L // 첫 seedMember 가 id=10 이 되도록
 

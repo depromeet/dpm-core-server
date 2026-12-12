@@ -173,6 +173,9 @@ class RollingPaperCommandService(
                 RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND,
             )
         }
+        if (principal is RollingPaperPrincipal.External) {
+            currentMemberResolver.requireReceiverForUpdate(paper.receiverId)
+        }
         paper.markRead()
         rollingPaperPersistencePort.save(paper)
     }
@@ -257,16 +260,16 @@ class RollingPaperCommandService(
         )
     }
 
-    /** 외부인 탈퇴. deleted_at 세팅 + 해당 외부인 리프레시 토큰 전부 삭제. 회원 주체면 404. */
+    /** 외부인 계정과 세션, 참여 기록을 한 트랜잭션에서 정리한다. 회원 주체면 404. */
     fun withdrawExternalMember(principal: RollingPaperPrincipal) {
         when (principal) {
             is RollingPaperPrincipal.Member ->
                 throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
             is RollingPaperPrincipal.External -> {
-                externalMemberPersistencePort.findById(principal.externalMemberId)
+                externalMemberPersistencePort.findByIdForUpdate(principal.externalMemberId)
                     ?: throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
                 externalMemberRefreshTokenPersistencePort.deleteByExternalMemberId(principal.externalMemberId)
-                externalMemberPersistencePort.softDelete(principal.externalMemberId)
+                externalMemberPersistencePort.hardDelete(principal.externalMemberId)
             }
         }
     }
@@ -296,7 +299,7 @@ class RollingPaperCommandService(
             return ParticipantReachability.isReachable(member)
         }
         val externalMemberId = participant.externalMemberId ?: return false
-        return ParticipantReachability.isReachable(externalMemberPersistencePort.findById(externalMemberId))
+        return ParticipantReachability.isReachable(externalMemberPersistencePort.findByIdForShare(externalMemberId))
     }
 
     private fun requireOpen() {

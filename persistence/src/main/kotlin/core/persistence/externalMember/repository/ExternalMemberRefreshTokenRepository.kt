@@ -78,8 +78,8 @@ class ExternalMemberRefreshTokenRepository(
             refreshTokenJpaRepository.findByTokenHash(tokenHash)
                 ?.takeIf { it.externalMemberId != null }
                 ?: return null
-        refreshTokenJpaRepository.deleteByTokenHash(tokenHash)
-        return ExternalMemberId(row.externalMemberId!!)
+        val id = requireNotNull(row.externalMemberId)
+        return if (refreshTokenJpaRepository.deleteExternalToken(tokenHash, id) == 1) ExternalMemberId(id) else null
     }
 
     override fun findExternalMemberIdByTokenHashIfNotRotated(

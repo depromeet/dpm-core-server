@@ -7,6 +7,7 @@ import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.service.InviteSlugGenerator
+import core.domain.rollingPaper.vo.RollingPaperMemberId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Component
@@ -33,6 +34,17 @@ class CurrentRollingPaperMemberResolver(
             is RollingPaperPrincipal.External -> find(principal.externalMemberId)
         }
 
+    /** 받은 글 삭제가 끝난 뒤에 신고나 읽음 표시가 저장되지 않도록 수신 계정을 확인한다. */
+    fun requireReceiverForUpdate(id: RollingPaperMemberId) {
+        val receiver =
+            rollingPaperMemberPersistencePort.findById(id)
+                ?: throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
+        val externalId = receiver.externalMemberId ?: return
+        if (!rollingPaperMemberPersistencePort.lockActiveExternalMember(externalId)) {
+            throw BusinessException(RollingPaperExceptionCode.ROLLING_PAPER_NOT_FOUND)
+        }
+    }
+
     fun getOrCreate(memberId: MemberId): RollingPaperMember =
         rollingPaperMemberPersistencePort.findByMemberId(memberId)
             ?: try {
@@ -43,8 +55,11 @@ class CurrentRollingPaperMemberResolver(
                 throw BusinessException(RollingPaperExceptionCode.PARTICIPANT_CONFLICT)
             }
 
-    fun getOrCreate(externalMemberId: ExternalMemberId): RollingPaperMember =
-        rollingPaperMemberPersistencePort.findByExternalMemberId(externalMemberId)
+    fun getOrCreate(externalMemberId: ExternalMemberId): RollingPaperMember {
+        if (!rollingPaperMemberPersistencePort.lockActiveExternalMember(externalMemberId)) {
+            throw BusinessException(RollingPaperExceptionCode.EXTERNAL_MEMBER_NOT_FOUND)
+        }
+        return rollingPaperMemberPersistencePort.findByExternalMemberId(externalMemberId)
             ?: try {
                 rollingPaperMemberPersistencePort.save(
                     RollingPaperMember.ofExternal(externalMemberId, InviteSlugGenerator.generate()),
@@ -52,6 +67,7 @@ class CurrentRollingPaperMemberResolver(
             } catch (_: DataIntegrityViolationException) {
                 throw BusinessException(RollingPaperExceptionCode.PARTICIPANT_CONFLICT)
             }
+    }
 
     fun getOrCreate(principal: RollingPaperPrincipal): RollingPaperMember =
         when (principal) {

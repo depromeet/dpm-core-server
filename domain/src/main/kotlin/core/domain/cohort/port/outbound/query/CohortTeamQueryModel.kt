@@ -4,4 +4,5 @@ package core.domain.cohort.port.outbound.query
 data class CohortTeamQueryModel(
     val id: Long,
     val number: Int,
+    val displayName: String = "${number}팀",
 )

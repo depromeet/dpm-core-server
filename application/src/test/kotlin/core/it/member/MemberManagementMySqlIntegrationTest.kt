@@ -72,6 +72,19 @@ class MemberManagementMySqlIntegrationTest {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
+    fun `새 기수 활성화 시 운영진팀과 코어팀만 한 번 추가하고 기존 팀을 유지한다`() {
+        val id = requireNotNull(cohorts.save(Cohort(value = "80901")).id)
+        jdbc.update("insert into teams (number, cohort_id, created_at, updated_at) values (8, ?, 0, 0)", id.value)
+        cohorts.activate(id)
+        val teams = cohorts.findTeamsByCohortId(id)
+        assertThat(teams.map { it.displayName }).containsExactly("8팀", "운영진팀", "코어팀")
+        assertThat(teams.map { it.number }).containsExactly(8, 10001, 10002)
+        cohorts.activate(id)
+        assertThat(cohorts.findTeamsByCohortId(id)).isEqualTo(teams)
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
     fun `가입과 최신 재신청 요청순은 수정시각과 반려이력을 무시하고 페이지 전체에 적용된다`() {
         val cohort = cohorts.save(Cohort(value = "68101")).id!!
         jdbc.update("update cohorts set is_active = (cohort_id = ?)", cohort.value)

@@ -149,6 +149,8 @@ class RollingPaperParticipantAssemblerTest {
     private class FakeMemberPort(
         private val participants: List<RollingPaperMember>,
     ) : RollingPaperMemberPersistencePort {
+        override fun lockActiveExternalMember(id: core.domain.externalMember.vo.ExternalMemberId): Boolean = true
+
         override fun findByIds(ids: Set<RollingPaperMemberId>): List<RollingPaperMember> = participants.filter { it.id in ids }
 
         override fun save(rollingPaperMember: RollingPaperMember) = throw NotImplementedError("미사용")
@@ -196,12 +198,16 @@ class RollingPaperParticipantAssemblerTest {
 
         override fun findById(id: ExternalMemberId) = throw NotImplementedError("미사용")
 
-        override fun findByProviderAndExternalId(
+        override fun findLockedByProviderAndExternalId(
             provider: OAuthProvider,
             externalId: String,
         ) = throw NotImplementedError("미사용")
 
-        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("미사용")
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = findById(id)
+
+        override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
+
+        override fun hardDelete(id: ExternalMemberId): Unit = throw NotImplementedError("미사용")
     }
 
     private class FakeRecipientPort(

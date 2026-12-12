@@ -144,7 +144,7 @@ class MemberManagementControllerTest {
 
     @Test
     fun `공통 파트와 팀 선택지를 목록의 파트와 팀 번호 필터로 전달한다`() {
-        `when`(cohorts.getActiveCohortTeams()).thenReturn(listOf(CohortTeamQueryModel(id = 42, number = 3)))
+        `when`(cohorts.getActiveCohortTeams()).thenReturn(listOf(CohortTeamQueryModel(id = 42, number = 3, displayName = "운영진팀")))
         val authorities = arrayOf("update:member", "update:attendance")
         val mapper = ObjectMapper()
         val parts =
@@ -158,6 +158,7 @@ class MemberManagementControllerTest {
         val unassigned = mapper.readTree(parts).path("data").path("parts").single { it.asText() == "UNASSIGNED" }.asText()
         val team = mapper.readTree(teams).path("data").path("teams").single()
         assertThat(team.path("id").asLong()).isEqualTo(42)
+        assertThat(team.path("displayName").asText()).isEqualTo("운영진팀")
 
         // 공통 응답의 팀 ID가 아니라 number를 목록 필터에 사용한다. 미배정 팀은 0이다.
         listOf(team.path("number").asInt(), 0).forEach { number ->

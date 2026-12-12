@@ -461,6 +461,8 @@ class RollingPaperCommandServiceTest {
     private class FakeRollingPaperMemberPersistencePort(
         private val conflictOnMemberIds: Set<Long> = emptySet(),
     ) : RollingPaperMemberPersistencePort {
+        override fun lockActiveExternalMember(id: core.domain.externalMember.vo.ExternalMemberId): Boolean = true
+
         val store = mutableListOf<RollingPaperMember>()
         private var seq = 0L
 
@@ -515,12 +517,16 @@ class RollingPaperCommandServiceTest {
 
         override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = emptyList()
 
-        override fun findByProviderAndExternalId(
+        override fun findLockedByProviderAndExternalId(
             provider: OAuthProvider,
             externalId: String,
         ): ExternalMember? = null
 
-        override fun softDelete(id: ExternalMemberId): Unit = throw NotImplementedError("테스트 미사용")
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = findById(id)
+
+        override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
+
+        override fun hardDelete(id: ExternalMemberId): Unit = throw NotImplementedError("테스트 미사용")
     }
 
     private class FakeExternalMemberRefreshTokenPersistencePort : ExternalMemberRefreshTokenPersistencePort {

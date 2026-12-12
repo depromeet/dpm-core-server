@@ -34,7 +34,18 @@ interface RefreshTokenJpaRepository : JpaRepository<RefreshTokenEntity, Long> {
         deviceId: String,
     )
 
-    fun deleteByExternalMemberId(externalMemberId: Long)
+    @Modifying(flushAutomatically = true)
+    @Query("delete from RefreshTokenEntity t where t.externalMemberId = :externalMemberId")
+    fun deleteByExternalMemberId(
+        @Param("externalMemberId") externalMemberId: Long,
+    )
+
+    @Modifying(flushAutomatically = true)
+    @Query("delete from RefreshTokenEntity t where t.tokenHash = :hash and t.externalMemberId = :id")
+    fun deleteExternalToken(
+        @Param("hash") hash: String,
+        @Param("id") id: Long,
+    ): Int
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update RefreshTokenEntity t set t.rotatedAt = :rotatedAt where t.tokenHash = :tokenHash")

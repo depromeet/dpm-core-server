@@ -12,7 +12,14 @@ data class RollingPaperRecipientsResponse(
     @field:Schema(description = "로그인한 회원의 현재 기수 팀 번호. 팀이 없으면 null('내 팀만 보기' 필터용)")
     val myTeamNumber: Int?,
     val recipients: List<RollingPaperRecipientInfo>,
-)
+    @field:Schema(description = "현재 기수 팀 필터. 빈 팀 포함. number로 필터링하고 displayName으로 표시. 미배정은 별도 null 옵션")
+    val teams: List<TeamOption>,
+) {
+    data class TeamOption(
+        val number: Int,
+        val displayName: String,
+    )
+}
 
 data class RollingPaperRecipientInfo(
     val memberId: Long,
