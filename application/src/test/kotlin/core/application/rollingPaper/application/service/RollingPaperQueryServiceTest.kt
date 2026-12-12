@@ -559,10 +559,12 @@ class RollingPaperQueryServiceTest {
 
         override fun findById(id: ExternalMemberId): ExternalMember? = externals.firstOrNull { it.id == id }
 
-        override fun findByProviderAndExternalId(
+        override fun findLockedByProviderAndExternalId(
             provider: OAuthProvider,
             externalId: String,
         ): ExternalMember? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = findById(id)
 
         override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
 

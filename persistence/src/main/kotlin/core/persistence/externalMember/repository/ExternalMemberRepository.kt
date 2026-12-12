@@ -30,16 +30,19 @@ class ExternalMemberRepository(
             externalMemberJpaRepository.findAllById(ids.map { it.value }).map { it.toDomain() }
         }
 
-    override fun findByProviderAndExternalId(
+    override fun findLockedByProviderAndExternalId(
         provider: OAuthProvider,
         externalId: String,
     ): ExternalMember? =
         externalMemberJpaRepository
-            .findByProviderAndExternalId(provider.name, externalId)
+            .findLockedByProviderAndExternalId(provider.name, externalId)
             ?.toDomain()
 
     override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? =
         externalMemberJpaRepository.findLockedById(id.value)?.toDomain()
+
+    override fun findByIdForShare(id: ExternalMemberId): ExternalMember? =
+        externalMemberJpaRepository.findSharedById(id.value)?.toDomain()
 
     override fun hardDelete(id: ExternalMemberId) {
         dsl.deleteRollingPaperParticipant(field(name("external_member_id"), Long::class.java).eq(id.value))

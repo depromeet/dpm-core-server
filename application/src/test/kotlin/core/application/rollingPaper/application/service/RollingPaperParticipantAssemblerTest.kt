@@ -198,10 +198,12 @@ class RollingPaperParticipantAssemblerTest {
 
         override fun findById(id: ExternalMemberId) = throw NotImplementedError("미사용")
 
-        override fun findByProviderAndExternalId(
+        override fun findLockedByProviderAndExternalId(
             provider: OAuthProvider,
             externalId: String,
         ) = throw NotImplementedError("미사용")
+
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = findById(id)
 
         override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
 

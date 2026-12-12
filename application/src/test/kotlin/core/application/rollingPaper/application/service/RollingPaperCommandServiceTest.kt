@@ -517,10 +517,12 @@ class RollingPaperCommandServiceTest {
 
         override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = emptyList()
 
-        override fun findByProviderAndExternalId(
+        override fun findLockedByProviderAndExternalId(
             provider: OAuthProvider,
             externalId: String,
         ): ExternalMember? = null
+
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = findById(id)
 
         override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = findById(id)
 

@@ -299,7 +299,7 @@ class RollingPaperCommandService(
             return ParticipantReachability.isReachable(member)
         }
         val externalMemberId = participant.externalMemberId ?: return false
-        return rollingPaperMemberPersistencePort.lockActiveExternalMember(externalMemberId)
+        return ParticipantReachability.isReachable(externalMemberPersistencePort.findByIdForShare(externalMemberId))
     }
 
     private fun requireOpen() {

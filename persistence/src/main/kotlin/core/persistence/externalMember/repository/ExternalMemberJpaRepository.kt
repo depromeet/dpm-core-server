@@ -9,8 +9,11 @@ interface ExternalMemberJpaRepository : JpaRepository<ExternalMemberEntity, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findLockedById(id: Long): ExternalMemberEntity?
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    fun findSharedById(id: Long): ExternalMemberEntity?
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    fun findByProviderAndExternalId(
+    fun findLockedByProviderAndExternalId(
         provider: String,
         externalId: String,
     ): ExternalMemberEntity?

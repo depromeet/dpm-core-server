@@ -39,6 +39,7 @@ import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.util.Base64
@@ -97,9 +98,13 @@ class RollingPaperWithdrawalMySqlIntegrationTest {
     private fun <T : Any> inTransaction(action: () -> T): T = requireNotNull(tx.execute { action() })
 
     private fun login() =
-        inTransaction {
-            RollingPaperLoginService(externals, tokens, provider, properties).handleLoginSuccess(attributes, null)
-        }
+        requireNotNull(
+            TransactionTemplate(transactionManager).apply {
+                isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+            }.execute {
+                RollingPaperLoginService(externals, tokens, provider, properties).handleLoginSuccess(attributes, null)
+            },
+        )
 
     private fun withdraw(principal: RollingPaperPrincipal) {
         tx.executeWithoutResult { commands.withdrawExternalMember(principal) }

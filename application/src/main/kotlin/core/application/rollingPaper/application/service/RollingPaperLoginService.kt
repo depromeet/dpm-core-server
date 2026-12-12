@@ -39,6 +39,7 @@ class RollingPaperLoginService(
 ) : RollingPaperLoginUseCase {
     private val logger = KotlinLogging.logger { }
 
+    // 첫 로그인에서 존재하지 않는 소셜 키를 조회할 때 갭 잠금 경합을 줄인다. 중복 생성은 UNIQUE로 막는다.
     @Transactional(isolation = Isolation.READ_COMMITTED)
     override fun handleLoginSuccess(
         authAttributes: OAuthAttributes,
@@ -47,7 +48,7 @@ class RollingPaperLoginService(
         val provider = authAttributes.getProvider()
         val externalId = authAttributes.getExternalId()
 
-        val existing = externalMemberPort.findByProviderAndExternalId(provider, externalId)
+        val existing = externalMemberPort.findLockedByProviderAndExternalId(provider, externalId)
         // 이전 버전에서 소프트 삭제한 계정도 재가입 시 새 ID를 받는다.
         if (existing?.deletedAt != null) {
             val oldId = requireNotNull(existing.id)
