@@ -42,15 +42,16 @@ class NotificationCommandService(
         memberId: MemberId,
         token: String,
     ): NotificationToken {
-        val notificationToken = NotificationToken.create(memberId = memberId, token = token)
+        // 한 기기(token)가 다른 계정에 남아 있으면 지운다. 마지막으로 로그인한 회원만 그 기기로 개인 푸시를 받는다.
+        notificationPersistencePort.deleteByTokenExceptMember(token, memberId)
+
         val existingToken =
             notificationPersistencePort.findByMemberIdAndToken(memberId, token)
         if (existingToken != null) {
             return existingToken
         }
-        val savedToken = notificationPersistencePort.save(notificationToken)
-
-        return savedToken
+        val notificationToken = NotificationToken.create(memberId = memberId, token = token)
+        return notificationPersistencePort.save(notificationToken)
     }
 
     @Transactional
@@ -58,10 +59,9 @@ class NotificationCommandService(
         memberId: MemberId,
         token: String,
     ) {
-        val existingToken =
-            notificationPersistencePort.findByMemberIdAndToken(memberId, token)
-                ?: throw NotificationTokenNotFoundException()
-        notificationPersistencePort.deleteByToken(token)
+        notificationPersistencePort.findByMemberIdAndToken(memberId, token)
+            ?: throw NotificationTokenNotFoundException()
+        notificationPersistencePort.deleteByMemberIdAndToken(memberId, token)
     }
 
     @Transactional
