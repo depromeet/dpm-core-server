@@ -90,11 +90,16 @@ class OAuthCallbackRedirectService(
             ?.value
             ?.takeIf { it.isNotBlank() }
 
-    fun buildSuccessRedirectUri(request: HttpServletRequest): String =
+    // isNewUser 는 롤페 웹 성공 콜백에서만 넘겨 받는다. null 이면 코어 앱 로그인과 완전히 동일한 URL 을 만든다.
+    fun buildSuccessRedirectUri(
+        request: HttpServletRequest,
+        isNewUser: Boolean? = null,
+    ): String =
         buildRedirectUri(
             baseRedirectUri = loadClientRedirectUri(request) ?: buildDefaultRedirectUri(request),
             authenticated = true,
             errorCode = null,
+            isNewUser = isNewUser,
         )
 
     fun buildFailureRedirectUri(
@@ -186,16 +191,23 @@ class OAuthCallbackRedirectService(
         baseRedirectUri: String,
         authenticated: Boolean,
         errorCode: String?,
+        isNewUser: Boolean? = null,
     ): String {
         val builder =
             UriComponentsBuilder
                 .fromUriString(baseRedirectUri)
                 .replaceQueryParam(AUTHENTICATED_PARAM)
                 .replaceQueryParam(ERROR_CODE_PARAM)
+                .replaceQueryParam(IS_NEW_USER_PARAM)
                 .queryParam(AUTHENTICATED_PARAM, authenticated)
 
         if (errorCode != null) {
             builder.queryParam(ERROR_CODE_PARAM, errorCode)
+        }
+
+        // 값이 있을 때만 붙인다. null 이면 기존 URL 형식을 그대로 유지한다.
+        if (isNewUser != null) {
+            builder.queryParam(IS_NEW_USER_PARAM, isNewUser)
         }
 
         return builder
@@ -284,6 +296,7 @@ class OAuthCallbackRedirectService(
         private const val SAME_SITE_LAX = "Lax"
         private const val AUTHENTICATED_PARAM = "authenticated"
         private const val ERROR_CODE_PARAM = "errorCode"
+        private const val IS_NEW_USER_PARAM = "isNewUser"
 
         private val DISALLOWED_REDIRECT_HOSTS =
             setOf(
