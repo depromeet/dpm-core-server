@@ -22,6 +22,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
@@ -57,7 +58,8 @@ class CustomAuthenticationSuccessHandlerTest {
             )
         request.setCookies(Cookie("accessToken", "old-member"))
         `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
-        `when`(redirects.buildSuccessRedirectUri(request)).thenReturn("/redirect")
+        `when`(login.loginExistingMemberOnly(attributes, "device")).thenReturn(null)
+        `when`(redirects.buildSuccessRedirectUri(request, true)).thenReturn("/redirect")
         `when`(rollingPaperLogin.handleLoginSuccess(attributes, "device"))
             .thenReturn(RollingPaperLoginResult("external-refresh", ExternalMemberId(1), true))
 
@@ -125,5 +127,65 @@ class CustomAuthenticationSuccessHandlerTest {
             .isInstanceOf(IllegalStateException::class.java)
         // redirects.readClient 는 분기 검사용으로 반드시 호출되지만, 리다이렉트 URI 구성·토큰 주입은 일어나지 않아야 한다.
         verifyNoMoreInteractions(injector)
+    }
+
+    @Test
+    fun `롤페 신규 외부인 성공 시 isNewUser=true 로 리다이렉트한다`() {
+        `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
+        `when`(login.loginExistingMemberOnly(attributes, "device")).thenReturn(null)
+        `when`(rollingPaperLogin.handleLoginSuccess(attributes, "device"))
+            .thenReturn(RollingPaperLoginResult("external-refresh", ExternalMemberId(1), true))
+        `when`(redirects.buildSuccessRedirectUri(request, true))
+            .thenReturn("/redirect?authenticated=true&isNewUser=true")
+
+        handler.onAuthenticationSuccess(request, response, authentication)
+
+        assertThat(response.redirectedUrl).contains("authenticated=true", "isNewUser=true")
+        verify(redirects).buildSuccessRedirectUri(request, true)
+    }
+
+    @Test
+    fun `롤페 기존 외부인 성공 시 isNewUser=false 로 리다이렉트한다`() {
+        `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
+        `when`(login.loginExistingMemberOnly(attributes, "device")).thenReturn(null)
+        `when`(rollingPaperLogin.handleLoginSuccess(attributes, "device"))
+            .thenReturn(RollingPaperLoginResult("external-refresh", ExternalMemberId(1), false))
+        `when`(redirects.buildSuccessRedirectUri(request, false))
+            .thenReturn("/redirect?authenticated=true&isNewUser=false")
+
+        handler.onAuthenticationSuccess(request, response, authentication)
+
+        assertThat(response.redirectedUrl).contains("authenticated=true", "isNewUser=false")
+        verify(redirects).buildSuccessRedirectUri(request, false)
+    }
+
+    @Test
+    fun `롤페 기존 회원 성공 시 외부인 유스케이스 없이 isNewUser=false 로 리다이렉트한다`() {
+        val refresh = RefreshToken.issue(MemberId(1), "test-token", "hash", "device", Instant.EPOCH, Instant.MAX)
+        `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
+        `when`(login.loginExistingMemberOnly(attributes, "device")).thenReturn(LoginResult(refresh))
+        `when`(redirects.buildSuccessRedirectUri(request, false))
+            .thenReturn("/redirect?authenticated=true&isNewUser=false")
+
+        handler.onAuthenticationSuccess(request, response, authentication)
+
+        assertThat(response.redirectedUrl).contains("authenticated=true", "isNewUser=false")
+        verify(redirects).buildSuccessRedirectUri(request, false)
+        verify(rollingPaperLogin, never()).handleLoginSuccess(attributes, "device")
+    }
+
+    @Test
+    fun `롤페 로그인 실패 시 isNewUser 없이 errorCode 로 리다이렉트한다`() {
+        `when`(redirects.readClient(request)).thenReturn(OAuthCallbackRedirectService.CLIENT_ROLLING_PAPER)
+        `when`(login.loginExistingMemberOnly(attributes, "device")).thenReturn(null)
+        `when`(rollingPaperLogin.handleLoginSuccess(attributes, "device"))
+            .thenThrow(IllegalStateException("boom"))
+        `when`(redirects.buildFailureRedirectUri(request, OAuthExceptionCode.AUTHENTICATION_FAILED.getCode()))
+            .thenReturn("/redirect?authenticated=false&errorCode=${OAuthExceptionCode.AUTHENTICATION_FAILED.getCode()}")
+
+        handler.onAuthenticationSuccess(request, response, authentication)
+
+        assertThat(response.redirectedUrl).contains("authenticated=false", "errorCode=")
+        assertThat(response.redirectedUrl).doesNotContain("isNewUser")
     }
 }

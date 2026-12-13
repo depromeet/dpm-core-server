@@ -29,6 +29,7 @@ class TeamNudgeServiceTest {
     private val service =
         TeamNudgeService(
             teamNudges,
+            tokens,
             AbsenceReasonPushService(tokens, expo),
             Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"), ZoneOffset.UTC),
         )
@@ -130,11 +131,42 @@ class TeamNudgeServiceTest {
     @Test
     fun `이미 보낸 팀이면(UNIQUE) 보내지 않는다`() {
         stubReached()
+        given(tokens.findTokensForRecipients(listOf(MemberId(3), MemberId(4)))).willReturn(listOf("d3", "d4"))
         given(teamNudges.recordNudgeIfAbsent(team, Instant.parse("2026-12-20T00:00:00Z"))).willReturn(false)
 
         service.handleWritten(event())
 
         verifyNoInteractions(expo)
+    }
+
+    @Test
+    fun `대상 전원에게 유효 토큰이 없으면 기록도 발송도 하지 않는다`() {
+        stubReached()
+        given(tokens.findTokensForRecipients(listOf(MemberId(3), MemberId(4)))).willReturn(emptyList())
+
+        service.handleWritten(event())
+
+        verify(teamNudges, org.mockito.Mockito.never()).recordNudgeIfAbsent(team, Instant.parse("2026-12-20T00:00:00Z"))
+        verifyNoInteractions(expo)
+    }
+
+    @Test
+    fun `대상 중 한 명이라도 토큰이 있으면 기록 후 발송한다`() {
+        stubReached()
+        given(tokens.findTokensForRecipients(listOf(MemberId(3), MemberId(4)))).willReturn(listOf("d4"))
+        val type = NotificationMessageType.ROLLING_PAPER_TEAM_NUDGE
+
+        service.handleWritten(event())
+
+        verify(teamNudges).recordNudgeIfAbsent(team, Instant.parse("2026-12-20T00:00:00Z"))
+        verify(expo).sendBatch(
+            listOf("d4"),
+            type.title,
+            type.format(emptyMap()),
+            mapOf("type" to type.name),
+            ExpoPriority.NORMAL,
+            retryTransport = false,
+        )
     }
 
     @Test

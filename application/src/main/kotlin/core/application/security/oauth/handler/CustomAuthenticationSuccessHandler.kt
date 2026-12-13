@@ -87,7 +87,8 @@ class CustomAuthenticationSuccessHandler(
             }
             tokenInjector.invalidateAccessToken(response)
             tokenInjector.injectRefreshToken(token, response)
-            completeRedirect(request, response)
+            // 롤페 웹에서는 회원을 새로 만들지 않으므로 항상 기존 사용자(false)다.
+            completeRedirect(request, response, isNewUser = false)
             return
         }
 
@@ -103,14 +104,16 @@ class CustomAuthenticationSuccessHandler(
         // 쿠키 인증은 accessToken을 먼저 읽으므로 이전 코어 계정의 쿠키를 함께 비운다.
         tokenInjector.invalidateAccessToken(response)
         tokenInjector.injectRefreshToken(loginResult.refreshToken, response)
-        completeRedirect(request, response)
+        completeRedirect(request, response, isNewUser = loginResult.isNewUser)
     }
 
+    // isNewUser 는 롤페 외부인 경로에서만 전달한다. 코어 앱 로그인은 null 로 넘겨 기존 리다이렉트 형식을 유지한다.
     private fun completeRedirect(
         request: HttpServletRequest,
         response: HttpServletResponse,
+        isNewUser: Boolean? = null,
     ) {
-        val redirectUri = oAuthCallbackRedirectService.buildSuccessRedirectUri(request)
+        val redirectUri = oAuthCallbackRedirectService.buildSuccessRedirectUri(request, isNewUser)
         oAuthCallbackRedirectService.clearClientRedirectUri(response)
         response.sendRedirect(redirectUri)
     }
