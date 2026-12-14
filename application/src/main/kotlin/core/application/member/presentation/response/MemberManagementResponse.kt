@@ -28,7 +28,7 @@ data class MemberManagementResponse(
         val coreCount: Int,
         @field:Schema(description = "활성 기수 소속 또는 기수 없는 가입 대기자. 조회 기수와 무관")
         val pendingCount: Int,
-        @field:Schema(description = "승인 멤버 중 파트·팀·타입 하나라도 미배정인 인원")
+        @field:Schema(description = "승인 멤버 중 타입 미배정자와 파트 또는 팀이 미배정인 디퍼의 합계")
         val missingInformationCount: Int,
         @field:Schema(description = "조회 기수 활동 ACTIVE 멤버 중 AT_RISK와 IMPOSSIBLE의 합계. 과거 기수는 0")
         val graduationRiskCount: Int,
@@ -57,6 +57,7 @@ data class MemberManagementResponse(
         @field:Schema(description = "팀 번호. 미배정은 0")
         val teamNumber: Int,
         val status: MemberStatus,
+        @field:Schema(description = "승인된 타입 미배정자이거나 승인된 디퍼의 파트 또는 팀이 미배정이면 true")
         val missingInformation: Boolean,
         @field:Schema(
             description =

@@ -38,7 +38,7 @@ data class MemberManagementRequest(
                 "생략하거나 빈 리스트면 타입과 무관하게 전체를 조회합니다",
     )
     val memberTypes: List<MemberType?>? = null,
-    @field:Schema(description = "true이면 승인 멤버 중 파트·팀·타입이 하나라도 미배정인 멤버만 조회")
+    @field:Schema(description = "true이면 승인 멤버 중 타입 미배정자와 파트 또는 팀이 미배정인 디퍼만 조회. 멤버 타입 필터와 함께 적용")
     val missingInformationOnly: Boolean = false,
     @field:Schema(description = "수료 상태 필터. 위험 카드는 AT_RISK, IMPOSSIBLE을 함께 전달. 미평가 회원은 제외")
     val graduationStatuses: List<AttendanceGraduationStatus>? = null,
