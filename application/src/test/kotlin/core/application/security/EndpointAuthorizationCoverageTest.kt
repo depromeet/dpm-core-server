@@ -44,6 +44,7 @@ class EndpointAuthorizationCoverageTest {
      */
     private fun isRestricted(expression: String?): Boolean {
         val value = expression?.trim() ?: return false
+        if (ANY_AUTHORITY.matches(value)) return true
         // and 가 or 보다 먼저 묶이므로 괄호 밖 or 가 있으면 앞의 권한 없이도 통과할 수 있다.
         return RESTRICTING_EXPRESSION.matches(value) && !withoutParentheses(value).contains(" or ")
     }
@@ -67,14 +68,17 @@ class EndpointAuthorizationCoverageTest {
         val guard = "hasAnyAuthority('read:member', 'update:attendance')"
         assertThat(isRestricted(guard)).isTrue()
         assertThat(isRestricted("$guard or permitAll()")).isFalse()
+        assertThat(isRestricted("$guard and false || permitAll()")).isFalse()
         assertThat(isRestricted("hasAnyAuthority('read:member', 'ROLE_ANONYMOUS')")).isFalse()
     }
 
     private companion object {
-        /** 로그인 또는 특정 권한이 반드시 필요한 형태. 뒤에 and 로 조건을 더 붙이는 것은 허용한다(A and B 는 A 없이 통과할 수 없다). */
         private const val AUTHORITY = "'[a-z_]+:[a-z_]+'"
+        private val ANY_AUTHORITY = Regex("""hasAnyAuthority\($AUTHORITY(, $AUTHORITY)+\)""")
+
+        /** 로그인 또는 특정 권한이 반드시 필요한 형태. 뒤에 and 로 조건을 더 붙이는 것은 허용한다(A and B 는 A 없이 통과할 수 없다). */
         val RESTRICTING_EXPRESSION =
-            Regex("""(isAuthenticated\(\)|hasAuthority\($AUTHORITY\)|hasAnyAuthority\($AUTHORITY(, $AUTHORITY)+\))( and .+)?""")
+            Regex("""(isAuthenticated\(\)|hasAuthority\($AUTHORITY\))( and .+)?""")
 
         /** 의도한 공개 API. 추가할 때는 개인정보를 주거나 다른 회원에게 영향을 주지 않는지 확인한다. */
         val PUBLIC_ENDPOINTS =
