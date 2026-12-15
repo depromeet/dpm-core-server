@@ -62,10 +62,19 @@ class EndpointAuthorizationCoverageTest {
         assertThat(unguardedEndpoints()).containsExactlyInAnyOrderElementsOf(PUBLIC_ENDPOINTS)
     }
 
+    @Test
+    fun `복수 권한 검사는 명시한 권한 중 하나가 반드시 필요할 때만 보호로 인정한다`() {
+        val guard = "hasAnyAuthority('read:member', 'update:attendance')"
+        assertThat(isRestricted(guard)).isTrue()
+        assertThat(isRestricted("$guard or permitAll()")).isFalse()
+        assertThat(isRestricted("hasAnyAuthority('read:member', 'ROLE_ANONYMOUS')")).isFalse()
+    }
+
     private companion object {
         /** 로그인 또는 특정 권한이 반드시 필요한 형태. 뒤에 and 로 조건을 더 붙이는 것은 허용한다(A and B 는 A 없이 통과할 수 없다). */
+        private const val AUTHORITY = "'[a-z_]+:[a-z_]+'"
         val RESTRICTING_EXPRESSION =
-            Regex("""(isAuthenticated\(\)|hasAuthority\('[a-z_]+:[a-z_]+'\))( and .+)?""")
+            Regex("""(isAuthenticated\(\)|hasAuthority\($AUTHORITY\)|hasAnyAuthority\($AUTHORITY(, $AUTHORITY)+\))( and .+)?""")
 
         /** 의도한 공개 API. 추가할 때는 개인정보를 주거나 다른 회원에게 영향을 주지 않는지 확인한다. */
         val PUBLIC_ENDPOINTS =
