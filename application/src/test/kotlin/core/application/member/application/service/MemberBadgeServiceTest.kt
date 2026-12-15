@@ -91,6 +91,26 @@ class MemberBadgeServiceTest {
         assertThat(cards.getValue(MemberBadgeCard.PENDING).hasNew).isFalse()
     }
 
+    @Test
+    fun `재계산으로 기존 정보 미입력 대상이 모두 빠지면 버전 증가 없이 NEW가 해제된다`() {
+        source()
+        service.getBadges()
+        val organizer = row(1, MemberStatus.ACTIVE, missing = true).copy(memberType = "ORGANIZER", teamNumber = 0)
+        source(organizer)
+        service.reconcile(19, null)
+        val card = MemberBadgeCard.INCOMPLETE
+        val before = service.getBadges().cards.single { it.card == card }
+        assertThat(before.hasNew).isTrue()
+
+        source(organizer.copy(missingInformation = false))
+        service.reconcile(19, null)
+
+        val after = service.getBadges().cards.single { it.card == card }
+        assertThat(after.version).isEqualTo(before.version)
+        assertThat(after.hasNew).isFalse()
+        assertThat(store.findMembers(19, card.name)).isEmpty()
+    }
+
     private fun pending() = service.getBadges().cards.single { it.card == MemberBadgeCard.PENDING }
 
     private fun source(vararg rows: MemberSummary) {

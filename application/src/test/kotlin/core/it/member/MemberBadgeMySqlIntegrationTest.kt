@@ -733,7 +733,13 @@ class MemberBadgeMySqlIntegrationTest {
         approvals.approve(listOf(1))
         management.update(1, MemberManagementUpdateRequest(activityStatus = core.domain.member.enums.MemberActivityStatus.SUSPENDED))
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (20, '20', false, 0, 0)")
-        jdbc.update("insert into teams (team_id, number, cohort_id, created_at, updated_at) values (201, 1, 20, 0, 0)")
+        // 활성화 시 자동 등록되는 두 팀도 미리 두어 기수 전환 전후의 기존 팀 보존을 검증한다.
+        jdbc.update(
+            """
+            insert into teams (team_id, number, cohort_id, display_name, created_at, updated_at)
+            values (201, 1, 20, null, 0, 0), (202, 10001, 20, '운영진팀', 0, 0), (203, 10002, 20, '코어팀', 0, 0)
+            """.trimIndent(),
+        )
     }
 
     private fun assertLoadedActiveCohortWithAssociations() {
