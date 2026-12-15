@@ -62,9 +62,10 @@ interface CohortApi {
         ],
     )
     @Operation(
-        summary = "현재 기수 팀 목록 조회 API (운영진)",
+        summary = "현재 기수 팀 목록 조회 API",
         description =
-            "현재 활성 기수에 만들어진 모든 팀을 팀 번호, 팀 ID 오름차순으로 조회합니다. 파라미터는 없습니다. " +
+            "회원 조회(read:member) 또는 출석 수정(update:attendance) 권한이 필요합니다. " +
+                "현재 활성 기수의 모든 팀을 팀 번호, 팀 ID 오름차순으로 조회합니다. 파라미터는 없습니다. " +
                 "빈 팀도 포함합니다. 표시는 displayName, 필터는 number, 배정은 id를 사용합니다.",
     )
     fun getCurrentCohortTeams(): CustomResponse<CohortTeamsResponse>
