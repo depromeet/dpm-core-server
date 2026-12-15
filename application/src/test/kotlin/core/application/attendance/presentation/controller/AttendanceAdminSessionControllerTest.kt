@@ -111,7 +111,7 @@ class AttendanceAdminSessionControllerTest {
 
     @Test
     fun `운영진 전체 명단은 출석 수정 권한이 있어야 한다`() {
-        loginAs(1L, "read:attendance", "create:attendance")
+        loginAs(1L, "read:member", "read:attendance", "create:attendance")
         mockMvc
             .perform(get("/v3/sessions/3/attendances"))
             .andExpect(status().isForbidden)
@@ -331,7 +331,7 @@ class AttendanceAdminSessionControllerTest {
     }
 
     @Test
-    fun `현재 기수 팀 목록은 출석 수정 권한으로 활성 기수(최댓값 아님)의 팀을 그대로 준다`() {
+    fun `회원 조회 또는 출석 수정 권한으로 활성 기수의 팀을 조회한다`() {
         val active = cohorts.save(Cohort(value = "17"))
         cohorts.activate(active.id!!)
         val higherInactive = cohorts.save(Cohort(value = "18"))
@@ -344,29 +344,34 @@ class AttendanceAdminSessionControllerTest {
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
 
-        loginAs(1L, "update:attendance")
-        mockMvc
-            .perform(get("/v3/cohorts/current/teams"))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
-            .andExpect(jsonPath("$.data.teams[*].id", contains(31, 37)))
-            .andExpect(jsonPath("$.data.teams[*].number", contains(1, 7)))
+        listOf("read:member", "update:attendance").forEach { authority ->
+            loginAs(1L, authority)
+            mockMvc
+                .perform(get("/v3/cohorts/current/teams"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
+                .andExpect(jsonPath("$.data.teams[*].id", contains(31, 37)))
+                .andExpect(jsonPath("$.data.teams[*].number", contains(1, 7)))
+                .andExpect(jsonPath("$.data.teams[*].displayName", contains("1팀", "7팀")))
+        }
     }
 
     @Test
-    fun `파트 선택지는 출석 수정 권한으로 파트 정의 순서 뒤에 미지정을 붙여 준다`() {
+    fun `회원 조회 또는 출석 수정 권한으로 파트 정의 순서 뒤에 미배정을 붙여 조회한다`() {
         loginAs(1L, "read:attendance", "create:attendance")
         mockMvc
             .perform(get("/v3/members/parts"))
             .andExpect(status().isForbidden)
             .andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
 
-        loginAs(1L, "update:attendance")
-        mockMvc
-            .perform(get("/v3/members/parts"))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
-            .andExpect(jsonPath("$.data.parts", contains("WEB", "SERVER", "DESIGN", "IOS", "ANDROID", "UNASSIGNED")))
+        listOf("read:member", "update:attendance").forEach { authority ->
+            loginAs(1L, authority)
+            mockMvc
+                .perform(get("/v3/members/parts"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
+                .andExpect(jsonPath("$.data.parts", contains("WEB", "SERVER", "DESIGN", "IOS", "ANDROID", "UNASSIGNED")))
+        }
     }
 
     /** 운영과 같은 @PreAuthorize 검사만 붙인다. */
