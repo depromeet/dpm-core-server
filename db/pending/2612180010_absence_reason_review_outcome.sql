@@ -12,8 +12,11 @@
 --       - 기존 사유서의 유형은 내용이 선택지 문자열과 정확히 같을 때만 앱이 읽을 때 판단한다(DB 값은 바꾸지 않음).
 -- 검증: 파일 하단 VERIFY 섹션
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포. NULL 허용 컬럼·인덱스 추가라 구버전 앱도 그대로 동작한다.
---       롤백 시 앱만 되돌리면 된다. 다만 새 앱이 남긴 값은 구버전 앱이 쓰지 않으므로,
---       롤백 후 다시 배포할 때 그 사이 구버전 앱으로 처리한 승인은 review_outcome 이 NULL 로 남는다.
+--       롤백 시 앱만 되돌리면 된다. 구버전 앱은 세 컬럼을 읽지도 지우지도 않는다.
+--       - 롤백 기간에 구버전 앱으로 승인한 건은 review_outcome 이 NULL(규정 도입 전 승인과 같은 취급)로 남는다.
+--       - 새 앱이 지각 인정(LATE_ALLOWANCE)으로 승인한 건을 구버전 앱에서 반려 후 재승인하거나 인정결석으로 바꾸면
+--         review_outcome 은 LATE_ALLOWANCE 인데 출석은 EXCUSED_ABSENT 가 될 수 있다.
+--         재배포 전 아래 ROLLBACK CHECK 로 확인하고, 해당 건은 운영진이 사유서 심사(재심사)로 정정한다(일괄 UPDATE 하지 않음).
 -- =============================================================================
 
 -- [1] absence_reasons.reason_type
@@ -117,6 +120,18 @@ SELECT
     SUM(approved_at IS NOT NULL)    AS with_approved_at
 FROM absence_reasons;
 -- 기대값: 적용 직후 0, 0, 0 (기존 데이터는 보정하지 않음)
+
+-- =============================================================================
+-- ROLLBACK CHECK (읽기 전용 — 앱 롤백 후 재배포 전에만 확인)
+-- =============================================================================
+-- SELECT r.absence_reason_id, r.session_id, r.member_id, r.review_outcome, a.status AS attendance_status
+-- FROM absence_reasons r
+-- JOIN attendances a ON a.session_id = r.session_id AND a.member_id = r.member_id AND a.deleted_at IS NULL
+-- WHERE r.status = 'APPROVED'
+--   AND r.review_outcome IS NOT NULL
+--   AND a.status <> CASE r.review_outcome
+--       WHEN 'EXCUSED' THEN 'EXCUSED_ABSENT' WHEN 'LATE_ALLOWANCE' THEN 'LATE' ELSE 'ABSENT' END;
+-- 기대값: 0행
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.

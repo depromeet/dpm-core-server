@@ -12,6 +12,7 @@ import core.application.attendance.presentation.response.LateAllowanceUsage
 import core.application.attendance.presentation.response.ReReviewCandidate
 import core.application.common.converter.TimeMapper.instantToLocalDateTime
 import core.application.common.exception.BusinessException
+import core.application.member.application.exception.MemberNotFoundException
 import core.application.member.application.service.TrackMemberBadges
 import core.application.session.application.exception.SessionNotFoundException
 import core.domain.absencereason.aggregate.AbsenceReason
@@ -158,7 +159,8 @@ class AbsenceReasonCommandService(
     fun reviewAbsenceReason(command: AbsenceReasonReviewCommand): AbsenceReasonReviewResponse {
         val session = lockSession(command.sessionId)
         val memberId = command.memberId.value
-        memberPersistencePort.lockApprovalTargets(listOf(memberId))
+        // 회원 행이 없으면 잠글 대상이 없어 한도 직렬화가 깨지므로 진행하지 않는다.
+        memberPersistencePort.lockApprovalTargets(listOf(memberId)).singleOrNull() ?: throw MemberNotFoundException()
 
         val absenceReason =
             absenceReasonPersistencePort.findBySessionIdAndMemberId(command.sessionId.value, memberId)
@@ -174,6 +176,7 @@ class AbsenceReasonCommandService(
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
         if (command.approved) return approve(session, absenceReason, command)
+        // 반려에는 유형·예상 출석을 쓰지 않는다(보내도 무시).
 
         val cohortId = session.cohortId.value
         if (absenceReason.status == AbsenceReasonStatus.REJECTED) {
@@ -214,6 +217,9 @@ class AbsenceReasonCommandService(
         command: AbsenceReasonReviewCommand,
     ): AbsenceReasonReviewResponse {
         val cohortId = session.cohortId.value
+        if (command.expectedAttendanceStatus.let { it != null && it !in APPROVAL_ATTENDANCE_STATUSES }) {
+            throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
+        }
         val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
         if (wasApproved && command.expectedReviewVersion == null) {
             return result(
@@ -238,12 +244,18 @@ class AbsenceReasonCommandService(
         }
 
         val freesLateAllowance = absenceReason.usesLateAllowance && outcome != AbsenceReasonReviewOutcome.LATE_ALLOWANCE
+        // 규정 도입 전 승인(결과 없음)은 인정결석으로 반영돼 있다.
+        val previousAttendance =
+            if (wasApproved) absenceReason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT else null
         attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, outcome.attendanceStatus)
         absenceReason.approve(type, outcome, clock.instant())
         absenceReasonPersistencePort.save(absenceReason)
-        eventPublisher.publishEvent(
-            AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, outcome),
-        )
+        // 유형만 바뀌고 제출자가 보는 출석 결과가 같으면 알리지 않는다.
+        if (previousAttendance != outcome.attendanceStatus) {
+            eventPublisher.publishEvent(
+                AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, outcome),
+            )
+        }
         return result(cohortId, absenceReason, changed = true, includeCandidates = freesLateAllowance)
     }
 
@@ -294,7 +306,7 @@ class AbsenceReasonCommandService(
             reviewOutcome = absenceReason.reviewOutcome,
             reviewVersion = absenceReason.reviewVersion,
             lateAllowance = LateAllowanceUsage(used = used, limit = limit),
-            freedLateAllowance = if (includeCandidates) (limit - used).coerceAtLeast(0) else 0,
+            freedLateAllowance = if (includeCandidates) 1 else 0,
             reReviewCandidates = candidates,
         )
     }
@@ -479,6 +491,10 @@ class AbsenceReasonCommandService(
     }
 
     companion object {
+        /** 승인으로 나올 수 있는 출석 상태. expectedAttendanceStatus 에 다른 값이 오면 요청 오류다. */
+        private val APPROVAL_ATTENDANCE_STATUSES =
+            AbsenceReasonReviewOutcome.entries.map { it.attendanceStatus }.toSet()
+
         /** absence_reasons.contents 컬럼 길이 */
         const val MAX_CONTENTS_LENGTH = 50
     }

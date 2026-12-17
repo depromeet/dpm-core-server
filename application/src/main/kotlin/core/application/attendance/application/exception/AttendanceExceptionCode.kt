@@ -23,16 +23,16 @@ enum class AttendanceExceptionCode(
         "ATTENDANCE-400-08",
         "같은 내용의 이미지를 중복해서 첨부할 수 없습니다",
     ),
-    UNSUPPORTED_ABSENCE_REASON_TYPE(HttpStatus.BAD_REQUEST, "ATTENDANCE-400-09", "정해진 결석 사유 중에서 선택해주세요"),
+    UNSUPPORTED_ABSENCE_REASON_TYPE(HttpStatus.BAD_REQUEST, "ATTENDANCE-400-09", "정해진 결석 사유 중에서 골라주세요"),
     ABSENCE_REASON_TYPE_REQUIRED(
         HttpStatus.BAD_REQUEST,
         "ATTENDANCE-400-10",
-        "사유 유형을 알 수 없는 사유서예요. 사유 유형을 선택해 승인하거나 반려해주세요",
+        "유형을 알 수 없는 사유서예요. 유형을 골라 승인하거나 반려해주세요",
     ),
     ABSENCE_REASON_TYPE_MISMATCH(
         HttpStatus.BAD_REQUEST,
         "ATTENDANCE-400-11",
-        "사유서에 이미 정해진 유형과 다른 유형으로 승인할 수 없습니다",
+        "사유서에 정해진 유형과 다른 유형으로는 승인할 수 없어요",
     ),
     APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT(
         HttpStatus.CONFLICT,

@@ -34,7 +34,8 @@ data class SessionAbsenceReasonItem(
     val lateAllowance: LateAllowanceUsage,
     @field:Schema(
         description =
-            "지금 승인할 때의 예상 결과. 유형이 정해졌으면 그 유형 하나, 자유 입력 사유서면 고를 수 있는 모든 유형. " +
+            "지금 승인할 때의 예상 결과. 내용이 선택지와 같으면 그 유형 하나, 자유 입력 사유서면 고를 수 있는 모든 유형" +
+                "(운영진이 이미 정한 유형은 reasonType). " +
                 "승인 요청의 reasonType·expectedAttendanceStatus 에 그대로 쓴다",
     )
     val approvalPreview: List<ApprovalPreview>,

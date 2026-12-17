@@ -150,7 +150,11 @@ interface AttendanceCommandApi {
                 description = "출석 상태 갱신 성공",
                 useReturnTypeSchema = true,
             ),
-            ApiResponse(responseCode = "409", description = APPROVED_REASON_CONFLICT_DESCRIPTION),
+            ApiResponse(
+                responseCode = "409",
+                description = APPROVED_REASON_CONFLICT_DESCRIPTION,
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
         ],
     )
     fun updateAttendance(
@@ -196,7 +200,11 @@ interface AttendanceCommandApi {
                 description = "출석 상태 일괄 갱신 성공",
                 useReturnTypeSchema = true,
             ),
-            ApiResponse(responseCode = "409", description = APPROVED_REASON_CONFLICT_DESCRIPTION),
+            ApiResponse(
+                responseCode = "409",
+                description = APPROVED_REASON_CONFLICT_DESCRIPTION,
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
         ],
     )
     fun updateAttendanceBulk(
@@ -473,7 +481,10 @@ interface AttendanceCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "SESSION-404-01 세션 없음, ATTENDANCE-404-01 승인할 출석 기록 없음, ATTENDANCE-404-02 사유서 없음",
+                description =
+                    "SESSION-404-01 세션 없음, ATTENDANCE-404-01 승인할 출석 기록 없음, ATTENDANCE-404-02 사유서 없음, " +
+                        "MEMBER-404-01 회원 없음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "400",
@@ -481,12 +492,42 @@ interface AttendanceCommandApi {
                     "ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정, " +
                         "ATTENDANCE-400-10 유형을 알 수 없는 사유서를 reasonType 없이 승인, " +
                         "ATTENDANCE-400-11 선택지로 정해진 유형과 다른 reasonType",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "409",
                 description =
                     "ATTENDANCE-409-03 버전 없이 심사 정정, ATTENDANCE-409-05 이미 바뀐 사유서, ATTENDANCE-409-06 재인증 불가, " +
                         "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun reviewAbsenceReportV3(
+        sessionId: SessionId,
+        memberId: MemberId,
+        request: AbsenceReasonReviewRequest,
+    ): CustomResponse<AbsenceReasonReviewResponse>
+
+    @Operation(
+        summary = "결석 사유 검토·정정 (운영진, 이전 버전)",
+        deprecated = true,
+        description =
+            "PATCH /v3/sessions/{sessionId}/absence-reasons/{memberId}/review 와 같은 규칙으로 처리하고 응답 본문(data)이 없습니다. " +
+                "어드민이 v3 로 옮기면 삭제합니다. 유형을 알 수 없는 자유 입력 사유서는 reasonType 없이 승인할 수 없습니다(ATTENDANCE-400-10).",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "심사 처리", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description = "v3 와 같음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "v3 와 같음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
     )
@@ -494,7 +535,7 @@ interface AttendanceCommandApi {
         sessionId: SessionId,
         memberId: MemberId,
         request: AbsenceReasonReviewRequest,
-    ): CustomResponse<AbsenceReasonReviewResponse>
+    ): CustomResponse<Void>
 }
 
 private const val ABSENCE_REASON_IMAGE_FLOW =
