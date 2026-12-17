@@ -3,10 +3,10 @@ package core.application.attendance.presentation.request
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSetter
 import com.fasterxml.jackson.annotation.Nulls
-import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.attendance.enums.AttendanceStatus
 import io.swagger.v3.oas.annotations.media.Schema
 
+/** v2 심사 요청. 기존 형식을 그대로 유지한다. 유형 지정·예상 결과 확인·결과 재계산은 v3 요청을 쓴다. */
 @Schema(description = "결석 사유서 검토(승인/반려) 요청")
 data class AbsenceReasonReviewRequest(
     @Schema(description = "승인 여부 (true: 승인, false: 반려)", example = "true")
@@ -20,17 +20,4 @@ data class AbsenceReasonReviewRequest(
         allowableValues = ["ABSENT", "PRESENT", "LATE", "PENDING"],
     )
     val finalAttendanceStatus: AttendanceStatus? = null,
-    @field:Schema(
-        description =
-            "승인할 때 사유 유형. 내용이 정해진 선택지와 같으면 생략하고(다르면 ATTENDANCE-400-11), " +
-                "유형을 알 수 없는 자유 입력 사유서를 승인할 때만 운영진이 고른 유형을 넣는다(없으면 ATTENDANCE-400-10)",
-    )
-    val reasonType: AbsenceReasonType? = null,
-    @field:Schema(
-        description =
-            "승인할 때 화면에 보여준 예상 출석 상태(approvalPreview 의 attendanceStatus). " +
-                "다른 주차 심사로 결과가 달라졌으면 ATTENDANCE-409-07 로 거절한다. 생략하면 확인하지 않는다",
-        allowableValues = ["EXCUSED_ABSENT", "LATE", "ABSENT"],
-    )
-    val expectedAttendanceStatus: AttendanceStatus? = null,
 )

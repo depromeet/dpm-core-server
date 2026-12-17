@@ -3,6 +3,7 @@ package core.application.attendance
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import core.application.attendance.presentation.request.AbsenceReasonReviewRequest
+import core.application.attendance.presentation.request.AbsenceReasonReviewV3Request
 import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.LateAllowanceUsage
 import core.application.attendance.presentation.response.ReReviewCandidate
@@ -15,6 +16,7 @@ import core.domain.attendance.enums.AttendanceStatus
 import core.domain.member.vo.MemberId
 import core.domain.session.vo.SessionId
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -92,15 +94,22 @@ class AbsenceReasonTypeRuleTest {
     }
 
     @Test
-    fun `심사 요청의 유형과 예상 출석은 생략할 수 있다`() {
+    fun `v2 심사 요청은 기존 형식을 유지하고 v3 는 버전을 필수로 받는다`() {
         val mapper = jacksonObjectMapper()
         val legacy = mapper.readValue<AbsenceReasonReviewRequest>("""{"approved":true}""")
-        assertThat(legacy.reasonType).isNull()
-        assertThat(legacy.expectedAttendanceStatus).isNull()
+        assertThat(legacy.expectedReviewVersion).isNull()
+        assertThat(AbsenceReasonReviewRequest::class.java.declaredFields.map { it.name })
+            .doesNotContain("reasonType", "expectedAttendanceStatus")
+
+        assertThatThrownBy { mapper.readValue<AbsenceReasonReviewV3Request>("""{"approved":true}""") }
+            .isInstanceOf(Exception::class.java)
+        val minimal = mapper.readValue<AbsenceReasonReviewV3Request>("""{"approved":true,"expectedReviewVersion":"1:PENDING:x"}""")
+        assertThat(minimal.reasonType).isNull()
+        assertThat(minimal.expectedAttendanceStatus).isNull()
 
         val typed =
-            mapper.readValue<AbsenceReasonReviewRequest>(
-                """{"approved":true,"reasonType":"FAMILY_WEDDING","expectedAttendanceStatus":"EXCUSED_ABSENT"}""",
+            mapper.readValue<AbsenceReasonReviewV3Request>(
+                """{"approved":true,"expectedReviewVersion":"1:PENDING:x","reasonType":"FAMILY_WEDDING","expectedAttendanceStatus":"EXCUSED_ABSENT"}""",
             )
         assertThat(typed.reasonType).isEqualTo(AbsenceReasonType.FAMILY_WEDDING)
         assertThat(typed.expectedAttendanceStatus).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)

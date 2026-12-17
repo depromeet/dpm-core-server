@@ -5,6 +5,7 @@ import core.application.attendance.application.service.AttendanceCommandService
 import core.application.attendance.presentation.mapper.AttendanceMapper.toAttendanceResponse
 import core.application.attendance.presentation.mapper.AttendanceMapper.toAttendanceStatusUpdateCommand
 import core.application.attendance.presentation.request.AbsenceReasonReviewRequest
+import core.application.attendance.presentation.request.AbsenceReasonReviewV3Request
 import core.application.attendance.presentation.request.AbsenceReportCreateRequest
 import core.application.attendance.presentation.request.AbsenceReportUpdateRequest
 import core.application.attendance.presentation.request.AttendanceRecordRequest
@@ -144,7 +145,16 @@ class AttendanceCommandController(
         @PathVariable memberId: MemberId,
         @RequestBody request: AbsenceReasonReviewRequest,
     ): CustomResponse<Void> {
-        reviewAbsenceReportV3(sessionId, memberId, request)
+        absenceReasonCommandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(
+                sessionId = sessionId,
+                memberId = memberId,
+                approved = request.approved,
+                expectedReviewVersion = request.expectedReviewVersion,
+                finalAttendanceStatus = request.finalAttendanceStatus,
+                allowReReview = false,
+            ),
+        )
         return CustomResponse.ok()
     }
 
@@ -153,7 +163,7 @@ class AttendanceCommandController(
     override fun reviewAbsenceReportV3(
         @PathVariable sessionId: SessionId,
         @PathVariable memberId: MemberId,
-        @RequestBody request: AbsenceReasonReviewRequest,
+        @RequestBody request: AbsenceReasonReviewV3Request,
     ): CustomResponse<AbsenceReasonReviewResponse> {
         val result =
             absenceReasonCommandService.reviewAbsenceReason(
