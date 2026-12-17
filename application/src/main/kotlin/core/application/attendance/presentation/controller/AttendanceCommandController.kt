@@ -143,6 +143,17 @@ class AttendanceCommandController(
         @PathVariable sessionId: SessionId,
         @PathVariable memberId: MemberId,
         @RequestBody request: AbsenceReasonReviewRequest,
+    ): CustomResponse<Void> {
+        reviewAbsenceReportV3(sessionId, memberId, request)
+        return CustomResponse.ok()
+    }
+
+    @PreAuthorize("hasAuthority('update:attendance')")
+    @PatchMapping("/v3/sessions/{sessionId}/absence-reasons/{memberId}/review")
+    override fun reviewAbsenceReportV3(
+        @PathVariable sessionId: SessionId,
+        @PathVariable memberId: MemberId,
+        @RequestBody request: AbsenceReasonReviewRequest,
     ): CustomResponse<AbsenceReasonReviewResponse> {
         val result =
             absenceReasonCommandService.reviewAbsenceReason(

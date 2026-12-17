@@ -19,7 +19,10 @@ data class AbsenceReasonReviewResponse(
     val reviewVersion: String,
     @field:Schema(description = "심사 후 이 회원의 같은 기수 지각 인정 사용 현황")
     val lateAllowance: LateAllowanceUsage,
-    @field:Schema(description = "이번 정정으로 비어 다시 쓸 수 있는 지각 인정 횟수. 재심사 후보가 없으면 0", example = "1")
+    @field:Schema(
+        description = "이번 정정으로 비운 지각 인정 횟수(지각 인정 승인을 취소하거나 다른 결과로 바꾸면 1, 아니면 0)",
+        example = "1",
+    )
     val freedLateAllowance: Int,
     @field:Schema(
         description =

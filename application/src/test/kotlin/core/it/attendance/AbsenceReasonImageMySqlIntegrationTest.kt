@@ -601,8 +601,17 @@ class AbsenceReasonImageMySqlIntegrationTest {
         ).isFalse()
         // 승인 순서는 재심사로 바뀌지 않는다(처음 승인 시각 유지).
         assertThat(approvedAt(w4, member)).isBefore(approvedAt(w3, member))
-        assertThat(events.reviews.filter { it.memberId == member }.drop(reviewsBefore).map { it.outcome })
+        assertThat(events.reviews.filter { it.memberId == member }.drop(reviewsBefore).take(2).map { it.outcome })
             .containsExactly(null, AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+
+        // 지각 인정을 하나만 쓴 상태에서 취소해도 비운 횟수는 1 이다.
+        val w4Cancel =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(w4.id!!, member, false, reviewVersion(w4, member), AttendanceStatus.ABSENT),
+            )
+        assertThat(w4Cancel.freedLateAllowance).isEqualTo(1)
+        assertThat(w4Cancel.lateAllowance).isEqualTo(LateAllowanceUsage(1, 2))
+        assertThat(w4Cancel.reReviewCandidates.map { it.sessionId }).containsExactly(w3.id!!.value)
 
         // 출석 인정 유형 취소나 한도 초과 취소는 한도를 비우지 않아 후보가 없다.
         val w3Cancel =
@@ -712,6 +721,49 @@ class AbsenceReasonImageMySqlIntegrationTest {
         }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
     }
 
+    @Test
+    fun `자유 입력 사유서의 유형 재심사는 출석 결과가 바뀔 때만 알리고 지각 인정에서 벗어나면 후보를 준다`() {
+        val member = newRealMember()
+        val (w1, w2, w3) = cohortSessions(3)
+        listOf(w1, w2, w3).forEach { absent(it, member) }
+        insertLegacyReason(w1, member, "예전 자유 사유", "PENDING")
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(w1.id!!, member, true, reasonType = AbsenceReasonType.CODING_TEST_JOB),
+        )
+        listOf(w2, w3).forEach {
+            submitWithEvidence(it, member, BUSINESS_TRIP)
+            approve(it, member)
+        }
+        assertThat(attendanceStatus(w3, member)).isEqualTo(AttendanceStatus.ABSENT)
+        // 운영진이 정한 유형이 있어도 자유 입력은 다시 고를 수 있다.
+        assertThat(item(w1, member).approvalPreview.map { it.reasonType }).containsExactlyElementsOf(AbsenceReasonType.entries)
+        val before = events.reviews.count { it.memberId == member }
+
+        // 같은 지각 인정 계열로 유형만 바꾸면 출석 결과가 같아 알리지 않는다.
+        val sameResult =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member), reasonType = AbsenceReasonType.BUSINESS_TRIP),
+            )
+        assertThat(sameResult.changed).isTrue()
+        assertThat(sameResult.reasonType).isEqualTo(AbsenceReasonType.BUSINESS_TRIP)
+        assertThat(events.reviews.count { it.memberId == member }).isEqualTo(before)
+
+        // 출석 인정 유형으로 바꾸면 지각 인정 한도가 비어 한도 초과 결석이 후보가 된다.
+        val excused =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member), reasonType = AbsenceReasonType.FAMILY_FUNERAL),
+            )
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+        assertThat(excused.freedLateAllowance).isEqualTo(1)
+        assertThat(excused.reReviewCandidates.map { it.sessionId }).containsExactly(w3.id!!.value)
+        assertThat(events.reviews.filter { it.memberId == member }.drop(before).map { it.outcome })
+            .containsExactly(AbsenceReasonReviewOutcome.EXCUSED)
+
+        // 승인으로 나올 수 없는 예상 출석은 요청 오류다.
+        assertThatThrownBy { approve(w3, member, expected = AttendanceStatus.PRESENT) }
+            .matches { it.hasCode(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION) }
+    }
+
     private fun approve(
         session: Session,
         member: MemberId,
@@ -745,16 +797,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
             member.value,
         )!!.toInstant()
 
-    /** 회원 잠금을 확인하려면 실제 회원 행이 있어야 한다. */
-    private fun newRealMember(): MemberId {
-        val member = newMember()
-        jdbcTemplate.update(
-            "insert into members (member_id, name, signup_email, status, created_at) values (?, '디퍼', ?, 'ACTIVE', now(6))",
-            member.value,
-            "${member.value}@it.test",
-        )
-        return member
-    }
+    private fun newRealMember(): MemberId = newMember()
 
     /** 한 기수에 주차가 다른 세션을 만든다. */
     private fun cohortSessions(count: Int): List<Session> {
@@ -862,9 +905,10 @@ class AbsenceReasonImageMySqlIntegrationTest {
     fun `같은 기수의 활성 운영진과 코어만 수신하고 비대상자와 공유하는 기기는 제외한다`() {
         val cohort = newSession().cohortId
         val otherCohort = newSession().cohortId
-        val (organizer, core, graduate, deeper, inactive) = List(5) { newMember() }
-        val legacyOrganizer = newMember()
-        val suspendedCore = newMember()
+        // 이 테스트는 역할 조회 조건별로 회원 행을 직접 넣는다.
+        val (organizer, core, graduate, deeper, inactive) = List(5) { newMember(insertRow = false) }
+        val legacyOrganizer = newMember(insertRow = false)
+        val suspendedCore = newMember(insertRow = false)
         jdbcTemplate.update("update cohorts set is_active = true where cohort_id = ?", cohort.value)
         val staffRole = 901
         val coreRole = 902
@@ -1027,11 +1071,17 @@ class AbsenceReasonImageMySqlIntegrationTest {
         memberId: MemberId,
     ): List<Long> = queryService.getMyAbsenceReason(session.id!!, memberId)!!.imageIds
 
-    /** 사유서 행만 있으면 되므로 회원 행은 만들지 않고 제출 알림에 쓰는 조회만 흉내 낸다. */
-    private fun newMember(): MemberId {
+    /** 심사는 회원 행을 잠그므로 회원 행을 만들고, 제출 알림에 쓰는 조회는 흉내 낸다. */
+    private fun newMember(insertRow: Boolean = true): MemberId {
         val memberId = MemberId(ThreadLocalRandom.current().nextLong(1_000_000_000L, 9_000_000_000L))
         given(memberQueryUseCase.getMemberById(memberId))
             .willReturn(Member(id = memberId, name = "디퍼", signupEmail = "${memberId.value}@it.test", status = MemberStatus.ACTIVE))
+        if (!insertRow) return memberId
+        jdbcTemplate.update(
+            "insert into members (member_id, name, signup_email, status, created_at) values (?, '디퍼', ?, 'ACTIVE', now(6))",
+            memberId.value,
+            "${memberId.value}@it.test",
+        )
         return memberId
     }
 

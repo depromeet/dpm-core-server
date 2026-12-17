@@ -96,7 +96,8 @@ class AbsenceReasonQueryService(
                     val used = usage[reason.memberId.value] ?: 0
                     // 다시 승인할 때는 이 사유서 자신의 사용분을 빼고 계산한다.
                     val usedByOthers = used - if (reason.usesLateAllowance) 1 else 0
-                    val types = reason.effectiveReasonType?.let(::listOf) ?: AbsenceReasonType.entries
+                    // 선택지와 같은 내용이면 유형이 고정되고, 자유 입력은 운영진이 정한 유형이 있어도 다시 고를 수 있다.
+                    val types = AbsenceReasonType.fromLabel(reason.contents)?.let(::listOf) ?: AbsenceReasonType.entries
                     SessionAbsenceReasonItem(
                         memberId = reason.memberId.value,
                         memberName = memberNames[reason.memberId] ?: "",
