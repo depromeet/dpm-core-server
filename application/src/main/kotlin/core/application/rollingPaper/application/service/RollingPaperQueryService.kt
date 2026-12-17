@@ -191,18 +191,17 @@ class RollingPaperQueryService(
         val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
         val open = eventProperties.period.isOpenAt(clock.instant())
         val participant = currentMemberResolver.find(principal) ?: return MyReceivedRollingPapersV2Response(emptyList())
-        val papers = rollingPaperPersistencePort.findReceived(participant.id!!.value, cohortId.value)
+        val participantId = requireNotNull(participant.id).value
+        val papers = rollingPaperPersistencePort.findReceived(participantId, cohortId.value)
         val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
-        val repliedOriginIds =
-            rollingPaperPersistencePort.findRepliedOriginIds(
-                participant.id!!.value,
-                papers.map { it.id!!.value }.toSet(),
-            )
+        val receivedIds = papers.map { requireNotNull(it.id).value }
+        val repliedOriginIds = rollingPaperPersistencePort.findRepliedOriginIds(participantId, receivedIds.toSet())
         val items =
             papers.map { paper ->
                 val sender = senders.getValue(paper.senderId)
+                val paperId = requireNotNull(paper.id).value
                 MyReceivedRollingPaperV2Item(
-                    rollingPaperId = paper.id!!.value,
+                    rollingPaperId = paperId,
                     sender = sender,
                     content = paper.content,
                     stationery = paper.stationery,
@@ -211,7 +210,7 @@ class RollingPaperQueryService(
                     canReply = open && !sender.unknown,
                     isReply = paper.isReply,
                     fromGift = false,
-                    hasReplied = paper.id!!.value in repliedOriginIds,
+                    hasReplied = paperId in repliedOriginIds,
                     createdAt = requireNotNull(paper.createdAt),
                 )
             }

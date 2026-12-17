@@ -49,10 +49,33 @@ class RollingPaperRecipientNameTest {
     }
 
     @Test
+    fun `보이지 않는 문자와 공백만 섞여 있으면 거부한다`() {
+        // 양 끝이 ZWSP라 trim 으로 안 지워지고, 가운데 일반 공백은 INVISIBLE 에도 없어 과거엔 통과하던 케이스
+        assertThatThrownBy { RollingPaperRecipientName.normalize("​ ​") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { RollingPaperRecipientName.normalize("​　​") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
     fun `가운데 줄바꿈·탭·제어문자가 있으면 거부한다`() {
         assertThatThrownBy { RollingPaperRecipientName.normalize("홍\n길동") }
             .isInstanceOf(IllegalArgumentException::class.java)
         assertThatThrownBy { RollingPaperRecipientName.normalize("홍\t길동") }
             .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `가운데 유니코드 줄·문단 구분자(U+2028·U+2029)가 있으면 거부한다`() {
+        // trim·isISOControl 모두 통과해 과거엔 허용되던 케이스
+        assertThatThrownBy { RollingPaperRecipientName.normalize("홍 길동") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { RollingPaperRecipientName.normalize("홍 길동") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `가운데 일반 공백은 허용한다`() {
+        assertThat(RollingPaperRecipientName.normalize("홍 길동")).isEqualTo("홍 길동")
     }
 }
