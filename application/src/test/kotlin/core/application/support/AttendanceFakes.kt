@@ -164,7 +164,7 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
             rows.values.filter { it.sessionId == sessionId && it.memberId in memberIds && it.deletedAt == null }
         targets.forEach {
             it.status = status
-            it.attendedAt = null
+            if (status !in AttendanceStatus.EARLY_LEAVE_STATUSES) it.attendedAt = null
             it.lateParticipatedAt = null
             it.updatedAt = updatedAt
             it.autoAbsentAt = null

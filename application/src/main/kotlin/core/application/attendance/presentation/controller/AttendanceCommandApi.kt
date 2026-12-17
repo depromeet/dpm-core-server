@@ -6,7 +6,9 @@ import core.application.attendance.presentation.request.AbsenceReportCreateReque
 import core.application.attendance.presentation.request.AbsenceReportUpdateRequest
 import core.application.attendance.presentation.request.AttendanceRecordRequest
 import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateRequest
+import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateV2Request
 import core.application.attendance.presentation.request.AttendanceStatusUpdateRequest
+import core.application.attendance.presentation.request.AttendanceStatusUpdateV2Request
 import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.AttendanceRecordSuccessResponse
 import core.application.attendance.presentation.response.AttendanceResponse
@@ -118,7 +120,8 @@ interface AttendanceCommandApi {
         summary = "출석 상태 갱신",
         description =
             "출석 상태를 갱신합니다. " +
-                "attendanceStatus 는 PENDING, PRESENT, LATE, ABSENT, EXCUSED_ABSENT 중 하나이며 " +
+                "v2(PATCH /v2/sessions/{sessionId}/attendances/{memberId})로 옮겨 주세요. v1은 정정(correction) 없이 처리합니다. " +
+                "attendanceStatus 는 $ATTENDANCE_STATUS_VALUES 중 하나이며 " +
                 "그 밖의 값은 400(GLOBAL-400-01)입니다. " +
                 "수정 시 기존 출석 인증 시각을 지우고 명단에서 isManuallyUpdated로 표시합니다. " +
                 "승인된 사유서가 있으면 승인 결과가 반영한 출석(인정결석·지각·한도 초과 결석)과 같은 상태만 허용하고, " +
@@ -166,10 +169,65 @@ interface AttendanceCommandApi {
     ): CustomResponse<Void>
 
     @Operation(
+        summary = "출석 상태 갱신 v2 (조퇴·정정)",
+        description = ATTENDANCE_STATUS_V2_DESCRIPTION,
+        requestBody =
+            RequestBody(
+                description = "출석 상태 갱신 요청",
+                required = true,
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = AttendanceStatusUpdateV2Request::class),
+                        examples = [
+                            ExampleObject(
+                                name = "지각한 회원의 조퇴 기록(합치기)",
+                                value = """
+                                    {
+                                        "attendanceStatus": "LATE_AND_EARLY_LEAVE"
+                                    }
+                                """,
+                            ),
+                            ExampleObject(
+                                name = "지각으로 잘못 입력한 기록을 조퇴로 정정",
+                                value = """
+                                    {
+                                        "attendanceStatus": "EARLY_LEAVE",
+                                        "correction": true
+                                    }
+                                """,
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "200",
+                description = "출석 상태 갱신 성공",
+                useReturnTypeSchema = true,
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "$APPROVED_REASON_CONFLICT_DESCRIPTION\n\n$LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun updateAttendanceV2(
+        sessionId: SessionId,
+        memberId: MemberId,
+        request: AttendanceStatusUpdateV2Request,
+    ): CustomResponse<Void>
+
+    @Operation(
         summary = "출석 상태 일괄 갱신",
         description =
             "여러 명 멤버의 출석 상태를 한 번에 갱신합니다. " +
-                "attendanceStatus 는 PENDING, PRESENT, LATE, ABSENT, EXCUSED_ABSENT 중 하나이며 " +
+                "v2(PATCH /v2/sessions/{sessionId}/attendances/bulk)로 옮겨 주세요. v1은 정정(correction) 없이 처리합니다. " +
+                "attendanceStatus 는 $ATTENDANCE_STATUS_VALUES 중 하나이며 " +
                 "그 밖의 값은 400(GLOBAL-400-01)입니다. " +
                 "출석 기록이 없는 대상이나 승인된 사유서와 충돌하는 대상이 있으면 아무것도 바꾸지 않습니다.",
         requestBody =
@@ -212,6 +270,60 @@ interface AttendanceCommandApi {
     fun updateAttendanceBulk(
         sessionId: SessionId,
         request: AttendanceStatusBulkUpdateRequest,
+    ): CustomResponse<Void>
+
+    @Operation(
+        summary = "출석 상태 일괄 갱신 v2 (조퇴·정정)",
+        description =
+            "여러 명 멤버의 출석 상태를 한 번에 갱신합니다. 출석 기록이 없는 대상, 승인된 사유서와 충돌하는 대상, " +
+                "정정 없이 기존 지각·조퇴가 사라지는 대상이 하나라도 있으면 아무것도 바꾸지 않습니다. " +
+                ATTENDANCE_STATUS_V2_DESCRIPTION,
+        requestBody =
+            RequestBody(
+                description = "출석 상태 일괄 갱신 요청",
+                required = true,
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = AttendanceStatusBulkUpdateV2Request::class),
+                        examples = [
+                            ExampleObject(
+                                name = "출석 상태 일괄 갱신 요청 예시",
+                                value = """
+                                    {
+                                        "attendanceStatus": "EARLY_LEAVE",
+                                        "memberIds": [1, 2, 3],
+                                        "correction": false
+                                    }
+                                """,
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "200",
+                description = "출석 상태 일괄 갱신 성공",
+                useReturnTypeSchema = true,
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description = "ATTENDANCE-404-01 대상 중 출석 기록이 없는 멤버가 있음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "$APPROVED_REASON_CONFLICT_DESCRIPTION\n\n$LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun updateAttendanceBulkV2(
+        sessionId: SessionId,
+        request: AttendanceStatusBulkUpdateV2Request,
     ): CustomResponse<Void>
 
     @Operation(
@@ -519,6 +631,20 @@ private const val ABSENCE_REASON_400_DESCRIPTION =
         "ATTENDANCE-400-07 증빙 없음(새 사유서 imageIds 생략, [] 요청, 첨부 없는 사유서의 생략), " +
         "ATTENDANCE-400-08 내용이 같은 이미지 중복, " +
         "ATTENDANCE-400-09 정해진 선택지가 아닌 사유(기존 자유 입력 사유서는 원문 그대로일 때만 유지)"
+
+private const val ATTENDANCE_STATUS_VALUES =
+    "PENDING, PRESENT, LATE, ABSENT, EXCUSED_ABSENT, EARLY_LEAVE, LATE_AND_EARLY_LEAVE"
+
+private const val ATTENDANCE_STATUS_V2_DESCRIPTION =
+    "attendanceStatus 는 $ATTENDANCE_STATUS_VALUES 중 하나이며 그 밖의 값은 400(GLOBAL-400-01)입니다. " +
+        "EARLY_LEAVE 는 조퇴(결석 0.5회), LATE_AND_EARLY_LEAVE 는 한 세션의 지각+조퇴(결석 1회)이며 실제 결석(ABSENT)과 따로 저장합니다. " +
+        "지각한 회원이 조퇴하면 LATE_AND_EARLY_LEAVE 로 합칩니다. 지각 기록에 EARLY_LEAVE, 조퇴 기록에 LATE 를 " +
+        "그대로 보내면 기존 기록이 사라지므로 409(ATTENDANCE-409-08)로 거절합니다. 잘못 입력한 기록을 고칠 때만 correction=true 로 보냅니다. " +
+        "조퇴가 포함된 상태로 바꾸면 출석 인증 시각(attendedAt)을 남기고, 그 밖의 상태는 기존처럼 지웁니다."
+
+private const val LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION =
+    "ATTENDANCE-409-08 정정(correction) 없이 지각 기록을 EARLY_LEAVE 로, 조퇴 기록을 LATE 로 덮어쓰려 함. " +
+        "지각과 조퇴가 함께 있으면 LATE_AND_EARLY_LEAVE 로 보내고, 오입력 정정이면 correction=true 로 다시 보냅니다."
 
 private const val APPROVED_REASON_CONFLICT_DESCRIPTION =
     "ATTENDANCE-409-04 승인된 사유서가 반영한 출석(인정결석·지각·한도 초과 결석)과 다른 상태로 바꾸려 함. " +

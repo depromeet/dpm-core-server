@@ -88,7 +88,9 @@ class MemberMeQueryTest {
             listOf(
                 summary(present = 9) to "NORMAL",
                 summary(present = 6, late = 2, onlineAbsent = 2) to "AT_RISK",
-                summary(present = 5, offlineAbsent = 3) to "IMPOSSIBLE",
+                // 오프라인만 3회도 합산 기준이라 위험, 4회부터 불가
+                summary(present = 5, offlineAbsent = 3) to "AT_RISK",
+                summary(present = 5, offlineAbsent = 3, onlineAbsent = 1) to "IMPOSSIBLE",
             )
 
         cases.forEachIndexed { index, (summary, expected) ->
@@ -218,7 +220,8 @@ class MemberMeQueryTest {
 
         assertThat(json).containsOnlyKeys(
             "email", "name", "part", "cohort", "teamNumber", "isAdmin", "status", "loginMethod",
-            "isActiveCohort", "presentCount", "lateCount", "excusedAbsentCount", "absentCount", "attendanceStatus", "activityStatus",
+            "isActiveCohort", "presentCount", "lateCount", "excusedAbsentCount", "absentCount",
+            "earlyLeaveCount", "lateAndEarlyLeaveCount", "attendanceStatus", "activityStatus",
             "hasSeenApprovalWelcome",
         )
         assertThat(json["teamNumber"]).isEqualTo(0)

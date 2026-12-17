@@ -30,6 +30,8 @@ import core.domain.session.vo.SessionId
 import java.time.Instant
 
 object AttendanceMapper {
+    private val EARLY_LEAVE_STATUS_NAMES = AttendanceStatus.EARLY_LEAVE_STATUSES.map { it.name }.toSet()
+
     private const val ONLINE_PLACE = "온라인"
 
     fun toAttendanceResponse(
@@ -57,7 +59,10 @@ object AttendanceMapper {
                         isAdmin = member.isAdmin,
                         part = member.part,
                         attendanceStatus = member.attendanceStatus,
-                        attendedAt = if (isManuallyUpdated) null else instantToLocalDateTime(member.attendedAt),
+                        attendedAt =
+                            member.attendedAt
+                                .takeIf { !isManuallyUpdated || member.attendanceStatus in EARLY_LEAVE_STATUS_NAMES }
+                                ?.let { instantToLocalDateTime(it) },
                         isManuallyUpdated = isManuallyUpdated,
                         absenceReason = member.absenceReason,
                     )
@@ -150,6 +155,8 @@ object AttendanceMapper {
                     lateCount = memberAttendanceModel.summary.lateCount,
                     excusedAbsentCount = memberAttendanceModel.summary.excusedAbsentCount,
                     absentCount = memberAttendanceModel.summary.absentCount,
+                    earlyLeaveCount = memberAttendanceModel.summary.earlyLeaveCount,
+                    lateAndEarlyLeaveCount = memberAttendanceModel.summary.lateAndEarlyLeaveCount,
                 ),
             sessions =
                 sessionAttendancesModel.map { session ->

@@ -10,7 +10,9 @@ import core.application.attendance.presentation.request.AbsenceReportCreateReque
 import core.application.attendance.presentation.request.AbsenceReportUpdateRequest
 import core.application.attendance.presentation.request.AttendanceRecordRequest
 import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateRequest
+import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateV2Request
 import core.application.attendance.presentation.request.AttendanceStatusUpdateRequest
+import core.application.attendance.presentation.request.AttendanceStatusUpdateV2Request
 import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.AttendanceResponse
 import core.application.common.exception.CustomResponse
@@ -19,6 +21,7 @@ import core.domain.absencereason.port.inbound.command.AbsenceReasonReviewCommand
 import core.domain.absencereason.port.inbound.command.AbsenceReportCreateCommand
 import core.domain.absencereason.port.inbound.command.AbsenceReportUpdateCommand
 import core.domain.attendance.port.inbound.command.AttendanceRecordCommand
+import core.domain.attendance.port.inbound.command.AttendanceStatusUpdateCommand
 import core.domain.member.vo.MemberId
 import core.domain.session.vo.SessionId
 import jakarta.validation.Valid
@@ -84,6 +87,36 @@ class AttendanceCommandController(
             sessionId,
             request.attendanceStatus,
             request.toMemberIds(),
+        )
+
+        return CustomResponse.ok()
+    }
+
+    @PreAuthorize("hasAuthority('update:attendance')")
+    @PatchMapping("/v2/sessions/{sessionId}/attendances/{memberId}")
+    override fun updateAttendanceV2(
+        @PathVariable sessionId: SessionId,
+        @PathVariable memberId: MemberId,
+        @RequestBody request: AttendanceStatusUpdateV2Request,
+    ): CustomResponse<Void> {
+        attendanceCommandService.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(sessionId, memberId, request.attendanceStatus, request.correction),
+        )
+
+        return CustomResponse.ok()
+    }
+
+    @PreAuthorize("hasAuthority('update:attendance')")
+    @PatchMapping("/v2/sessions/{sessionId}/attendances/bulk")
+    override fun updateAttendanceBulkV2(
+        @PathVariable sessionId: SessionId,
+        @Valid @RequestBody request: AttendanceStatusBulkUpdateV2Request,
+    ): CustomResponse<Void> {
+        attendanceCommandService.updateAttendanceStatusBulk(
+            sessionId,
+            request.attendanceStatus,
+            request.toMemberIds(),
+            request.correction,
         )
 
         return CustomResponse.ok()

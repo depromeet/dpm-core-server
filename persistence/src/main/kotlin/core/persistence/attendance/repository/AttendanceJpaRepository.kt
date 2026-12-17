@@ -36,12 +36,15 @@ interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
         @Param("lateParticipatedAt") lateParticipatedAt: Instant?,
     ): Int
 
-    /** 운영진 변경. 운영진이 정한 상태라 출석 인증 시각과 자동 결석 표지를 지운다. */
+    /** 운영진 변경. 운영진이 정한 상태라 출석 인증 시각과 자동 결석 표지를 지운다. 조퇴가 포함된 상태는 인증 시각을 남긴다. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         "update AttendanceEntity a " +
-            "set a.status = :status, a.attendedAt = null, a.lateParticipatedAt = null, " +
+            "set a.status = :status, " +
+            "a.attendedAt = case when :status in ('EARLY_LEAVE', 'LATE_AND_EARLY_LEAVE') " +
+            "then a.attendedAt else null end, " +
+            "a.lateParticipatedAt = null, " +
             "a.updatedAt = :updatedAt, a.autoAbsentAt = null " +
             "where a.sessionId = :sessionId " +
             "and a.memberId in :memberIds " +
