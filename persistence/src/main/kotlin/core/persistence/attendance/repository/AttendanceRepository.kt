@@ -44,12 +44,16 @@ import org.jooq.impl.DSL.sum
 import org.jooq.impl.DSL.`when`
 import org.jooq.impl.SQLDataType
 import org.springframework.stereotype.Repository
+import java.time.Clock
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 @Repository
 class AttendanceRepository(
     private val attendanceJpaRepository: AttendanceJpaRepository,
     private val dsl: DSLContext,
+    private val clock: Clock,
 ) : AttendancePersistencePort {
     override fun save(attendance: Attendance) {
         attendanceJpaRepository.save(AttendanceEntity.from(attendance))
@@ -179,7 +183,12 @@ class AttendanceRepository(
 
     /** 운영진이 바꾼 기록(updatedAt 있음)의 인증 시각은 null 로 읽는다. 운영진 변경이 인증 시각을 지우기 전의 기록도 같다. */
     private fun visibleAttendedAt(): Field<Instant?> =
-        `when`(ATTENDANCES.UPDATED_AT.isNull, ATTENDANCES.ATTENDED_AT).`as`(ATTENDED_AT)
+        `when`(
+            ATTENDANCES.UPDATED_AT.isNull.or(
+                ATTENDANCES.STATUS.`in`(AttendanceStatus.EARLY_LEAVE_STATUSES.map { it.name }),
+            ),
+            ATTENDANCES.ATTENDED_AT,
+        ).`as`(ATTENDED_AT)
 
     override fun findTeamNumberInCohort(
         memberId: Long,
@@ -240,6 +249,7 @@ class AttendanceRepository(
         val teamNumber = teamNumberInCohort(MEMBERS.MEMBER_ID, COHORTS.COHORT_ID)
         val teamNumberField = teamNumber.`as`(TEAM_NUMBER)
         val totalSessionCountField = totalSessionCountOf(COHORTS.COHORT_ID)
+        val summary = AttendanceSummaryTable(clock.instant())
 
         return dsl
             .select(
@@ -250,12 +260,12 @@ class AttendanceRepository(
                     isAdminField,
                     MEMBERS.PART,
                     totalSessionCountField,
-                ) + summaryCountFields,
+                ) + summary.countFields,
             ).from(MEMBERS)
             .join(COHORTS)
             .on(COHORTS.COHORT_ID.eq(cohortId))
-            .leftJoin(attendanceSummary)
-            .on(summaryMemberId.eq(MEMBERS.MEMBER_ID), summaryCohortId.eq(COHORTS.COHORT_ID))
+            .leftJoin(summary.table)
+            .on(summary.memberId.eq(MEMBERS.MEMBER_ID), summary.cohortId.eq(COHORTS.COHORT_ID))
             .where(
                 buildList {
                     add(MEMBERS.DELETED_AT.isNull)
@@ -277,7 +287,7 @@ class AttendanceRepository(
                     teamNumber = TeamNumber(record[teamNumberField]),
                     isAdmin = record[isAdminField] ?: false,
                     part = record[MEMBERS.PART],
-                    summary = record.toAttendanceSummary(totalSessionCountField),
+                    summary = summary.read(record, totalSessionCountField),
                 )
             }
     }
@@ -289,6 +299,7 @@ class AttendanceRepository(
         val isAdminField = memberAdminField(MEMBERS.MEMBER_ID, COHORTS.COHORT_ID)
         val teamNumberField = teamNumberInCohort(MEMBERS.MEMBER_ID, SESSIONS.COHORT_ID).`as`(TEAM_NUMBER)
         val totalSessionCountField = totalSessionCountOf(SESSIONS.COHORT_ID)
+        val summary = AttendanceSummaryTable(clock.instant())
         val attendedAtField = visibleAttendedAt()
         val updatedAtField = updatedAtInstant()
 
@@ -301,7 +312,7 @@ class AttendanceRepository(
                     isAdminField,
                     MEMBERS.PART,
                     totalSessionCountField,
-                ) + summaryCountFields +
+                ) + summary.countFields +
                     listOf(
                         SESSIONS.SESSION_ID,
                         SESSIONS.WEEK,
@@ -315,8 +326,8 @@ class AttendanceRepository(
             .joinSessionAndMember()
             .join(COHORTS)
             .on(SESSIONS.COHORT_ID.eq(COHORTS.COHORT_ID))
-            .leftJoin(attendanceSummary)
-            .on(summaryMemberId.eq(ATTENDANCES.MEMBER_ID), summaryCohortId.eq(SESSIONS.COHORT_ID))
+            .leftJoin(summary.table)
+            .on(summary.memberId.eq(ATTENDANCES.MEMBER_ID), summary.cohortId.eq(SESSIONS.COHORT_ID))
             .where(detailAttendanceConditions(query))
             .fetchOne {
                 SessionDetailAttendanceQueryModel(
@@ -325,7 +336,7 @@ class AttendanceRepository(
                     teamNumber = TeamNumber(it[teamNumberField]),
                     isAdmin = it[isAdminField] ?: false,
                     part = it[MEMBERS.PART],
-                    summary = it.toAttendanceSummary(totalSessionCountField),
+                    summary = summary.read(it, totalSessionCountField),
                     sessionId = it[SESSIONS.SESSION_ID]!!,
                     sessionWeek = it[SESSIONS.WEEK]!!,
                     sessionEventName = it[SESSIONS.EVENT_NAME]!!,
@@ -539,47 +550,76 @@ class AttendanceRepository(
     /**
      * 수료 판정 조회들이 공유하는 (멤버, 기수) 단위 출석 집계. 팀과 조인하지 않아 카운트가 곱해지지 않는다.
      * 삭제된 세션/기록은 빼고 (세션, 멤버)당 [isLatestLiveAttendance] 하나만 센다. 분모는 [totalSessionCountOf] 로 따로 구한다.
+     * 출석 인증이 시작되지 않은 세션(NOT_STARTED)은 세지 않는다. 미리 승인한 사유서의 지각·결석은 세션이 시작될 때 반영된다.
      */
-    private val attendanceSummary: Table<*> =
-        select(
-            ATTENDANCES.MEMBER_ID.`as`(SUMMARY_MEMBER_ID),
-            SESSIONS.COHORT_ID.`as`(SUMMARY_COHORT_ID),
-            countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.PRESENT.name)).`as`(PRESENT_COUNT),
-            countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.LATE.name)).`as`(LATE_COUNT),
-            countWhen(
-                ATTENDANCES.STATUS.eq(AttendanceStatus.LATE.name).and(SESSIONS.IS_ONLINE.eq(false)),
-            ).`as`(OFFLINE_LATE_COUNT),
-            countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.EXCUSED_ABSENT.name)).`as`(EXCUSED_ABSENT_COUNT),
-            countWhen(
-                ATTENDANCES.STATUS.eq(AttendanceStatus.ABSENT.name).and(SESSIONS.IS_ONLINE.eq(true)),
-            ).`as`(ONLINE_ABSENT_COUNT),
-            countWhen(
-                ATTENDANCES.STATUS.eq(AttendanceStatus.ABSENT.name).and(SESSIONS.IS_ONLINE.eq(false)),
-            ).`as`(OFFLINE_ABSENT_COUNT),
-        ).from(ATTENDANCES)
-            .join(SESSIONS)
-            .on(ATTENDANCES.SESSION_ID.eq(SESSIONS.SESSION_ID))
-            .where(isLatestLiveAttendance(), SESSIONS.DELETED_AT.isNull)
-            .groupBy(ATTENDANCES.MEMBER_ID, SESSIONS.COHORT_ID)
-            .asTable(SUMMARY)
+    private inner class AttendanceSummaryTable(
+        now: Instant,
+    ) {
+        // JPA 가 datetime 에 UTC wall clock 으로 저장하므로 같은 기준으로 비교한다.
+        private val nowUtc = LocalDateTime.ofInstant(now, ZoneOffset.UTC)
 
-    private val summaryMemberId = attendanceSummary.field(SUMMARY_MEMBER_ID, Long::class.javaObjectType)!!
-    private val summaryCohortId = attendanceSummary.field(SUMMARY_COHORT_ID, Long::class.javaObjectType)!!
-    private val summaryPresentCount = attendanceSummary.field(PRESENT_COUNT, Int::class.javaObjectType)!!
-    private val summaryLateCount = attendanceSummary.field(LATE_COUNT, Int::class.javaObjectType)!!
-    private val summaryOfflineLateCount = attendanceSummary.field(OFFLINE_LATE_COUNT, Int::class.javaObjectType)!!
-    private val summaryExcusedAbsentCount = attendanceSummary.field(EXCUSED_ABSENT_COUNT, Int::class.javaObjectType)!!
-    private val summaryOnlineAbsentCount = attendanceSummary.field(ONLINE_ABSENT_COUNT, Int::class.javaObjectType)!!
-    private val summaryOfflineAbsentCount = attendanceSummary.field(OFFLINE_ABSENT_COUNT, Int::class.javaObjectType)!!
-    private val summaryCountFields: List<Field<*>> =
-        listOf(
-            summaryPresentCount,
-            summaryLateCount,
-            summaryOfflineLateCount,
-            summaryExcusedAbsentCount,
-            summaryOnlineAbsentCount,
-            summaryOfflineAbsentCount,
+        val table: Table<*> =
+            select(
+                ATTENDANCES.MEMBER_ID.`as`(SUMMARY_MEMBER_ID),
+                SESSIONS.COHORT_ID.`as`(SUMMARY_COHORT_ID),
+                countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.PRESENT.name)).`as`(PRESENT_COUNT),
+                countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.LATE.name)).`as`(LATE_COUNT),
+                countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.EARLY_LEAVE.name)).`as`(EARLY_LEAVE_COUNT),
+                countWhen(
+                    ATTENDANCES.STATUS.eq(AttendanceStatus.LATE_AND_EARLY_LEAVE.name),
+                ).`as`(LATE_AND_EARLY_LEAVE_COUNT),
+                countWhen(ATTENDANCES.STATUS.eq(AttendanceStatus.EXCUSED_ABSENT.name)).`as`(EXCUSED_ABSENT_COUNT),
+                countWhen(
+                    ATTENDANCES.STATUS.eq(AttendanceStatus.ABSENT.name).and(SESSIONS.IS_ONLINE.eq(true)),
+                ).`as`(ONLINE_ABSENT_COUNT),
+                countWhen(
+                    ATTENDANCES.STATUS.eq(AttendanceStatus.ABSENT.name).and(SESSIONS.IS_ONLINE.eq(false)),
+                ).`as`(OFFLINE_ABSENT_COUNT),
+            ).from(ATTENDANCES)
+                .join(SESSIONS)
+                .on(ATTENDANCES.SESSION_ID.eq(SESSIONS.SESSION_ID))
+                .where(
+                    isLatestLiveAttendance(),
+                    SESSIONS.DELETED_AT.isNull,
+                    SESSIONS.ATTENDANCE_START.coerce(SQLDataType.LOCALDATETIME(6)).le(nowUtc),
+                ).groupBy(ATTENDANCES.MEMBER_ID, SESSIONS.COHORT_ID)
+                .asTable(SUMMARY)
+
+        val memberId = table.field(SUMMARY_MEMBER_ID, Long::class.javaObjectType)!!
+        val cohortId = table.field(SUMMARY_COHORT_ID, Long::class.javaObjectType)!!
+        private val presentCount = table.field(PRESENT_COUNT, Int::class.javaObjectType)!!
+        private val lateCount = table.field(LATE_COUNT, Int::class.javaObjectType)!!
+        private val earlyLeaveCount = table.field(EARLY_LEAVE_COUNT, Int::class.javaObjectType)!!
+        private val lateAndEarlyLeaveCount = table.field(LATE_AND_EARLY_LEAVE_COUNT, Int::class.javaObjectType)!!
+        private val excusedAbsentCount = table.field(EXCUSED_ABSENT_COUNT, Int::class.javaObjectType)!!
+        private val onlineAbsentCount = table.field(ONLINE_ABSENT_COUNT, Int::class.javaObjectType)!!
+        private val offlineAbsentCount = table.field(OFFLINE_ABSENT_COUNT, Int::class.javaObjectType)!!
+        val countFields: List<Field<*>> =
+            listOf(
+                presentCount,
+                lateCount,
+                earlyLeaveCount,
+                lateAndEarlyLeaveCount,
+                excusedAbsentCount,
+                onlineAbsentCount,
+                offlineAbsentCount,
+            )
+
+        /** 집계는 LEFT JOIN 이라 출석 기록이 없으면 null 이고 0 으로 읽는다. */
+        fun read(
+            record: Record,
+            totalSessionCount: Field<Int>,
+        ) = AttendanceSummaryQueryModel(
+            totalSessionCount = record[totalSessionCount] ?: 0,
+            presentCount = record[presentCount] ?: 0,
+            lateCount = record[lateCount] ?: 0,
+            excusedAbsentCount = record[excusedAbsentCount] ?: 0,
+            onlineAbsentCount = record[onlineAbsentCount] ?: 0,
+            offlineAbsentCount = record[offlineAbsentCount] ?: 0,
+            earlyLeaveCount = record[earlyLeaveCount] ?: 0,
+            lateAndEarlyLeaveCount = record[lateAndEarlyLeaveCount] ?: 0,
         )
+    }
 
     /** 수료 판정 분모: 기수의 삭제되지 않은 전체 세션 수(아직 열리지 않은 세션 포함). 출석 기록이 없는 멤버도 같은 값이다. */
     private fun totalSessionCountOf(cohortId: Field<Long?>): Field<Int> {
@@ -592,18 +632,6 @@ class AttendanceRepository(
     }
 
     private fun countWhen(condition: Condition) = sum(`when`(condition, inline(1)).otherwise(inline(0)))
-
-    /** 집계는 LEFT JOIN 이라 출석 기록이 없으면 null 이고 0 으로 읽는다. */
-    private fun Record.toAttendanceSummary(totalSessionCount: Field<Int>) =
-        AttendanceSummaryQueryModel(
-            totalSessionCount = this[totalSessionCount] ?: 0,
-            presentCount = this[summaryPresentCount] ?: 0,
-            lateCount = this[summaryLateCount] ?: 0,
-            excusedAbsentCount = this[summaryExcusedAbsentCount] ?: 0,
-            onlineAbsentCount = this[summaryOnlineAbsentCount] ?: 0,
-            offlineAbsentCount = this[summaryOfflineAbsentCount] ?: 0,
-            offlineLateCount = this[summaryOfflineLateCount] ?: 0,
-        )
 
     /** 그 기수에서 멤버의 가장 최근 배정(member_team_id 최대) 팀 번호. 없으면 null. 같은 기수의 이전 팀은 보지 않는다. */
     private fun teamNumberInCohort(
@@ -622,7 +650,8 @@ class AttendanceRepository(
 
     companion object {
         private const val LATE_COUNT = "late_count"
-        private const val OFFLINE_LATE_COUNT = "offline_late_count"
+        private const val EARLY_LEAVE_COUNT = "early_leave_count"
+        private const val LATE_AND_EARLY_LEAVE_COUNT = "late_and_early_leave_count"
         private const val ONLINE_ABSENT_COUNT = "online_absent_count"
         private const val OFFLINE_ABSENT_COUNT = "offline_absent_count"
         private const val PRESENT_COUNT = "present_count"

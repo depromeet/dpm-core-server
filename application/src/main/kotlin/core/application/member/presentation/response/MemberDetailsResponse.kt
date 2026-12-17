@@ -93,6 +93,18 @@ data class MemberDetailsResponse(
     )
     val absentCount: Int,
     @field:Schema(
+        description = "마지막 소속 기수의 조퇴 횟수(지각 없이 조퇴). 소속 기수나 출석 기록이 없으면 0",
+        example = "0",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val earlyLeaveCount: Int = 0,
+    @field:Schema(
+        description = "마지막 소속 기수의 지각+조퇴 횟수. absentCount·lateCount·earlyLeaveCount 에 중복해 세지 않음",
+        example = "0",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val lateAndEarlyLeaveCount: Int = 0,
+    @field:Schema(
         description =
             "마지막 소속 기수의 수료 상태. 현재 기수면 조회 시점의 수료 판정(NORMAL/AT_RISK/IMPOSSIBLE), " +
                 "이전 기수면 COMPLETED, 소속 기수가 없으면 null",
@@ -136,6 +148,8 @@ data class MemberDetailsResponse(
                 lateCount = attendanceSummary?.lateCount ?: 0,
                 excusedAbsentCount = attendanceSummary?.excusedAbsentCount ?: 0,
                 absentCount = attendanceSummary?.absentCount ?: 0,
+                earlyLeaveCount = attendanceSummary?.earlyLeaveCount ?: 0,
+                lateAndEarlyLeaveCount = attendanceSummary?.lateAndEarlyLeaveCount ?: 0,
                 attendanceStatus = attendanceStatus?.name,
                 activityStatus = activityStatus,
                 hasSeenApprovalWelcome =
