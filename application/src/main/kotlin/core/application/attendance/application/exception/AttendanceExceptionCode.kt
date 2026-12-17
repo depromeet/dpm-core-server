@@ -23,10 +23,21 @@ enum class AttendanceExceptionCode(
         "ATTENDANCE-400-08",
         "같은 내용의 이미지를 중복해서 첨부할 수 없습니다",
     ),
+    UNSUPPORTED_ABSENCE_REASON_TYPE(HttpStatus.BAD_REQUEST, "ATTENDANCE-400-09", "정해진 결석 사유 중에서 선택해주세요"),
+    ABSENCE_REASON_TYPE_REQUIRED(
+        HttpStatus.BAD_REQUEST,
+        "ATTENDANCE-400-10",
+        "사유 유형을 알 수 없는 사유서예요. 사유 유형을 선택해 승인하거나 반려해주세요",
+    ),
+    ABSENCE_REASON_TYPE_MISMATCH(
+        HttpStatus.BAD_REQUEST,
+        "ATTENDANCE-400-11",
+        "사유서에 이미 정해진 유형과 다른 유형으로 승인할 수 없습니다",
+    ),
     APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT(
         HttpStatus.CONFLICT,
         "ATTENDANCE-409-04",
-        "승인된 결석 사유서는 심사 정정에서 출석과 함께 변경해주세요",
+        "이미 승인된 사유서가 있어요. 사유서 심사에서 출석을 정정해 주세요.",
     ),
     ABSENCE_REASON_REVIEW_VERSION_CONFLICT(
         HttpStatus.CONFLICT,
@@ -34,6 +45,11 @@ enum class AttendanceExceptionCode(
         "결석 사유서의 심사 상태가 변경되었습니다. 다시 조회해주세요",
     ),
     ATTENDANCE_REOPEN_CLOSED(HttpStatus.CONFLICT, "ATTENDANCE-409-06", "이 세션의 출석 코드 인증을 다시 열 수 없습니다"),
+    ABSENCE_REASON_EXPECTED_RESULT_CHANGED(
+        HttpStatus.CONFLICT,
+        "ATTENDANCE-409-07",
+        "다른 주차 심사로 예상 출석 결과가 바뀌었어요. 사유서를 다시 조회해 결과를 확인해주세요",
+    ),
     ABSENCE_REASON_NOT_FOUND(HttpStatus.NOT_FOUND, "ATTENDANCE-404-02", "결석 사유서를 찾을 수 없습니다"),
     ORGANIZER_CANNOT_RECORD_ATTENDANCE(
         HttpStatus.FORBIDDEN,

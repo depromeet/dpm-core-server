@@ -6,7 +6,13 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 @Schema(description = "결석 사유서 제출 요청")
 data class AbsenceReportCreateRequest(
-    @Schema(description = "결석 사유 (최대 50자)", example = "아파서 병원다녀옴", maxLength = 50)
+    @Schema(
+        description =
+            "결석 사유. 정해진 선택지 문자열 중 하나(코딩 테스트·취업 활동, 회사 출장·워크숍, 가족 결혼, 가족 장례, 본인 상견례). " +
+                "규정 도입 전 자유 입력 사유서는 원문을 그대로 보낼 때만 유지된다",
+        example = "회사 출장·워크숍",
+        maxLength = 50,
+    )
     val contents: String,
     @ArraySchema(
         arraySchema =

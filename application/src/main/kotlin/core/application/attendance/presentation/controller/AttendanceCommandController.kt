@@ -10,6 +10,7 @@ import core.application.attendance.presentation.request.AbsenceReportUpdateReque
 import core.application.attendance.presentation.request.AttendanceRecordRequest
 import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateRequest
 import core.application.attendance.presentation.request.AttendanceStatusUpdateRequest
+import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.AttendanceResponse
 import core.application.common.exception.CustomResponse
 import core.application.security.annotation.CurrentMemberId
@@ -142,17 +143,20 @@ class AttendanceCommandController(
         @PathVariable sessionId: SessionId,
         @PathVariable memberId: MemberId,
         @RequestBody request: AbsenceReasonReviewRequest,
-    ): CustomResponse<Void> {
-        absenceReasonCommandService.reviewAbsenceReason(
-            AbsenceReasonReviewCommand(
-                sessionId = sessionId,
-                memberId = memberId,
-                approved = request.approved,
-                expectedReviewVersion = request.expectedReviewVersion,
-                finalAttendanceStatus = request.finalAttendanceStatus,
-            ),
-        )
+    ): CustomResponse<AbsenceReasonReviewResponse> {
+        val result =
+            absenceReasonCommandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(
+                    sessionId = sessionId,
+                    memberId = memberId,
+                    approved = request.approved,
+                    expectedReviewVersion = request.expectedReviewVersion,
+                    finalAttendanceStatus = request.finalAttendanceStatus,
+                    reasonType = request.reasonType,
+                    expectedAttendanceStatus = request.expectedAttendanceStatus,
+                ),
+            )
 
-        return CustomResponse.ok()
+        return CustomResponse.ok(result)
     }
 }
