@@ -65,3 +65,10 @@ SELECT
     (SELECT COUNT(*) FROM images WHERE content_sha256 IS NOT NULL)        AS images_with_hash,
     (SELECT COUNT(*) FROM image_uploads WHERE content_sha256 IS NOT NULL) AS uploads_with_hash;
 -- 기대값: 적용 직후 0, 0 (기존 데이터는 보정하지 않음)
+
+-- =============================================================================
+-- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.
+-- 앱 롤백만으로 충분하므로 보통은 실행하지 않는다.
+-- =============================================================================
+-- ALTER TABLE images DROP COLUMN content_sha256;
+-- ALTER TABLE image_uploads DROP COLUMN content_sha256;

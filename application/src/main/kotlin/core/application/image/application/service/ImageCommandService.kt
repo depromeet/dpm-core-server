@@ -71,7 +71,7 @@ class ImageCommandService(
             try {
                 imageStoragePort.createUploadUrl(stagingKey, now.plus(properties.uploadUrlTtl))
             } catch (e: Exception) {
-                logger.warn(e) { "$LOG_PREFIX stage=ISSUE 업로드 URL 발급 실패: memberId=${ownerMemberId.value}" }
+                logStageFailure(e) { "$LOG_PREFIX stage=ISSUE 업로드 URL 발급 실패: memberId=${ownerMemberId.value}" }
                 throw e
             }
         try {
@@ -177,7 +177,7 @@ class ImageCommandService(
             try {
                 inspect(upload)
             } catch (e: Exception) {
-                logger.warn(e) { "$LOG_PREFIX stage=VERIFY 검증 중 오류: uploadId=${upload.id}" }
+                logStageFailure(e) { "$LOG_PREFIX stage=VERIFY 검증 중 오류: uploadId=${upload.id}" }
                 runQuietly("검증 lease 반환", upload.id) {
                     imageUploadPersistencePort.releaseVerification(upload.id, token)
                 }
@@ -448,6 +448,14 @@ class ImageCommandService(
             val etag: String,
             val contentSha256: String,
         ) : Inspection
+    }
+
+    /** 저장소 어댑터가 이미 원인을 남긴 실패는 단계 표지만 남긴다. 그 밖의 예외는 원인과 함께 남긴다. */
+    private fun logStageFailure(
+        e: Exception,
+        message: () -> String,
+    ) {
+        if (e is ImageStorageUnavailableException) logger.warn(message) else logger.warn(e, message)
     }
 
     private fun sha256Hex(file: Path): String {
