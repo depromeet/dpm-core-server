@@ -5,10 +5,13 @@ import core.application.member.application.exception.MemberNotFoundException
 import core.application.rollingPaper.application.exception.RollingPaperExceptionCode
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPaperItem
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPaperV2Item
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPaperItem
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperPageItem
@@ -177,6 +180,43 @@ class RollingPaperQueryService(
         return MyReceivedRollingPapersResponse(items)
     }
 
+    /**
+     * 받은 롤페 목록 v2(#832). v1 과 같되 항목에 fromGift·hasReplied 를 더한다.
+     * - fromGift: 이번 PR 은 gift 테이블이 없어 항상 false.
+     * - hasReplied: 내 참여자가 보낸 글 중 reply_to_id 가 '받은 글 id 집합'에 든 원본 id 를 한 번에 조회해 판정(N+1 금지, 숨김 제외는 기존 조회와 동일).
+     */
+    @Transactional(readOnly = true)
+    fun getMyReceivedV2(principal: RollingPaperPrincipal): MyReceivedRollingPapersV2Response {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val open = eventProperties.period.isOpenAt(clock.instant())
+        val participant = currentMemberResolver.find(principal) ?: return MyReceivedRollingPapersV2Response(emptyList())
+        val participantId = requireNotNull(participant.id).value
+        val papers = rollingPaperPersistencePort.findReceived(participantId, cohortId.value)
+        val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
+        val receivedIds = papers.map { requireNotNull(it.id).value }
+        val repliedOriginIds = rollingPaperPersistencePort.findRepliedOriginIds(participantId, receivedIds.toSet())
+        val items =
+            papers.map { paper ->
+                val sender = senders.getValue(paper.senderId)
+                val paperId = requireNotNull(paper.id).value
+                MyReceivedRollingPaperV2Item(
+                    rollingPaperId = paperId,
+                    sender = sender,
+                    content = paper.content,
+                    stationery = paper.stationery,
+                    visibility = paper.visibility,
+                    isNew = paper.readAt == null,
+                    canReply = open && !sender.unknown,
+                    isReply = paper.isReply,
+                    fromGift = false,
+                    hasReplied = paperId in repliedOriginIds,
+                    createdAt = requireNotNull(paper.createdAt),
+                )
+            }
+        return MyReceivedRollingPapersV2Response(items)
+    }
+
     /** 보낸 롤페 목록(B3 보낸 탭). 최신순·현재 기수·숨김 제외. 받는 사람 표시는 조립기로 한 번에. 읽음 여부는 노출하지 않는다. */
     @Transactional(readOnly = true)
     fun getMySent(principal: RollingPaperPrincipal): MySentRollingPapersResponse {
@@ -198,6 +238,17 @@ class RollingPaperQueryService(
             }
         return MySentRollingPapersResponse(items)
     }
+
+    /**
+     * 보낸 롤페 목록 v2(#832). v1 보낸 목록 + pendingRollingPapers(공유 완료했지만 아직 아무도 안 받은 롤페).
+     * 이번 PR 은 gift 테이블이 없어 pendingRollingPapers 는 항상 빈 배열이다. rollingPapers 는 v1 로직을 그대로 쓴다.
+     */
+    @Transactional(readOnly = true)
+    fun getMySentV2(principal: RollingPaperPrincipal): MySentRollingPapersV2Response =
+        MySentRollingPapersV2Response(
+            rollingPapers = getMySent(principal).rollingPapers,
+            pendingRollingPapers = emptyList(),
+        )
 
     /**
      * 04 디퍼 페이지. 주인(memberId)이 현재 기수 디퍼가 아니면 404. 디퍼면 받은 롤페가 없어도(참여자 행 없음) 빈 목록.

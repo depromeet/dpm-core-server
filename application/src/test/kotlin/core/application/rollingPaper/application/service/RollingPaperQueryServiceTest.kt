@@ -61,6 +61,7 @@ class RollingPaperQueryServiceTest {
         newCount: Int = 0,
         memberName: String = "나",
         receivedPapers: List<RollingPaper> = emptyList(),
+        repliedOriginIds: Set<Long> = emptySet(),
         assembleParticipants: List<RollingPaperMember> = emptyList(),
         assembleMembers: List<Member> = emptyList(),
         deeperTeams: Map<Long, Int?> = emptyMap(),
@@ -81,7 +82,8 @@ class RollingPaperQueryServiceTest {
             eventProperties = properties,
             cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
             recipientPersistencePort = recipientPort,
-            rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers),
+            rollingPaperPersistencePort =
+                FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers, repliedOriginIds),
             currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
             participantAssembler = assembler,
             rollingPaperMemberPersistencePort = memberPort,
@@ -198,6 +200,41 @@ class RollingPaperQueryServiceTest {
 
         assertThat(response.rollingPapers.single { it.rollingPaperId == 601L }.isReply).isFalse()
         assertThat(response.rollingPapers.single { it.rollingPaperId == 602L }.isReply).isTrue()
+    }
+
+    @Test
+    fun `받은 목록 v2 hasReplied 는 내가 답장한 글이면 true 아니면 false 이고 fromGift 는 항상 false 다`() {
+        val papers = listOf(receivedPaper(601, senderParticipant = 501), receivedPaper(602, senderParticipant = 501))
+        val participants = listOf(assembleParticipant(501, 10))
+        val membersForAssemble = listOf(assembleMember(10))
+        val deeperTeams = mapOf(10L to 1)
+
+        // 답장 전: 아무 원본도 답장되지 않음
+        val before =
+            service(receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
+                .getMyReceivedV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(before.rollingPapers).allMatch { !it.hasReplied }
+        assertThat(before.rollingPapers).allMatch { !it.fromGift }
+
+        // 601 에 답장한 뒤: 601 만 true
+        val after =
+            service(
+                receivedPapers = papers,
+                repliedOriginIds = setOf(601),
+                assembleParticipants = participants,
+                assembleMembers = membersForAssemble,
+                deeperTeams = deeperTeams,
+            ).getMyReceivedV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(after.rollingPapers.single { it.rollingPaperId == 601L }.hasReplied).isTrue()
+        assertThat(after.rollingPapers.single { it.rollingPaperId == 602L }.hasReplied).isFalse()
+        assertThat(after.rollingPapers).allMatch { !it.fromGift }
+    }
+
+    @Test
+    fun `보낸 목록 v2 pendingRollingPapers 는 이번 PR 에서 항상 빈 배열이다`() {
+        val response = service(myParticipantExists = false).getMySentV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(response.rollingPapers).isEmpty()
+        assertThat(response.pendingRollingPapers).isEmpty()
     }
 
     // --- 04 친구 페이지 ---
@@ -500,8 +537,14 @@ class RollingPaperQueryServiceTest {
         private val sentCount: Int,
         private val newCount: Int,
         private val receivedPapers: List<RollingPaper>,
+        private val repliedOriginIds: Set<Long> = emptySet(),
     ) : RollingPaperPersistencePort {
         override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = writtenReceiverIds
+
+        override fun findRepliedOriginIds(
+            senderParticipantId: Long,
+            originIds: Set<Long>,
+        ): Set<Long> = repliedOriginIds intersect originIds
 
         override fun countReceived(
             receiverParticipantId: Long,

@@ -2,9 +2,12 @@ package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperGiftPreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
@@ -128,4 +131,45 @@ interface RollingPaperQueryApi {
         slug: String,
         principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperInvitePreviewResponse>
+
+    @Operation(
+        summary = "[MOCK] 롤페와 함께 초대장 — 미리보기 (비로그인 허용)",
+        description =
+            "링크를 열면 처음 보는 화면. 로그인 없이 호출할 수 있고 내용은 주지 않는다(보낸 사람 이름·상태만). " +
+                "로그인 토큰이 유효하지 않으면 401. ※ Mock: token 형식만 검사하고(아니면 404-06) 응답은 고정값이다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크"),
+        ],
+    )
+    fun getGiftPreview(
+        token: String,
+        principal: RollingPaperPrincipal?,
+    ): CustomResponse<RollingPaperGiftPreviewResponse>
+
+    @Operation(
+        summary = "내가 보낸 롤링페이퍼 목록 v2",
+        description =
+            "v1 보낸 목록(rollingPapers)에 더해, 공유 완료했지만 아직 아무도 받지 않은 롤페(pendingRollingPapers)를 함께 준다. 외부인도 허용.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(보낸 글·대기 중 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMySentV2(principal: RollingPaperPrincipal): CustomResponse<MySentRollingPapersV2Response>
+
+    @Operation(
+        summary = "내가 받은 롤링페이퍼 목록 v2",
+        description =
+            "v1 받은 목록에 더해 fromGift(링크로 받은 롤페인지)·hasReplied(내가 이 롤페에 답장한 적 있는지)를 준다. 외부인도 허용.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(받은 글 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMyReceivedV2(principal: RollingPaperPrincipal): CustomResponse<MyReceivedRollingPapersV2Response>
 }

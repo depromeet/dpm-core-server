@@ -20,6 +20,16 @@ class RollingPaperRepository(
     override fun findByIdOrNull(id: Long): RollingPaper? =
         rollingPaperJpaRepository.findByIdAndDeletedAtIsNull(id)?.toDomain()
 
+    override fun findRepliedOriginIds(
+        senderParticipantId: Long,
+        originIds: Set<Long>,
+    ): Set<Long> =
+        if (originIds.isEmpty()) {
+            emptySet()
+        } else {
+            rollingPaperJpaRepository.findRepliedOriginIds(senderParticipantId, originIds).toSet()
+        }
+
     override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> =
         rollingPaperJpaRepository.findWrittenReceiverMemberIds(senderParticipantId).toSet()
 

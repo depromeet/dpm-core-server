@@ -1,8 +1,10 @@
 package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
+import core.application.rollingPaper.presentation.request.RollingPaperGiftCreateRequest
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
+import core.application.rollingPaper.presentation.response.RollingPaperGiftResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInviteResponse
 import core.application.rollingPaper.presentation.response.RollingPaperWriteResponse
 import core.domain.member.vo.MemberId
@@ -263,6 +265,88 @@ interface RollingPaperCommandApi {
         response: HttpServletResponse,
     ): CustomResponse<Void>
 
+    @Operation(
+        summary = "[MOCK] 롤페와 함께 초대장 — 만들기",
+        description =
+            "받는 사람을 모른 채 롤페를 먼저 쓰고 링크로 공유한다. 링크(token)를 발급하고 임시 저장하며, 이때는 보낸 탭에 보이지 않는다(확정 전). " +
+                "같은 requestKey 재요청이면 같은 giftId·token 을 201 로 반환한다. " +
+                "※ Mock: 요청 검증(인증·기간·내용·이름)은 실제와 같고, 응답은 고정값(giftId=1, token=\"mockgift00000001\")이며 저장하지 않는다.",
+        requestBody =
+            RequestBody(
+                description = "만들기 요청",
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        schema = Schema(implementation = RollingPaperGiftCreateRequest::class),
+                        examples = [ExampleObject(name = "만들기 예시", value = GIFT_CREATE_EXAMPLE)],
+                    ),
+                ],
+            ),
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "발급 성공(임시 저장, 보낸 탭 미표시)", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description =
+                    "ROLLING_PAPER-400-01~02 내용 공백·초과 / 400-03 작성 기간 아님 / " +
+                        "400-07 받는 사람 이름 형식 오류(1~10자·줄바꿈·공백만 불가)",
+            ),
+            ApiResponse(responseCode = "401", description = "로그인하지 않음"),
+            ApiResponse(responseCode = "409", description = "ROLLING_PAPER-409-02 참여자 생성 동시 충돌(잠시 후 재시도)"),
+        ],
+    )
+    fun createGift(
+        principal: RollingPaperPrincipal,
+        request: RollingPaperGiftCreateRequest,
+    ): CustomResponse<RollingPaperGiftResponse>
+
+    @Operation(
+        summary = "[MOCK] 롤페와 함께 초대장 — 확정",
+        description =
+            "작성 화면에서 '완료' 후 공유 완료를 확인했을 때 호출한다. 이때부터 보낸 탭에 '대기 중'으로 표시된다. 이미 확정·받힘이면 그대로 204. " +
+                "※ Mock: token 형식만 검사하고(아니면 404-06) 저장은 하지 않는다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "204",
+                description = "확정 처리(멱등, data 없음)",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(responseCode = "401", description = "로그인하지 않음"),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크(형식 오류·없음)"),
+        ],
+    )
+    fun confirmGift(
+        token: String,
+        principal: RollingPaperPrincipal,
+    ): CustomResponse<Void>
+
+    @Operation(
+        summary = "[MOCK] 롤페와 함께 초대장 — 받기",
+        description =
+            "링크로 로그인한 사람(보낸 본인 제외)이 롤페를 받아 자신에게 연결한다. 이미 내가 받은 링크면 같은 rollingPaperId 를 반환한다. " +
+                "※ Mock: token 형식·기간(400-03)은 실제로 검사하고, 응답은 고정값(rollingPaperId=0)이며 저장하지 않는다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "201", description = "받기 성공(내 롤페로 생성)", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "400", description = "ROLLING_PAPER-400-03 이벤트 기간이 아님"),
+            ApiResponse(responseCode = "401", description = "로그인하지 않음"),
+            ApiResponse(responseCode = "403", description = "ROLLING_PAPER-403-04 본인이 보낸 링크는 받을 수 없음"),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크"),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-02 참여자 생성 동시 충돌 / 409-04 이미 다른 사람이 받음",
+            ),
+        ],
+    )
+    fun claimGift(
+        token: String,
+        principal: RollingPaperPrincipal,
+    ): CustomResponse<RollingPaperWriteResponse>
+
     companion object {
         private const val WITHDRAW_NOT_FOUND_EXAMPLE = """
             {
@@ -275,6 +359,17 @@ interface RollingPaperCommandApi {
         // 작성 3경로(목록·초대링크·답장) 공통 요청 예시
         private const val WRITE_EXAMPLE = """
             {
+              "stationery": "HOLLY",
+              "content": "메리 크리스마스! 한 해 고생 많았어요.",
+              "visibility": "PUBLIC",
+              "requestKey": "11111111-1111-1111-1111-111111111111"
+            }
+            """
+
+        // 롤페와 함께 초대장 — 만들기 요청 예시
+        private const val GIFT_CREATE_EXAMPLE = """
+            {
+              "recipientName": "홍길동",
               "stationery": "HOLLY",
               "content": "메리 크리스마스! 한 해 고생 많았어요.",
               "visibility": "PUBLIC",
