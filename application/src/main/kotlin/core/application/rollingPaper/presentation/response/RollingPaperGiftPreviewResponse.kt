@@ -5,7 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 @Schema(description = "롤페와 함께 초대장 보내기 — 미리보기(비로그인 허용, 내용은 주지 않음)")
 data class RollingPaperGiftPreviewResponse(
-    @field:Schema(description = "보낸 사람 이름")
+    @field:Schema(description = "보낸 사람 실명")
     val senderName: String,
     @field:Schema(
         description =
