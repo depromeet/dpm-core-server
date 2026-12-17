@@ -31,7 +31,6 @@ import org.springframework.transaction.support.TransactionTemplate
 )
 @Import(
     core.persistence.memberProfile.repository.SocialBadgeRepository::class,
-    core.persistence.memberProfile.repository.SocialBadgeJpaRepository::class,
     SocialBadgeCommandService::class,
 )
 class SocialBadgeMySqlIntegrationTest {
