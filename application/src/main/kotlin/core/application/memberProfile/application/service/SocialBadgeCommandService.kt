@@ -35,14 +35,16 @@ class SocialBadgeCommandService(
         if (types.distinct().size != types.size) {
             throw DuplicateSocialBadgeTypeException()
         }
-        val toSave = normalized.map { (type, url) ->
-            SocialBadge.create(memberId = memberId, type = type, url = url)
-        }
-        val saved = try {
-            socialBadgePersistencePort.replaceAll(memberId, toSave)
-        } catch (e: DataIntegrityViolationException) {
-            throw DuplicateSocialBadgeTypeException()
-        }
+        val toSave =
+            normalized.map { (type, url) ->
+                SocialBadge.create(memberId = memberId, type = type, url = url)
+            }
+        val saved =
+            try {
+                socialBadgePersistencePort.replaceAll(memberId, toSave)
+            } catch (e: DataIntegrityViolationException) {
+                throw DuplicateSocialBadgeTypeException()
+            }
         return SocialBadgesResponse.from(saved)
     }
 

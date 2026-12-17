@@ -1,10 +1,10 @@
 package core.application.memberProfile.presentation.controller
 
 import core.application.common.exception.CustomResponse
-import core.application.security.annotation.CurrentMemberId
 import core.application.memberProfile.application.service.SocialBadgeCommandService
 import core.application.memberProfile.presentation.request.SocialBadgesReplaceRequest
 import core.application.memberProfile.presentation.response.SocialBadgesResponse
+import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.socialBadge.enums.SocialBadgeType
 import jakarta.validation.Valid
