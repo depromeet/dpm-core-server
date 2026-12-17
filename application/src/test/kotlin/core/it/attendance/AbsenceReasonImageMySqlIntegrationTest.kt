@@ -657,6 +657,13 @@ class AbsenceReasonImageMySqlIntegrationTest {
         }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
             .hasMessage("이미 승인된 사유서가 있어요. 사유서 심사에서 출석을 정정해 주세요.")
         assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+        // 조퇴가 포함된 상태도 승인 결과(지각)와 달라 사유서 심사에서 정정한다.
+        listOf(AttendanceStatus.EARLY_LEAVE, AttendanceStatus.LATE_AND_EARLY_LEAVE).forEach { status ->
+            assertThatThrownBy {
+                attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, member, status, correction = true))
+            }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
+        }
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
     }
 
     @Test

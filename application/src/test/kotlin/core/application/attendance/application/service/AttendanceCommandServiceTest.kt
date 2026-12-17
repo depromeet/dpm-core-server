@@ -1,7 +1,9 @@
 package core.application.attendance.application.service
 
+import core.application.attendance.application.exception.AttendanceExceptionCode
 import core.application.attendance.application.exception.AttendanceNotFoundException
 import core.application.attendance.application.exception.OrganizerCannotRecordAttendanceException
+import core.application.common.exception.BusinessException
 import core.application.session.application.exception.AttendanceAlreadyDecidedException
 import core.application.session.application.exception.AttendanceClosedException
 import core.application.session.application.exception.InvalidAttendanceCodeException
@@ -195,6 +197,68 @@ class AttendanceCommandServiceTest {
         // 운영진 기록이라 이후 인증으로 덮어쓰지 않는다
         assertThatThrownBy { attend(1L, times.attendanceStart) }.isInstanceOf(AttendanceAlreadyDecidedException::class.java)
     }
+
+    @Test
+    fun `조퇴가 포함된 상태로 바꾸면 인증 시각을 남기고 다른 상태로 정정하면 지운다`() {
+        val late = fixture.addAttendance(session, memberId = 1L, status = AttendanceStatus.LATE, attendedAt = times.lateStart)
+        val present = fixture.addAttendance(session, memberId = 2L, status = AttendanceStatus.PRESENT, attendedAt = times.attendanceStart)
+
+        update(1L, AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        update(2L, AttendanceStatus.EARLY_LEAVE)
+
+        assertThat(fixture.attendances.row(late).attendedAt).isEqualTo(times.lateStart)
+        assertThat(fixture.attendances.row(present).attendedAt).isEqualTo(times.attendanceStart)
+        assertThat(fixture.attendances.row(late).updatedAt).isEqualTo(sessionStart)
+
+        update(2L, AttendanceStatus.PRESENT, correction = true)
+        assertThat(fixture.attendances.row(present).attendedAt).isNull()
+    }
+
+    @Test
+    fun `정정 없이 지각에 조퇴만, 조퇴에 지각만 덮어쓰면 409-08 이고 합치기와 정정은 허용한다`() {
+        val late = fixture.addAttendance(session, memberId = 1L, status = AttendanceStatus.LATE, attendedAt = times.lateStart)
+        val early = fixture.addAttendance(session, memberId = 2L, status = AttendanceStatus.EARLY_LEAVE)
+        val both = fixture.addAttendance(session, memberId = 3L, status = AttendanceStatus.LATE_AND_EARLY_LEAVE)
+
+        listOf(1L to AttendanceStatus.EARLY_LEAVE, 2L to AttendanceStatus.LATE, 3L to AttendanceStatus.LATE, 3L to AttendanceStatus.EARLY_LEAVE)
+            .forEach { (memberId, status) ->
+                assertThatThrownBy { update(memberId, status) }
+                    .matches { (it as BusinessException).getCode() == AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED }
+            }
+        assertThat(listOf(late, early, both).map { fixture.attendances.row(it).status })
+            .containsExactly(AttendanceStatus.LATE, AttendanceStatus.EARLY_LEAVE, AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        assertThat(fixture.attendances.row(late).attendedAt).isEqualTo(times.lateStart)
+
+        // 일괄 변경도 대상 하나가 기존 기록을 지우면 아무것도 바꾸지 않는다.
+        val present = fixture.addAttendance(session, memberId = 4L, status = AttendanceStatus.PRESENT)
+        assertThatThrownBy {
+            fixture.attendanceCommandService.updateAttendanceStatusBulk(sessionId, AttendanceStatus.EARLY_LEAVE, listOf(MemberId(4L), MemberId(1L)))
+        }.matches { (it as BusinessException).getCode() == AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED }
+        assertThat(fixture.attendances.row(present).status).isEqualTo(AttendanceStatus.PRESENT)
+
+        update(1L, AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        update(2L, AttendanceStatus.LATE, correction = true)
+        update(3L, AttendanceStatus.EARLY_LEAVE, correction = true)
+        fixture.attendanceCommandService.updateAttendanceStatusBulk(sessionId, AttendanceStatus.EARLY_LEAVE, listOf(MemberId(4L)))
+        assertThat(listOf(late, early, both, present).map { fixture.attendances.row(it).status })
+            .containsExactly(
+                AttendanceStatus.LATE_AND_EARLY_LEAVE,
+                AttendanceStatus.LATE,
+                AttendanceStatus.EARLY_LEAVE,
+                AttendanceStatus.EARLY_LEAVE,
+            )
+        // 지각 기록에 같은 지각, 조퇴·결석 등 다른 상태로의 변경은 기존처럼 허용한다.
+        update(2L, AttendanceStatus.LATE)
+        update(2L, AttendanceStatus.ABSENT)
+    }
+
+    private fun update(
+        memberId: Long,
+        status: AttendanceStatus,
+        correction: Boolean = false,
+    ) = fixture.attendanceCommandService.updateAttendanceStatus(
+        AttendanceStatusUpdateCommand(sessionId, MemberId(memberId), status, correction),
+    )
 
     @Test
     fun `운영진 일괄 변경은 대상 모두의 인증 시각을 지우고 다른 멤버 기록은 두며 실패하면 아무것도 지우지 않는다`() {
