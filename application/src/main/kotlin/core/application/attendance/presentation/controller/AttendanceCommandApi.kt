@@ -387,13 +387,14 @@ interface AttendanceCommandApi {
                 content = [
                     Content(
                         mediaType = "application/json",
-                        schema = Schema(implementation = AbsenceReasonReviewRequest::class),
+                        schema = Schema(implementation = AbsenceReasonReviewV3Request::class),
                         examples = [
                             ExampleObject(
                                 name = "결석 사유 승인 요청 예시",
                                 value = """
                                     {
                                         "approved": true,
+                                        "expectedReviewVersion": "128:PENDING:2026-11-20T06:00:00Z",
                                         "expectedAttendanceStatus": "LATE"
                                     }
                                 """,
@@ -403,6 +404,7 @@ interface AttendanceCommandApi {
                                 value = """
                                     {
                                         "approved": true,
+                                        "expectedReviewVersion": "129:PENDING:2026-11-20T07:00:00Z",
                                         "reasonType": "FAMILY_WEDDING",
                                         "expectedAttendanceStatus": "EXCUSED_ABSENT"
                                     }
@@ -437,48 +439,10 @@ interface AttendanceCommandApi {
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "심사 결과. changed=false 면 이미 같은 결과라 아무것도 바꾸지 않았습니다.",
-                content = [
-                    Content(
-                        mediaType = "application/json",
-                        schema = Schema(ref = "#/components/schemas/CustomResponseAbsenceReasonReviewResponse"),
-                        examples = [
-                            ExampleObject(
-                                name = "지각 인정 승인 취소 후 재심사 후보",
-                                value = """
-                                    {
-                                        "status": "OK",
-                                        "message": "요청에 성공했습니다",
-                                        "code": "GLOBAL-200-01",
-                                        "data": {
-                                            "changed": true,
-                                            "status": "REJECTED",
-                                            "reasonType": "CODING_TEST_JOB",
-                                            "reviewOutcome": null,
-                                            "reviewVersion": "123:REJECTED:2026-11-28T06:00:00Z",
-                                            "lateAllowance": { "used": 1, "limit": 2 },
-                                            "freedLateAllowance": 1,
-                                            "reReviewCandidates": [
-                                                {
-                                                    "sessionId": 15,
-                                                    "week": 6,
-                                                    "memberId": 34,
-                                                    "memberName": "홍길동",
-                                                    "contents": "회사 출장·워크숍",
-                                                    "reasonType": "BUSINESS_TRIP",
-                                                    "reviewOutcome": "LIMIT_EXCEEDED_ABSENT",
-                                                    "attendanceStatus": "ABSENT",
-                                                    "approvedAt": "2026-11-21T15:00:00",
-                                                    "reviewVersion": "130:APPROVED:2026-11-21T06:00:00Z"
-                                                }
-                                            ]
-                                        }
-                                    }
-                                """,
-                            ),
-                        ],
-                    ),
-                ],
+                description =
+                    "심사 결과. changed=false 면 이미 같은 결과라 아무것도 바꾸지 않았습니다. " +
+                        "reReviewCandidates 가 비어 있으면 재심사 안내 없이 닫습니다.",
+                useReturnTypeSchema = true,
             ),
             ApiResponse(
                 responseCode = "404",
