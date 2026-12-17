@@ -45,6 +45,7 @@ class MdcLoggingFilter : OncePerRequestFilter() {
         /**
          * 이 필터는 인증보다 먼저 돌기 때문에 여기서는 채울 수 없다.
          * JwtAuthenticationFilter 가 인증에 성공한 뒤에 넣고, 정리는 바깥에 있는 이 필터가 맡는다.
+         * 값은 회원이면 m:{id}, 롤링페이퍼 외부인이면 e:{id} 이다.
          */
         const val MEMBER_ID = "memberId"
 
@@ -53,6 +54,9 @@ class MdcLoggingFilter : OncePerRequestFilter() {
 
         /** 로그인 사용자의 표시 이메일(없으면 signupEmail). 비로그인이면 비움. */
         const val USER_EMAIL = "userEmail"
+
+        /** [MEMBER_ID] 와 같은 값을 nginx 에 넘기는 응답 헤더. nginx 가 access.log 에 남기고 클라이언트에는 숨긴다. */
+        const val LOG_SUBJECT_HEADER = "X-Log-Subject"
 
         private const val REQUEST_ID_LENGTH = 8
         private val KEYS = listOf(REQUEST_ID, HTTP_METHOD, REQUEST_URI, CLIENT_IP, MEMBER_ID, USER_ID, USER_EMAIL)

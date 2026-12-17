@@ -97,7 +97,9 @@ class JwtAuthenticationFilter(
             SecurityContextHolder.getContext().authentication = authentication
             // 알림은 AsyncAppender 의 워커 스레드에서 조립되어 SecurityContext 를 볼 수 없다.
             // MDC 는 로그 이벤트에 스냅샷으로 실려 넘어가므로, 인증 직후 여기서 넣어둔다. 정리는 MdcLoggingFilter 가 한다.
-            putAuthenticatedMdc(authentication.name, resolvedSubject.type)
+            val subjectLabel = toLogSubject(resolvedSubject)
+            response.setHeader(MdcLoggingFilter.LOG_SUBJECT_HEADER, subjectLabel)
+            putAuthenticatedMdc(subjectLabel, resolvedSubject)
         } else if (authorizationHeader != null &&
             authorizationHeader.isNotEmpty() &&
             !authorizationHeader.startsWith(TOKEN_PREFIX)
@@ -159,15 +161,21 @@ class JwtAuthenticationFilter(
         return if (externalMember.deletedAt == null) externalMemberId else null
     }
 
+    /** 회원과 외부인은 id 시퀀스가 따로라 값이 겹칠 수 있다. 로그에서 같은 사람으로 보이지 않게 종류를 붙인다. */
+    private fun toLogSubject(subject: ResolvedSubject): String =
+        when (subject.type) {
+            SubjectType.MEMBER -> "m:${subject.id}"
+            SubjectType.EXTERNAL_MEMBER -> "e:${subject.id}"
+        }
+
     private fun putAuthenticatedMdc(
-        subjectIdValue: String,
-        subjectType: SubjectType,
+        subjectLabel: String,
+        subject: ResolvedSubject,
     ) {
-        MDC.put(MdcLoggingFilter.MEMBER_ID, subjectIdValue)
-        MDC.put(MdcLoggingFilter.USER_ID, subjectIdValue)
-        if (subjectType != SubjectType.MEMBER) return
-        val memberId = subjectIdValue.toLongOrNull() ?: return
-        val member = runCatching { members.findById(MemberId(memberId)) }.getOrNull()
+        MDC.put(MdcLoggingFilter.MEMBER_ID, subjectLabel)
+        MDC.put(MdcLoggingFilter.USER_ID, subjectLabel)
+        if (subject.type != SubjectType.MEMBER) return
+        val member = runCatching { members.findById(MemberId(subject.id)) }.getOrNull()
         val email = member?.email?.takeIf { it.isNotBlank() } ?: member?.signupEmail?.takeIf { it.isNotBlank() }
         if (!email.isNullOrBlank()) {
             MDC.put(MdcLoggingFilter.USER_EMAIL, email)
