@@ -52,6 +52,7 @@ import org.jooq.dsl.tables.references.ROLES
 import org.jooq.dsl.tables.references.SENT_ANNOUNCEMENT_NOTIFICATIONS
 import org.jooq.dsl.tables.references.SESSION_FEEDBACKS
 import org.jooq.dsl.tables.references.SESSION_FEEDBACK_ASPECTS
+import org.jooq.dsl.tables.references.SOCIAL_BADGES
 import org.jooq.dsl.tables.references.TEAMS
 import org.jooq.impl.DSL
 import org.jooq.impl.DSL.exists
@@ -670,6 +671,8 @@ class MemberRepository(
     override fun hardDeleteById(memberId: MemberId): List<String> {
         val value = memberId.value
         // Badge memberships are reconciled after all business writes by MemberBadgeTransactionTracker.
+        dsl.deleteFrom(SOCIAL_BADGES)
+            .where(SOCIAL_BADGES.MEMBER_ID.eq(value)).execute()
         dsl.deleteFrom(DSL.table("session_feedback_push_receipts"))
             .where(DSL.field("member_id", Long::class.java).eq(value)).execute()
 

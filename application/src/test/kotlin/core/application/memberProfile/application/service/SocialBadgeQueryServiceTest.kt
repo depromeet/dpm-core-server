@@ -1,0 +1,60 @@
+package core.application.memberProfile.application.service
+
+import core.application.support.FakeSocialBadgePersistencePort
+import core.domain.member.vo.MemberId
+import core.domain.memberProfile.socialBadge.aggregate.SocialBadge
+import core.domain.memberProfile.socialBadge.enums.SocialBadgeType
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+class SocialBadgeQueryServiceTest {
+    private lateinit var port: FakeSocialBadgePersistencePort
+    private lateinit var service: SocialBadgeQueryService
+    private val memberId = MemberId(1L)
+
+    @BeforeEach
+    fun setUp() {
+        port = FakeSocialBadgePersistencePort()
+        service = SocialBadgeQueryService(port)
+    }
+
+    @Test
+    fun `소셜뱃지를 enum 선언 순서로 정렬해서 반환한다`() {
+        // enum 선언 순서: GITHUB, LINKEDIN, BEHANCE, BLOG, NOTION
+        // 역순으로 삽입
+        port.replaceAll(
+            memberId,
+            listOf(
+                SocialBadge.create(memberId, SocialBadgeType.NOTION, "https://notion.so/x"),
+                SocialBadge.create(memberId, SocialBadgeType.BLOG, "https://blog.example.com"),
+                SocialBadge.create(memberId, SocialBadgeType.GITHUB, "https://github.com/x"),
+            ),
+        )
+
+        val result = service.getMySocialBadges(memberId)
+
+        assertThat(result.badges.map { it.type })
+            .containsExactly(SocialBadgeType.GITHUB, SocialBadgeType.BLOG, SocialBadgeType.NOTION)
+    }
+
+    @Test
+    fun `소셜뱃지가 없는 멤버 조회 시 빈 리스트를 반환한다`() {
+        val result = service.getMySocialBadges(memberId)
+
+        assertThat(result.badges).isEmpty()
+    }
+
+    @Test
+    fun `다른 멤버의 뱃지는 조회되지 않는다`() {
+        val otherMemberId = MemberId(2L)
+        port.replaceAll(
+            otherMemberId,
+            listOf(SocialBadge.create(otherMemberId, SocialBadgeType.GITHUB, "https://github.com/other")),
+        )
+
+        val result = service.getMySocialBadges(memberId)
+
+        assertThat(result.badges).isEmpty()
+    }
+}
