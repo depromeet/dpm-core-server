@@ -9,11 +9,16 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 @Schema(description = "결석 사유서 검토(승인/반려/재심사) 요청")
 data class AbsenceReasonReviewV3Request(
-    @Schema(description = "승인 여부 (true: 승인, false: 반려)", example = "true")
+    @field:Schema(
+        description = "승인 여부 (true: 승인, false: 반려)",
+        example = "true",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
     @param:JsonProperty(required = true)
     @param:JsonSetter(nulls = Nulls.FAIL)
     val approved: Boolean,
-    @Schema(
+    @field:Schema(
+        requiredMode = Schema.RequiredMode.REQUIRED,
         description =
             "운영진이 확인한 사유서의 reviewVersion(사유서 목록 또는 재심사 후보 응답). 최초 심사에도 필수이며, " +
                 "확인한 뒤 제출자가 내용·증빙을 바꿨거나 다른 운영진이 먼저 심사했으면 ATTENDANCE-409-05 로 거절한다",
