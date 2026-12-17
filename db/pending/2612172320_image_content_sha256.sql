@@ -7,6 +7,7 @@
 -- 선행: 없음
 -- 후행: 없음. 기존 행은 NULL 로 둔다(저장소 원본을 다시 읽는 일괄 보정은 하지 않음).
 --       NULL 해시 이미지는 내용 중복 판정에서 제외되고 id·소유자·다른 사유서 연결 검사만 받는다.
+--       배포 시점에 구버전 앱이 이미 복사 단계로 넘긴 업로드도 해시 없이(NULL) 완료된다.
 -- 검증: 파일 하단 VERIFY 섹션
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포. NULL 허용 컬럼 추가라 구버전 앱도 그대로 동작한다.
 --       롤백 시 앱만 되돌리면 되며 컬럼 삭제는 필요 없다.
@@ -82,6 +83,7 @@ SELECT
 -- WHERE COALESCE(r.updated_at, r.created_at) >= @rollback_started_at
 --   AND ri.absence_reason_image_id IS NULL;
 -- 기대값: 0행. 있으면 승인 전에 운영진이 증빙을 요청하거나 반려한다.
+-- 증빙 필수화 전에 제출돼 롤백 기간에 심사만 된 사유서도 updated_at 이 바뀌어 함께 나올 수 있다(status 로 구분).
 --
 -- [2] 한 사유서에 같은 내용(해시)의 이미지가 두 장 이상 붙은 경우
 -- SELECT ri.absence_reason_id, i.content_sha256, COUNT(*) AS duplicated
@@ -90,7 +92,8 @@ SELECT
 -- WHERE i.content_sha256 IS NOT NULL
 -- GROUP BY ri.absence_reason_id, i.content_sha256
 -- HAVING COUNT(*) > 1;
--- 기대값: 0행. 있으면 디퍼가 수정할 때 중복이 거절되므로 운영진이 확인 후 안내한다.
+-- 기대값: 0행. 있으면 디퍼가 같은 첨부 목록(imageIds)으로 수정할 때 중복으로 거절되므로(imageIds 생략은 통과)
+-- 운영진이 확인 후 안내한다.
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.
