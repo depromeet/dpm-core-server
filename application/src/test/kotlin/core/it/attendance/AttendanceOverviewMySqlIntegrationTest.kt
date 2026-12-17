@@ -460,6 +460,9 @@ class AttendanceOverviewMySqlIntegrationTest {
         listOf(late, present).forEach { joinCohort(it, cohort) }
         addAttendance(session, late, AttendanceStatus.LATE, attendedAt)
         addAttendance(session, present, AttendanceStatus.PRESENT, attendedAt)
+        // 같은 상태를 다시 보내도(일괄 확정 등) 인증 시각을 지우지 않아 나중에 조퇴를 합칠 때 그대로 보인다.
+        attendanceCommandService.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, MemberId(late), AttendanceStatus.LATE))
+        assertThat(attendedAtInDb(session, late)).isNotNull()
 
         // 정정 없이 지각에 조퇴만 덮어쓰면 거절하고 기록을 그대로 둔다.
         assertThatThrownBy {

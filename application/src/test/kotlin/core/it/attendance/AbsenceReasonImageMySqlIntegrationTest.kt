@@ -657,13 +657,46 @@ class AbsenceReasonImageMySqlIntegrationTest {
         }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
             .hasMessage("이미 승인된 사유서가 있어요. 사유서 심사에서 출석을 정정해 주세요.")
         assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
-        // 조퇴가 포함된 상태도 승인 결과(지각)와 달라 사유서 심사에서 정정한다.
-        listOf(AttendanceStatus.EARLY_LEAVE, AttendanceStatus.LATE_AND_EARLY_LEAVE).forEach { status ->
-            assertThatThrownBy {
-                attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, member, status, correction = true))
-            }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
-        }
+        // 조퇴만 남기면 승인한 지각이 사라지므로 정정이어도 사유서 심사에서 바꾼다.
+        assertThatThrownBy {
+            attendanceCommand.updateAttendanceStatus(
+                AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.EARLY_LEAVE, correction = true),
+            )
+        }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
         assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+        // 승인된 지각에 실제 조퇴를 더하면 지각을 지키므로 지각+조퇴로 기록할 수 있다.
+        attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.LATE_AND_EARLY_LEAVE))
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        // 같은 결정을 다시 보내도 조퇴를 지운 지각으로 되돌리지 않는다.
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(session.id!!, member, true, reviewVersion(session, member)),
+        )
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        // 조퇴를 잘못 입력했으면 정정으로 승인 결과(지각)만 남긴다.
+        attendanceCommand.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.LATE, correction = true),
+        )
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
+    fun `조퇴가 기록된 세션의 지각 인정 승인은 조퇴를 지우지 않고 지각+조퇴로 합친다`() {
+        val member = newRealMember()
+        val (earlyLeave, lateAndEarly) = cohortSessions(2)
+        absent(earlyLeave, member)
+        absent(lateAndEarly, member)
+        attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(earlyLeave.id!!, member, AttendanceStatus.EARLY_LEAVE))
+        attendanceCommand.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(lateAndEarly.id!!, member, AttendanceStatus.LATE_AND_EARLY_LEAVE),
+        )
+        listOf(earlyLeave, lateAndEarly).forEach { submitWithEvidence(it, member, BUSINESS_TRIP) }
+
+        listOf(earlyLeave, lateAndEarly).forEach {
+            assertThat(approve(it, member).reviewOutcome).isEqualTo(AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+            assertThat(attendanceStatus(it, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        }
+        // 지각 인정 한도는 출석 표기와 상관없이 승인 2건으로 센다.
+        assertThat(item(earlyLeave, member).lateAllowance).isEqualTo(LateAllowanceUsage(2, 2))
     }
 
     @Test

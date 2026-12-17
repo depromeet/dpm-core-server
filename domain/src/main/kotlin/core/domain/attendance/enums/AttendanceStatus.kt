@@ -33,6 +33,17 @@ enum class AttendanceStatus {
     fun dropsLateOrEarlyLeaveBy(target: AttendanceStatus): Boolean =
         (target == EARLY_LEAVE && includesLate) || (target == LATE && includesEarlyLeave)
 
+    /**
+     * 승인된 사유서가 반영한 출석이 이 상태일 때 [actual]이 그 결과와 맞는지.
+     * 지각 인정 승인에 조퇴가 더해진 [LATE_AND_EARLY_LEAVE]도 지각을 지키므로 맞는 것으로 본다.
+     */
+    fun acceptsAsApproved(actual: AttendanceStatus): Boolean =
+        actual == this || (this == LATE && actual == LATE_AND_EARLY_LEAVE)
+
+    /** 승인 결과(이 상태)를 반영할 때 [current]의 조퇴를 지키는 출석. 지각 인정에 조퇴가 있으면 [LATE_AND_EARLY_LEAVE]로 합친다. */
+    fun keepingEarlyLeaveOf(current: AttendanceStatus?): AttendanceStatus =
+        if (this == LATE && current?.includesEarlyLeave == true) LATE_AND_EARLY_LEAVE else this
+
     companion object {
         /** 운영진이 조퇴를 기록할 때 출석 인증 시각을 지우지 않는 상태 */
         val EARLY_LEAVE_STATUSES: Set<AttendanceStatus> = setOf(EARLY_LEAVE, LATE_AND_EARLY_LEAVE)

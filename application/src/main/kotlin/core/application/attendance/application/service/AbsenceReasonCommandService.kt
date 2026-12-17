@@ -249,10 +249,12 @@ class AbsenceReasonCommandService(
         if (expected != null && expected != outcome.attendanceStatus) {
             throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED)
         }
+        // 지각 인정에 이미 기록된 조퇴가 있으면 지각+조퇴로 합쳐 조퇴 기록을 지킨다.
+        val approvedAttendance = outcome.attendanceStatus.keepingEarlyLeaveOf(currentAttendance)
         if (wasApproved &&
             absenceReason.reasonType == type &&
             absenceReason.reviewOutcome == outcome &&
-            currentAttendance == outcome.attendanceStatus
+            currentAttendance == approvedAttendance
         ) {
             return result(cohortId, absenceReason, changed = false)
         }
@@ -260,11 +262,11 @@ class AbsenceReasonCommandService(
         val freesLateAllowance = absenceReason.usesLateAllowance && outcome != AbsenceReasonReviewOutcome.LATE_ALLOWANCE
         // 제출자에게 알릴지는 승인 전에 반영돼 있던 출석과 비교한다.
         val previousAttendance = if (wasApproved) currentAttendance else null
-        attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, outcome.attendanceStatus)
+        attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, approvedAttendance)
         absenceReason.approve(type, outcome, clock.instant())
         absenceReasonPersistencePort.save(absenceReason)
         // 유형만 바뀌고 제출자가 보는 출석 결과가 같으면 알리지 않는다.
-        if (previousAttendance != outcome.attendanceStatus) {
+        if (previousAttendance != approvedAttendance) {
             eventPublisher.publishEvent(
                 AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, outcome),
             )

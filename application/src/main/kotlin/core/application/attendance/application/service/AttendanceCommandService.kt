@@ -156,6 +156,7 @@ class AttendanceCommandService(
 
     /**
      * 세션 쓰기 잠금 아래에서 검사한다. 대상 중 승인된 사유서가 반영한 출석과 다른 상태로 바꾸는 요청이 있으면 전체를 거절한다.
+     * 지각 인정으로 승인된 세션에 조퇴를 더한 지각+조퇴는 지각을 지키므로 허용한다.
      * 승인 결과가 없는 규정 도입 전 승인은 인정결석으로 본다. 정정은 사유서 심사에서 출석과 함께 한다.
      */
     private fun ensureCompatibleWithApprovedReason(
@@ -165,7 +166,7 @@ class AttendanceCommandService(
     ) {
         val conflicts =
             absenceReasonPersistencePort.findApproved(sessionId.value, memberIds).any { reason ->
-                (reason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT) != status
+                !(reason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT).acceptsAsApproved(status)
             }
         if (conflicts) throw BusinessException(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT)
     }
@@ -181,10 +182,14 @@ class AttendanceCommandService(
     ) {
         if (status != AttendanceStatus.LATE && status != AttendanceStatus.EARLY_LEAVE) return
         val targets = memberIds.toSet()
+        // 조회·집계처럼 회원별로 살아 있는 가장 최근 기록(attendance_id 최대)만 본다.
         val drops =
-            attendancePersistencePort.findAllBySessionId(sessionId.value).any {
-                it.memberId.value in targets && it.status.dropsLateOrEarlyLeaveBy(status)
-            }
+            attendancePersistencePort
+                .findAllBySessionId(sessionId.value)
+                .filter { it.memberId.value in targets }
+                .groupBy { it.memberId }
+                .values
+                .any { rows -> rows.maxBy { it.id?.value ?: Long.MIN_VALUE }.status.dropsLateOrEarlyLeaveBy(status) }
         if (drops) throw BusinessException(AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED)
     }
 

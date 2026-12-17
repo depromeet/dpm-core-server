@@ -17,6 +17,7 @@ import core.application.session.presentation.response.SessionWeeksResponse
 import core.application.sessionFeedback.presentation.response.SessionFeedbackSettingsResponse
 import core.application.sessionFeedback.presentation.response.SessionListFeedbackResponse
 import core.domain.attendance.aggregate.Attendance
+import core.domain.attendance.enums.AttendanceStatus
 import core.domain.session.aggregate.Session
 import core.domain.session.port.inbound.command.SessionAttendancePolicyCommand
 import core.domain.session.port.inbound.command.SessionCreateCommand
@@ -120,8 +121,13 @@ object SessionMapper {
                 lateParticipationDeadline = instantToLocalDateTime(lateParticipationDeadline()),
                 canRegisterLateParticipation =
                     canRecordAttendance && isLateParticipationOpenAt(now) && attendance.canRecordAttendance(),
-                // 운영진이 바꾼 기록(updatedAt 있음)은 인증 시각이 남은 예전 기록도 attendedAt 을 null 로 준다
-                attendedAt = if (attendance.updatedAt != null) null else instantToLocalDateTime(attendance.attendedAt),
+                // 운영진이 바꾼 기록(updatedAt 있음)은 인증 시각이 남은 예전 기록도 attendedAt 을 null 로 준다(조퇴·지각+조퇴 제외)
+                attendedAt =
+                    if (attendance.updatedAt != null && attendance.status !in AttendanceStatus.EARLY_LEAVE_STATUSES) {
+                        null
+                    } else {
+                        instantToLocalDateTime(attendance.attendedAt)
+                    },
                 canRecordAttendance = canRecordAttendance,
             )
         }

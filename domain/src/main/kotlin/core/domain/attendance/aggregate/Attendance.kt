@@ -96,8 +96,9 @@ class Attendance(
         newStatus: AttendanceStatus,
         updatedAt: Instant = Instant.now(),
     ) {
+        val keepsAttendedAt = newStatus in AttendanceStatus.EARLY_LEAVE_STATUSES || newStatus == status
+        this.attendedAt = attendedAt.takeIf { keepsAttendedAt }
         this.status = newStatus
-        this.attendedAt = attendedAt.takeIf { newStatus in AttendanceStatus.EARLY_LEAVE_STATUSES }
         this.lateParticipatedAt = null
         this.updatedAt = updatedAt
         this.autoAbsentAt = null

@@ -123,7 +123,7 @@ interface AttendanceCommandApi {
                 "v2(PATCH /v2/sessions/{sessionId}/attendances/{memberId})로 옮겨 주세요. v1은 정정(correction) 없이 처리합니다. " +
                 "attendanceStatus 는 $ATTENDANCE_STATUS_VALUES 중 하나이며 " +
                 "그 밖의 값은 400(GLOBAL-400-01)입니다. " +
-                "수정 시 기존 출석 인증 시각을 지우고 명단에서 isManuallyUpdated로 표시합니다. " +
+                "수정 시 기존 출석 인증 시각을 지우고(조퇴·지각+조퇴는 남김) 명단에서 isManuallyUpdated로 표시합니다. " +
                 "승인된 사유서가 있으면 승인 결과가 반영한 출석(인정결석·지각·한도 초과 결석)과 같은 상태만 허용하고, " +
                 "다른 상태는 사유서 심사에서 정정하세요(ATTENDANCE-409-04).",
         requestBody =
@@ -157,7 +157,7 @@ interface AttendanceCommandApi {
             ),
             ApiResponse(
                 responseCode = "409",
-                description = APPROVED_REASON_CONFLICT_DESCRIPTION,
+                description = "$APPROVED_REASON_CONFLICT_DESCRIPTION\n\n$V1_LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -262,7 +262,7 @@ interface AttendanceCommandApi {
             ),
             ApiResponse(
                 responseCode = "409",
-                description = APPROVED_REASON_CONFLICT_DESCRIPTION,
+                description = "$APPROVED_REASON_CONFLICT_DESCRIPTION\n\n$V1_LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -670,7 +670,12 @@ private const val LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION =
     "ATTENDANCE-409-08 정정(correction) 없이 지각 기록을 EARLY_LEAVE 로, 조퇴 기록을 LATE 로 덮어쓰려 함. " +
         "지각과 조퇴가 함께 있으면 LATE_AND_EARLY_LEAVE 로 보내고, 오입력 정정이면 correction=true 로 다시 보냅니다."
 
+private const val V1_LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION =
+    "ATTENDANCE-409-08 지각 기록을 EARLY_LEAVE 로, 조퇴 기록을 LATE 로 덮어쓰려 함. " +
+        "v1은 정정(correction)을 받지 않으므로 LATE_AND_EARLY_LEAVE 로 합치거나, 오입력 정정은 v2에서 correction=true 로 보냅니다."
+
 private const val APPROVED_REASON_CONFLICT_DESCRIPTION =
     "ATTENDANCE-409-04 승인된 사유서가 반영한 출석(인정결석·지각·한도 초과 결석)과 다른 상태로 바꾸려 함. " +
-        "같은 상태로의 갱신은 허용합니다. 운영진 화면은 응답 메시지를 그대로 보여주고 " +
+        "같은 상태로의 갱신과, 지각 인정으로 승인된 세션에 조퇴를 더한 LATE_AND_EARLY_LEAVE 는 허용합니다. " +
+        "조퇴가 기록된 세션을 지각 인정으로 승인하면 출석은 LATE_AND_EARLY_LEAVE 가 됩니다. 운영진 화면은 응답 메시지를 그대로 보여주고 " +
         "해당 세션의 사유서 심사 화면으로 안내하세요. 정정은 사유서 심사(승인 취소 시 finalAttendanceStatus)에서 합니다."

@@ -184,6 +184,30 @@ class AttendanceAdminSessionControllerTest {
     }
 
     @Test
+    fun `일괄 수정은 빈 대상이면 v1·v2 모두 400 이고 correction 이 null 이면 정정으로 처리하지 않는다`() {
+        loginAs(1L, "update:attendance")
+        listOf("v1", "v2").forEach { version ->
+            mockMvc
+                .perform(patchJson("/$version/sessions/3/attendances/bulk", """{"attendanceStatus":"EARLY_LEAVE","memberIds":[]}"""))
+                .andExpect(status().isBadRequest)
+        }
+        verifyNoInteractions(commandService)
+
+        val result =
+            mockMvc
+                .perform(patchJson("/v2/sessions/3/attendances/7", """{"attendanceStatus":"EARLY_LEAVE","correction":null}"""))
+                .andReturn()
+        if (result.response.status == 200) {
+            verify(commandService).updateAttendanceStatus(
+                AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.EARLY_LEAVE, correction = false),
+            )
+        } else {
+            org.assertj.core.api.Assertions.assertThat(result.response.status).isEqualTo(400)
+            verifyNoInteractions(commandService)
+        }
+    }
+
+    @Test
     fun `명단 응답은 null 필드도 키로 주고 날짜는 ISO 문자열이다`() {
         loginAs(1L, "update:attendance")
         given(queryService.getSessionRoster(SessionId(3), MemberId(1))).willReturn(

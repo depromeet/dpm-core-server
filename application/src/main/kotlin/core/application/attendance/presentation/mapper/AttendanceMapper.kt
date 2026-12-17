@@ -43,7 +43,7 @@ object AttendanceMapper {
             attendedAt = instantToLocalDateTime(attendedAt),
         )
 
-    /** 운영진이 바꾼 기록(updatedAt 있음)은 attendedAt 을 null 로 준다. 운영진 변경이 인증 시각을 지우기 전의 기록도 같다. */
+    /** 운영진이 바꾼 기록(updatedAt 있음)은 attendedAt 을 null 로 준다(조퇴·지각+조퇴 제외). 운영진 변경이 인증 시각을 지우기 전의 기록도 같다. */
     fun toSessionRosterResponse(
         members: List<SessionRosterQueryModel>,
         myTeamNumber: Int?,
