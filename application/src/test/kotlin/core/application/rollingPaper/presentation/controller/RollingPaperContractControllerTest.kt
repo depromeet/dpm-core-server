@@ -284,6 +284,7 @@ class RollingPaperContractControllerTest {
             "v2 보낸 응답에 pendingRollingPapers 필드 없음",
         )
         assertTrue(schemas.path("PendingRollingPaperItem").path("properties").has("recipientName"), "대기 중 항목에 recipientName 없음")
+        assertTrue(schemas.path("PendingRollingPaperItem").path("properties").has("createdAt"), "대기 중 항목에 createdAt(정렬 기준) 없음")
         val receivedItem = schemas.path("MyReceivedRollingPaperV2Item").path("properties")
         assertTrue(receivedItem.has("fromGift"), "v2 받은 항목에 fromGift 필드 없음")
         assertTrue(receivedItem.has("hasReplied"), "v2 받은 항목에 hasReplied 필드 없음")
