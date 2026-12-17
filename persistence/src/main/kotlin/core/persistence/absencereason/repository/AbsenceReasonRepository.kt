@@ -26,18 +26,39 @@ class AbsenceReasonRepository(
             .findAllBySessionId(sessionId)
             .map { it.toDomain() }
 
-    override fun existsApproved(
+    override fun findApproved(
         sessionId: Long,
         memberIds: Collection<Long>,
-    ): Boolean =
-        absenceReasonJpaRepository.existsBySessionIdAndMemberIdInAndStatus(
-            sessionId,
-            memberIds,
-            AbsenceReasonStatus.APPROVED.name,
-        )
+    ): List<AbsenceReason> {
+        if (memberIds.isEmpty()) return emptyList()
+        return absenceReasonJpaRepository
+            .findAllBySessionIdAndMemberIdInAndStatus(sessionId, memberIds, AbsenceReasonStatus.APPROVED.name)
+            .map { it.toDomain() }
+    }
+
+    override fun countLateAllowanceUsage(
+        cohortId: Long,
+        memberIds: Collection<Long>,
+        excludeAbsenceReasonId: Long?,
+    ): Map<Long, Int> {
+        if (memberIds.isEmpty()) return emptyMap()
+        return absenceReasonJpaRepository
+            .countLateAllowanceUsage(cohortId, memberIds.distinct(), excludeAbsenceReasonId ?: NO_ID)
+            .associate { (it[0] as Number).toLong() to (it[1] as Number).toInt() }
+    }
+
+    override fun findLimitExceeded(
+        cohortId: Long,
+        memberId: Long,
+    ): List<AbsenceReason> = absenceReasonJpaRepository.findLimitExceeded(cohortId, memberId).map { it.toDomain() }
 
     override fun delete(absenceReason: AbsenceReason) {
         val id = absenceReason.id?.value ?: return
         absenceReasonJpaRepository.deleteById(id)
+    }
+
+    private companion object {
+        /** 제외할 사유서가 없을 때 쓰는 존재하지 않는 id */
+        const val NO_ID = 0L
     }
 }

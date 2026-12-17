@@ -1,7 +1,9 @@
 package core.entity.absencereason
 
 import core.domain.absencereason.aggregate.AbsenceReason
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.absencereason.enums.AbsenceReasonStatus
+import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.vo.AbsenceReasonId
 import core.domain.member.vo.MemberId
 import core.domain.session.vo.SessionId
@@ -10,11 +12,15 @@ import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
+import jakarta.persistence.Index
 import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "absence_reasons")
+@Table(
+    name = "absence_reasons",
+    indexes = [Index(name = "idx_absence_reasons_member_status", columnList = "member_id, status")],
+)
 class AbsenceReasonEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,6 +38,12 @@ class AbsenceReasonEntity(
     val createdAt: Instant? = null,
     @Column(name = "updated_at", nullable = true)
     val updatedAt: Instant? = null,
+    @Column(name = "reason_type", length = 50)
+    val reasonType: String? = null,
+    @Column(name = "review_outcome", length = 50)
+    val reviewOutcome: String? = null,
+    @Column(name = "approved_at")
+    val approvedAt: Instant? = null,
 ) {
     fun toDomain(): AbsenceReason =
         AbsenceReason(
@@ -42,6 +54,9 @@ class AbsenceReasonEntity(
             status = AbsenceReasonStatus.valueOf(this.status),
             createdAt = this.createdAt,
             updatedAt = this.updatedAt,
+            reasonType = this.reasonType?.let(AbsenceReasonType::valueOf),
+            reviewOutcome = this.reviewOutcome?.let(AbsenceReasonReviewOutcome::valueOf),
+            approvedAt = this.approvedAt,
         )
 
     companion object {
@@ -54,6 +69,9 @@ class AbsenceReasonEntity(
                 status = domainModel.status.name,
                 createdAt = domainModel.createdAt,
                 updatedAt = domainModel.updatedAt,
+                reasonType = domainModel.reasonType?.name,
+                reviewOutcome = domainModel.reviewOutcome?.name,
+                approvedAt = domainModel.approvedAt,
             )
     }
 }
