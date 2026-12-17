@@ -764,6 +764,52 @@ class AbsenceReasonImageMySqlIntegrationTest {
             .matches { it.hasCode(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION) }
     }
 
+    @Test
+    fun `이전 버전 심사는 버전이 있어도 같은 승인을 다시 계산하지 않는다`() {
+        val member = newRealMember()
+        val (w1, w2, w3) = cohortSessions(3)
+        attendancePort.save(Attendance(sessionId = w1.id!!, memberId = member, status = AttendanceStatus.EXCUSED_ABSENT))
+        insertLegacyReason(w1, member, CODING_TEST, "APPROVED")
+
+        val v2 =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member), allowReReview = false),
+            )
+        assertThat(v2.changed).isFalse()
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+        assertThat(item(w1, member).reviewOutcome).isNull()
+        listOf(w2, w3).forEach { absent(it, member) }
+    }
+
+    @Test
+    fun `승인 결과와 실제 출석이 어긋나 있으면 같은 유형 재심사로 출석을 결과에 맞춘다`() {
+        val member = newRealMember()
+        val session = cohortSessions(1).single()
+        absent(session, member)
+        submitWithEvidence(session, member, CODING_TEST)
+        approve(session, member)
+        // 앱 롤백 중 이전 버전이 출석만 인정결석으로 바꾼 상황
+        jdbcTemplate.update(
+            "update attendances set status = 'EXCUSED_ABSENT' where session_id = ? and member_id = ?",
+            session.id!!.value,
+            member.value,
+        )
+        val before = events.reviews.count { it.memberId == member }
+
+        val repaired =
+            commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(session.id!!, member, true, reviewVersion(session, member)))
+
+        assertThat(repaired.changed).isTrue()
+        assertThat(repaired.reviewOutcome).isEqualTo(AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+        assertThat(events.reviews.filter { it.memberId == member }.drop(before).map { it.outcome })
+            .containsExactly(AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+        // 맞춘 뒤 같은 재심사는 바꾸지 않는다.
+        assertThat(
+            commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(session.id!!, member, true, reviewVersion(session, member))).changed,
+        ).isFalse()
+    }
+
     private fun approve(
         session: Session,
         member: MemberId,

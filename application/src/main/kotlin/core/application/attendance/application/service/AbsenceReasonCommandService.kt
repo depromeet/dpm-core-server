@@ -209,7 +209,8 @@ class AbsenceReasonCommandService(
 
     /**
      * 승인 또는 승인 결과 재심사. 이미 승인된 사유서는 reviewVersion 을 받은 재심사에서만 결과를 다시 계산하고,
-     * 결과(유형·출석)가 같으면 아무것도 바꾸지 않는다. 버전 없는 같은 결정은 이전처럼 무시한다.
+     * 결과(유형·출석)가 같고 실제 출석도 그 결과와 같으면 아무것도 바꾸지 않는다. 버전 없는 같은 결정과
+     * 이전 버전 API 의 같은 결정은 이전처럼 무시한다.
      */
     private fun approve(
         session: Session,
@@ -221,7 +222,7 @@ class AbsenceReasonCommandService(
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
         val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
-        if (wasApproved && command.expectedReviewVersion == null) {
+        if (wasApproved && (command.expectedReviewVersion == null || !command.allowReReview)) {
             return result(
                 cohortId,
                 absenceReason,
@@ -239,14 +240,20 @@ class AbsenceReasonCommandService(
         if (expected != null && expected != outcome.attendanceStatus) {
             throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED)
         }
-        if (wasApproved && absenceReason.reasonType == type && absenceReason.reviewOutcome == outcome) {
+        // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
+        val currentAttendance =
+            attendancePersistencePort.findAttendanceBy(session.id!!.value, command.memberId.value)?.status
+        if (wasApproved &&
+            absenceReason.reasonType == type &&
+            absenceReason.reviewOutcome == outcome &&
+            currentAttendance == outcome.attendanceStatus
+        ) {
             return result(cohortId, absenceReason, changed = false)
         }
 
         val freesLateAllowance = absenceReason.usesLateAllowance && outcome != AbsenceReasonReviewOutcome.LATE_ALLOWANCE
-        // 규정 도입 전 승인(결과 없음)은 인정결석으로 반영돼 있다.
-        val previousAttendance =
-            if (wasApproved) absenceReason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT else null
+        // 제출자에게 알릴지는 승인 전에 반영돼 있던 출석과 비교한다.
+        val previousAttendance = if (wasApproved) currentAttendance else null
         attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, outcome.attendanceStatus)
         absenceReason.approve(type, outcome, clock.instant())
         absenceReasonPersistencePort.save(absenceReason)

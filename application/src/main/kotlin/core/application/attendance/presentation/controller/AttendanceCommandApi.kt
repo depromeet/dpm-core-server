@@ -1,6 +1,7 @@
 package core.application.attendance.presentation.controller
 
 import core.application.attendance.presentation.request.AbsenceReasonReviewRequest
+import core.application.attendance.presentation.request.AbsenceReasonReviewV3Request
 import core.application.attendance.presentation.request.AbsenceReportCreateRequest
 import core.application.attendance.presentation.request.AbsenceReportUpdateRequest
 import core.application.attendance.presentation.request.AttendanceRecordRequest
@@ -364,7 +365,7 @@ interface AttendanceCommandApi {
                 "코딩 테스트·취업 활동과 회사 출장·워크숍은 같은 기수에서 운영진 승인 완료 순서로 합산 2회까지 지각(LATE), " +
                 "이후는 결석(ABSENT, 한도 초과)입니다. 반려·인정결석·한도 초과·일반 지각은 사용 횟수에 넣지 않습니다. " +
                 "최초 반려 시 기존 출석 상태를 유지합니다. " +
-                "이미 심사한 사유서를 정정할 때는 사유서 조회 응답의 reviewVersion을 expectedReviewVersion에 넣으세요. " +
+                "최초 심사와 정정 모두 사유서 조회 응답의 reviewVersion을 expectedReviewVersion에 넣으세요(필수). " +
                 "승인된 사유서에 버전과 함께 승인을 다시 요청하면 결과를 다시 계산하고, 같으면 아무것도 바꾸지 않습니다(changed=false). " +
                 "지각 인정 승인을 반려로 정정해 한도가 비면 응답 reReviewCandidates 에 한도 초과 결석 사유서를 승인 순서로 돌려줍니다. " +
                 "후보는 자동으로 바뀌지 않으며, 후보의 sessionId·memberId 경로에 후보 reviewVersion 으로 승인을 다시 요청할 때만 바뀝니다. " +
@@ -437,10 +438,10 @@ interface AttendanceCommandApi {
             ApiResponse(
                 responseCode = "200",
                 description = "심사 결과. changed=false 면 이미 같은 결과라 아무것도 바꾸지 않았습니다.",
-                useReturnTypeSchema = true,
                 content = [
                     Content(
                         mediaType = "application/json",
+                        schema = Schema(ref = "#/components/schemas/CustomResponseAbsenceReasonReviewResponse"),
                         examples = [
                             ExampleObject(
                                 name = "지각 인정 승인 취소 후 재심사 후보",
@@ -490,6 +491,8 @@ interface AttendanceCommandApi {
                 responseCode = "400",
                 description =
                     "ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정, " +
+                        "승인으로 나올 수 없는 expectedAttendanceStatus(PENDING, PRESENT 등), " +
+                        "GLOBAL-400-01 expectedReviewVersion 누락, " +
                         "ATTENDANCE-400-10 유형을 알 수 없는 사유서를 reasonType 없이 승인, " +
                         "ATTENDANCE-400-11 선택지로 정해진 유형과 다른 reasonType",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
@@ -506,15 +509,17 @@ interface AttendanceCommandApi {
     fun reviewAbsenceReportV3(
         sessionId: SessionId,
         memberId: MemberId,
-        request: AbsenceReasonReviewRequest,
+        request: AbsenceReasonReviewV3Request,
     ): CustomResponse<AbsenceReasonReviewResponse>
 
     @Operation(
         summary = "결석 사유 검토·정정 (운영진, 이전 버전)",
         deprecated = true,
         description =
-            "PATCH /v3/sessions/{sessionId}/absence-reasons/{memberId}/review 와 같은 규칙으로 처리하고 응답 본문(data)이 없습니다. " +
-                "어드민이 v3 로 옮기면 삭제합니다. 유형을 알 수 없는 자유 입력 사유서는 reasonType 없이 승인할 수 없습니다(ATTENDANCE-400-10).",
+            "요청 형식은 기존과 같고 응답 본문(data)이 없습니다. 승인 결과는 v3 와 같은 사유 유형 규칙으로 정하고, " +
+                "이미 같은 결정이면 버전이 있어도 아무것도 바꾸지 않습니다(결과 재계산은 v3). " +
+                "유형을 알 수 없는 자유 입력 사유서는 유형을 지정할 수 없어 승인할 수 없고(ATTENDANCE-400-10) 반려만 됩니다. " +
+                "어드민이 v3 로 옮기면 삭제합니다.",
     )
     @ApiResponses(
         value = [
