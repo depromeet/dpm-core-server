@@ -124,19 +124,21 @@ class AttendanceAdminSessionControllerTest {
     }
 
     @Test
-    fun `수정 상태는 다섯 상태 이름만 받고 없앤 조퇴나 모르는 값이나 숫자는 단건과 일괄 모두 400 이다`() {
+    fun `수정 상태는 상태 이름만 받고 모르는 값이나 숫자는 v1·v2 단건과 일괄 모두 400 이다`() {
         loginAs(1L, "update:attendance")
 
         // 순서(ordinal) 숫자나 숫자 문자열도 상태 이름이 아니므로 거절한다.
-        listOf("\"EARLY_LEAVE\"", "\"UNKNOWN\"", "\"present\"", "\"\"", "1", "\"1\"").forEach { invalid ->
-            mockMvc
-                .perform(patchJson("/v1/sessions/3/attendances/7", """{"attendanceStatus":$invalid}"""))
-                .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
-            mockMvc
-                .perform(patchJson("/v1/sessions/3/attendances/bulk", """{"attendanceStatus":$invalid,"memberIds":[1]}"""))
-                .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
+        listOf("\"UNKNOWN\"", "\"early_leave\"", "\"present\"", "\"\"", "1", "\"1\"").forEach { invalid ->
+            listOf("v1", "v2").forEach { version ->
+                mockMvc
+                    .perform(patchJson("/$version/sessions/3/attendances/7", """{"attendanceStatus":$invalid}"""))
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
+                mockMvc
+                    .perform(patchJson("/$version/sessions/3/attendances/bulk", """{"attendanceStatus":$invalid,"memberIds":[1]}"""))
+                    .andExpect(status().isBadRequest)
+                    .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
+            }
         }
         verifyNoInteractions(commandService)
 
@@ -145,6 +147,40 @@ class AttendanceAdminSessionControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
         verify(commandService).updateAttendanceStatus(AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.LATE))
+    }
+
+    @Test
+    fun `v2 상태 수정은 조퇴 상태와 정정 여부를 받고 v1 은 정정 없이 처리한다`() {
+        loginAs(1L, "update:attendance")
+
+        mockMvc
+            .perform(patchJson("/v2/sessions/3/attendances/7", """{"attendanceStatus":"LATE_AND_EARLY_LEAVE"}"""))
+            .andExpect(status().isOk)
+        verify(commandService).updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.LATE_AND_EARLY_LEAVE, correction = false),
+        )
+        mockMvc
+            .perform(patchJson("/v2/sessions/3/attendances/7", """{"attendanceStatus":"EARLY_LEAVE","correction":true}"""))
+            .andExpect(status().isOk)
+        verify(commandService).updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.EARLY_LEAVE, correction = true),
+        )
+        mockMvc
+            .perform(patchJson("/v2/sessions/3/attendances/bulk", """{"attendanceStatus":"EARLY_LEAVE","memberIds":[2,1],"correction":true}"""))
+            .andExpect(status().isOk)
+        verify(commandService).updateAttendanceStatusBulk(
+            SessionId(3),
+            AttendanceStatus.EARLY_LEAVE,
+            listOf(MemberId(2), MemberId(1)),
+            true,
+        )
+        // v1 에 correction 을 보내도 정정으로 처리하지 않는다.
+        mockMvc
+            .perform(patchJson("/v1/sessions/3/attendances/7", """{"attendanceStatus":"EARLY_LEAVE","correction":true}"""))
+            .andExpect(status().isOk)
+        verify(commandService).updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.EARLY_LEAVE, correction = false),
+        )
     }
 
     @Test

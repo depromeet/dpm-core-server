@@ -23,7 +23,10 @@ import core.domain.session.port.outbound.SessionPersistencePort
 import core.domain.session.vo.AttendancePolicy
 import core.domain.team.vo.TeamNumber
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -72,8 +75,63 @@ class AttendanceOverviewMySqlIntegrationTest {
     /** 다른 테스트의 고정 멤버 ID 와 겹치지 않도록 멤버/팀 ID 를 크게 잡는다. */
     private fun uniqueId(): Long = ThreadLocalRandom.current().nextLong(1_000_000_000L, 9_000_000_000L)
 
+    /** 집계는 출석 인증이 시작된 세션만 센다. 기본은 모든 테스트 세션이 시작된 뒤로 둔다. */
+    @BeforeEach
+    fun afterAllSessionsStarted() {
+        clock.now = Instant.parse("2027-06-01T00:00:00Z")
+    }
+
+    /** 같은 Spring 컨텍스트를 쓰는 다른 테스트가 기본 시각(2026-10-01)을 그대로 보게 되돌린다. */
+    @AfterEach
+    fun restoreClock() {
+        clock.now = Instant.parse("2026-10-01T03:00:00Z")
+    }
+
     @Test
-    fun `오프라인 지각은 모든 출석 조회에서 같은 환산 결석으로 집계한다`() {
+    fun `미리 승인된 다음 주 지각·결석은 출석 인증 시작 시각부터 수료 판정에 반영한다`() {
+        val (_, cohort) = newCohortPair()
+        val (lateNext, absentNext, pendingNext) = List(3) { newMember(uniqueName()).also { joinCohort(it, cohort) } }
+        val past = (1..4).map { newSession(cohort, week = it, isOnline = false) }
+        val next = newSession(cohort, week = 5, isOnline = false)
+        listOf(lateNext, absentNext, pendingNext).forEach { member ->
+            past.take(3).forEach { addAttendance(it, member, AttendanceStatus.ABSENT) }
+        }
+        // 3.5 + 0.5, 3 + 1, 3.5 + 미인증
+        addAttendance(past[3], lateNext, AttendanceStatus.LATE)
+        addAttendance(past[3], pendingNext, AttendanceStatus.LATE)
+        addAttendance(past[3], absentNext, AttendanceStatus.PRESENT)
+        addAttendance(next, lateNext, AttendanceStatus.LATE)
+        addAttendance(next, absentNext, AttendanceStatus.ABSENT)
+        addAttendance(next, pendingNext, AttendanceStatus.PENDING)
+        val evaluator = core.application.attendance.application.service.AttendanceGraduationEvaluator()
+
+        fun statuses(member: Long) =
+            listOf(
+                attendancePort.findMemberAttendances(cohort.value, emptyList()).single { it.id == member }.summary,
+                attendancePort.findDetailMemberAttendance(member, cohort.value)!!.summary,
+                attendancePort.findDetailAttendanceBySession(GetDetailAttendanceBySessionQuery(past[0].id!!, MemberId(member)))!!.summary,
+            ).onEach { assertThat(it.totalSessionCount).isEqualTo(5) }
+                .map { evaluator.evaluate(it) }
+                .distinct()
+
+        val start = next.attendancePolicy.attendanceStart
+        clock.now = start.minusMillis(1)
+        listOf(lateNext, absentNext, pendingNext).forEach {
+            assertThat(statuses(it)).containsExactly(core.domain.attendance.enums.AttendanceGraduationStatus.AT_RISK)
+        }
+        assertThat(attendancePort.findDetailMemberAttendance(lateNext, cohort.value)!!.summary.lateCount).isEqualTo(1)
+        // 세션별 기록 목록에는 미리 승인한 결과가 그대로 보인다.
+        assertThat(attendancePort.findMemberSessionAttendances(lateNext, cohort.value)).hasSize(5)
+
+        clock.now = start
+        assertThat(statuses(lateNext)).containsExactly(core.domain.attendance.enums.AttendanceGraduationStatus.IMPOSSIBLE)
+        assertThat(statuses(absentNext)).containsExactly(core.domain.attendance.enums.AttendanceGraduationStatus.IMPOSSIBLE)
+        assertThat(statuses(pendingNext)).containsExactly(core.domain.attendance.enums.AttendanceGraduationStatus.AT_RISK)
+        assertThat(attendancePort.findDetailMemberAttendance(lateNext, cohort.value)!!.summary.lateCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `조퇴와 지각+조퇴는 모든 출석 조회에서 한 칸씩만 세고 온오프라인 구분 없이 수료를 판정한다`() {
         val (_, cohort) = newCohortPair()
         val member = newMember(uniqueName())
         joinCohort(member, cohort)
@@ -91,23 +149,35 @@ class AttendanceOverviewMySqlIntegrationTest {
                 attendancePort.findDetailAttendanceBySession(GetDetailAttendanceBySessionQuery(first.id!!, MemberId(member)))!!.summary,
             )
 
+        // 오프라인 환산 결석 2.5회는 더 이상 위험 조건이 아니다(전체 2.5회 → 정상).
         assertThat(summaries()).allSatisfy {
-            assertThat(it.offlineLateCount).isEqualTo(1)
-            assertThat(evaluator.evaluate(it)).isEqualTo(core.domain.attendance.enums.AttendanceGraduationStatus.AT_RISK)
+            assertThat(evaluator.evaluate(it)).isEqualTo(core.domain.attendance.enums.AttendanceGraduationStatus.NORMAL)
         }
 
-        addAttendance(newSession(cohort, week = 4, isOnline = false), member, AttendanceStatus.LATE)
-        addAttendance(newSession(cohort, week = 5, isOnline = true), member, AttendanceStatus.LATE)
-        addAttendance(newSession(cohort, week = 6, isOnline = false), member, AttendanceStatus.EXCUSED_ABSENT)
-        addAttendance(newSession(cohort, week = 7, isOnline = false), member, AttendanceStatus.PENDING)
-        // 삭제된 지각과 같은 세션의 이전 기록은 중복 집계하지 않는다.
+        // 지각+조퇴는 결석 1회로 판정하되 실제 결석·지각·조퇴 칸에 중복해 세지 않는다.
+        addAttendance(newSession(cohort, week = 4, isOnline = true), member, AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        addAttendance(newSession(cohort, week = 5, isOnline = false), member, AttendanceStatus.EXCUSED_ABSENT)
+        addAttendance(newSession(cohort, week = 6, isOnline = false), member, AttendanceStatus.PENDING)
+        // 삭제된 기록과 같은 세션의 이전 기록은 중복 집계하지 않는다.
         addAttendance(late, member, AttendanceStatus.LATE, deletedAt = firstSessionStart)
 
         assertThat(summaries()).allSatisfy {
-            assertThat(it.lateCount).isEqualTo(3)
-            assertThat(it.offlineLateCount).isEqualTo(2)
+            assertThat(it.lateCount).isEqualTo(1)
+            assertThat(it.earlyLeaveCount).isZero()
+            assertThat(it.lateAndEarlyLeaveCount).isEqualTo(1)
             assertThat(it.absentCount).isEqualTo(2)
             assertThat(it.excusedAbsentCount).isEqualTo(1)
+            // 결석 2 + 지각 0.5 + 지각+조퇴 1 = 3.5회
+            assertThat(evaluator.evaluate(it)).isEqualTo(core.domain.attendance.enums.AttendanceGraduationStatus.AT_RISK)
+        }
+
+        addAttendance(newSession(cohort, week = 7, isOnline = true), member, AttendanceStatus.EARLY_LEAVE)
+
+        assertThat(summaries()).allSatisfy {
+            assertThat(it.earlyLeaveCount).isEqualTo(1)
+            assertThat(it.lateAndEarlyLeaveCount).isEqualTo(1)
+            assertThat(it.lateCount).isEqualTo(1)
+            // 4회
             assertThat(evaluator.evaluate(it)).isEqualTo(core.domain.attendance.enums.AttendanceGraduationStatus.IMPOSSIBLE)
         }
     }
@@ -378,6 +448,52 @@ class AttendanceOverviewMySqlIntegrationTest {
             assertThat(attendancePort.findAttendanceBy(first.id!!.value, memberId)!!.status).isEqualTo(AttendanceStatus.ABSENT)
         }
         assertThat(attendancePort.findSessionRoster(first.id!!.value, currentCohort.value).map { it.attendedAt }).containsOnlyNulls()
+    }
+
+    @Test
+    fun `조퇴가 포함된 운영진 변경은 DB 인증 시각을 남겨 상세에서 보여주고 다른 상태로 정정하면 지운다`() {
+        val (_, cohort) = newCohortPair()
+        val session = newSession(cohort, week = 1, isOnline = false)
+        val attendedAt = firstSessionStart.plus(Duration.ofMinutes(12))
+        val late = newMember(uniqueName())
+        val present = newMember(uniqueName())
+        listOf(late, present).forEach { joinCohort(it, cohort) }
+        addAttendance(session, late, AttendanceStatus.LATE, attendedAt)
+        addAttendance(session, present, AttendanceStatus.PRESENT, attendedAt)
+
+        // 정정 없이 지각에 조퇴만 덮어쓰면 거절하고 기록을 그대로 둔다.
+        assertThatThrownBy {
+            attendanceCommandService.updateAttendanceStatusBulk(
+                session.id!!,
+                AttendanceStatus.EARLY_LEAVE,
+                listOf(MemberId(present), MemberId(late)),
+            )
+        }.isInstanceOf(core.application.common.exception.BusinessException::class.java)
+        assertThat(attendancePort.findAttendanceBy(session.id!!.value, present)!!.status).isEqualTo(AttendanceStatus.PRESENT)
+
+        attendanceCommandService.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(session.id!!, MemberId(late), AttendanceStatus.LATE_AND_EARLY_LEAVE),
+        )
+        attendanceCommandService.updateAttendanceStatusBulk(session.id!!, AttendanceStatus.EARLY_LEAVE, listOf(MemberId(present)))
+
+        listOf(late, present).forEach { memberId ->
+            assertThat(attendedAtInDb(session, memberId)).isNotNull()
+            val detail = attendancePort.findDetailAttendanceBySession(GetDetailAttendanceBySessionQuery(session.id!!, MemberId(memberId)))!!
+            assertThat(detail.attendedAt).isEqualTo(attendedAt)
+            assertThat(detail.updatedAt).isEqualTo(clock.now)
+            assertThat(
+                attendancePort.findMyDetailAttendanceBySession(GetMyAttendanceBySessionQuery(session.id!!, MemberId(memberId)))!!.attendedAt,
+            ).isEqualTo(attendedAt)
+        }
+        assertThat(attendancePort.findMemberSessionAttendances(late, cohort.value).single().attendedAt).isEqualTo(attendedAt)
+        assertThat(attendancePort.findAttendanceBy(session.id!!.value, late)!!.status).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+
+        // 오입력 정정으로 조퇴가 빠지면 기존 규칙대로 인증 시각을 지운다.
+        attendanceCommandService.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(session.id!!, MemberId(late), AttendanceStatus.LATE, correction = true),
+        )
+        assertThat(attendedAtInDb(session, late)).isNull()
+        assertThat(attendancePort.findAttendanceBy(session.id!!.value, late)!!.status).isEqualTo(AttendanceStatus.LATE)
     }
 
     @Test
