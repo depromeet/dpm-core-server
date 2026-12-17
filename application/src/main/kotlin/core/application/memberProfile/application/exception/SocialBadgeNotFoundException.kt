@@ -1,0 +1,5 @@
+package core.application.memberProfile.application.exception
+
+import core.application.common.exception.BusinessException
+
+class SocialBadgeNotFoundException : BusinessException(SocialBadgeExceptionCode.SOCIAL_BADGE_NOT_FOUND)

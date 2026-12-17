@@ -1,0 +1,5 @@
+package core.application.memberProfile.application.exception
+
+import core.application.common.exception.BusinessException
+
+class DuplicateSocialBadgeTypeException : BusinessException(SocialBadgeExceptionCode.DUPLICATE_TYPE)

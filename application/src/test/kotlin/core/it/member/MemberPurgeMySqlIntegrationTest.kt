@@ -47,6 +47,7 @@ class MemberPurgeMySqlIntegrationTest {
     @BeforeEach
     fun fixture() {
         jdbc.execute("delete from member_badge_memberships")
+        jdbc.execute("delete from social_badges")
         (MEMBER_TABLES.keys + CHILD_TABLES + listOf("member_merge_events", "members", "teams", "roles", "cohorts")).forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (19, '19', true, 0, 0)")
         jdbc.update("insert into teams (team_id, number, cohort_id, created_at, updated_at) values (191, 1, 19, 0, 0)")
@@ -91,6 +92,7 @@ class MemberPurgeMySqlIntegrationTest {
             jdbc.update("insert into bills (bill_id, bill_account_id, title, description, bill_status, host_user_id, created_at, updated_at) values (?, ?, '정산', '설명', 'OPEN', ?, now(6), now(6))", id, id, id)
             jdbc.update("insert into gatherings (gathering_id, bill_id, title, held_at, category, host_user_id, round_number, created_at, updated_at) values (?, ?, '모임', now(6), 'GATHERING', ?, 1, now(6), now(6))", id, id, id)
             jdbc.update("insert into gathering_members (gathering_id, member_id, is_viewed, is_joined, is_invitation_submitted, created_at, updated_at) values (?, ?, true, true, true, now(6), now(6)), (?, ?, true, true, true, now(6), now(6))", id, id, id, other)
+            jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (?, 'GITHUB', 'https://github.com/member$id', now(6), now(6))", id)
         }
     }
 
@@ -120,6 +122,9 @@ class MemberPurgeMySqlIntegrationTest {
         assertThat(count("absence_reason_images", "absence_reason_id", 2)).isOne()
         assertThat(count("session_feedback_aspects", "session_feedback_id", 2)).isOne()
         assertThat(count("assignments", "assignment_id", 2)).isOne()
+        // purge 후 social_badges 가 삭제됐는지 검증
+        assertThat(count("social_badges", "member_id", 1)).isZero()
+        assertThat(count("social_badges", "member_id", 2)).isOne()
     }
 
     private fun count(
