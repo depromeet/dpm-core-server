@@ -660,6 +660,26 @@ class AbsenceReasonImageMySqlIntegrationTest {
     }
 
     @Test
+    fun `일괄 수정은 승인 결과와 같은 상태면 허용하고 다른 상태가 하나라도 섞이면 전체를 409-04 로 막는다`() {
+        val approvedMember = newRealMember()
+        val other = newRealMember()
+        val session = cohortSessions(1).single()
+        listOf(approvedMember, other).forEach { absent(session, it) }
+        submitWithEvidence(session, approvedMember, CODING_TEST)
+        approve(session, approvedMember)
+
+        attendanceCommand.updateAttendanceStatusBulk(session.id!!, AttendanceStatus.LATE, listOf(other, approvedMember))
+        assertThat(listOf(approvedMember, other).map { attendanceStatus(session, it) })
+            .containsOnly(AttendanceStatus.LATE)
+
+        assertThatThrownBy {
+            attendanceCommand.updateAttendanceStatusBulk(session.id!!, AttendanceStatus.EXCUSED_ABSENT, listOf(other, approvedMember))
+        }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
+        assertThat(listOf(approvedMember, other).map { attendanceStatus(session, it) })
+            .containsOnly(AttendanceStatus.LATE)
+    }
+
+    @Test
     fun `새 사유는 정해진 선택지만 받고 기존 자유 입력은 원문 그대로일 때만 유지한다`() {
         val member = newMember()
         val session = newSession()
@@ -765,9 +785,9 @@ class AbsenceReasonImageMySqlIntegrationTest {
     }
 
     @Test
-    fun `이전 버전 심사는 버전이 있어도 같은 승인을 다시 계산하지 않는다`() {
+    fun `규정 도입 전 승인은 이전 버전과 v3 모두 버전이 있어도 다시 계산하지 않고 미리보기를 주지 않는다`() {
         val member = newRealMember()
-        val (w1, w2, w3) = cohortSessions(3)
+        val w1 = cohortSessions(1).single()
         attendancePort.save(Attendance(sessionId = w1.id!!, memberId = member, status = AttendanceStatus.EXCUSED_ABSENT))
         insertLegacyReason(w1, member, CODING_TEST, "APPROVED")
 
@@ -778,7 +798,14 @@ class AbsenceReasonImageMySqlIntegrationTest {
         assertThat(v2.changed).isFalse()
         assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
         assertThat(item(w1, member).reviewOutcome).isNull()
-        listOf(w2, w3).forEach { absent(it, member) }
+
+        val v3 = commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member)))
+        assertThat(v3.changed).isFalse()
+        assertThat(v3.reasonType).isEqualTo(AbsenceReasonType.CODING_TEST_JOB)
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+        assertThat(item(w1, member).reviewOutcome).isNull()
+        assertThat(item(w1, member).approvalPreview).isEmpty()
+        assertThat(item(w1, member).lateAllowance).isEqualTo(LateAllowanceUsage(0, 2))
     }
 
     @Test

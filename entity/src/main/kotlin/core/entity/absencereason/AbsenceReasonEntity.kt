@@ -45,8 +45,13 @@ class AbsenceReasonEntity(
     @Column(name = "approved_at")
     val approvedAt: Instant? = null,
 ) {
-    fun toDomain(): AbsenceReason =
-        AbsenceReason(
+    /**
+     * 승인 결과·승인 시각은 승인 상태에서만 의미가 있다. 앱 롤백 기간에 구버전 앱이 상태만 바꾼(반려·재제출) 행에
+     * 남은 값은 읽지 않는다.
+     */
+    fun toDomain(): AbsenceReason {
+        val approved = this.status == AbsenceReasonStatus.APPROVED.name
+        return AbsenceReason(
             id = AbsenceReasonId(this.id),
             sessionId = SessionId(this.sessionId),
             memberId = MemberId(this.memberId),
@@ -55,9 +60,10 @@ class AbsenceReasonEntity(
             createdAt = this.createdAt,
             updatedAt = this.updatedAt,
             reasonType = this.reasonType?.let(AbsenceReasonType::valueOf),
-            reviewOutcome = this.reviewOutcome?.let(AbsenceReasonReviewOutcome::valueOf),
-            approvedAt = this.approvedAt,
+            reviewOutcome = this.reviewOutcome?.takeIf { approved }?.let(AbsenceReasonReviewOutcome::valueOf),
+            approvedAt = this.approvedAt?.takeIf { approved },
         )
+    }
 
     companion object {
         fun from(domainModel: AbsenceReason): AbsenceReasonEntity =

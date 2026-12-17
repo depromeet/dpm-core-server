@@ -368,6 +368,9 @@ interface AttendanceCommandApi {
                 "최초 반려 시 기존 출석 상태를 유지합니다. " +
                 "최초 심사와 정정 모두 사유서 조회 응답의 reviewVersion을 expectedReviewVersion에 넣으세요(필수). " +
                 "승인된 사유서에 버전과 함께 승인을 다시 요청하면 결과를 다시 계산하고, 같으면 아무것도 바꾸지 않습니다(changed=false). " +
+                "규정 도입 전에 승인된 사유서(reviewOutcome 없음)는 다시 승인해도 바꾸지 않으며, 새 규정을 적용하려면 반려로 정정한 뒤 승인합니다. " +
+                "expectedAttendanceStatus 는 선택 값이지만 화면에 보여준 결과(approvalPreview)를 넣어 보내야 " +
+                "다른 운영진의 같은 회원 다른 주차 심사로 결과가 바뀐 경우를 막습니다(ATTENDANCE-409-07). " +
                 "지각 인정 승인을 반려로 정정해 한도가 비면 응답 reReviewCandidates 에 한도 초과 결석 사유서를 승인 순서로 돌려줍니다. " +
                 "후보는 자동으로 바뀌지 않으며, 후보의 sessionId·memberId 경로에 후보 reviewVersion 으로 승인을 다시 요청할 때만 바뀝니다. " +
                 "승인에서 반려로 정정할 때는 finalAttendanceStatus를 지정합니다. " +
@@ -457,7 +460,7 @@ interface AttendanceCommandApi {
                 description =
                     "ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정, " +
                         "승인으로 나올 수 없는 expectedAttendanceStatus(PENDING, PRESENT 등), " +
-                        "GLOBAL-400-01 expectedReviewVersion 누락, " +
+                        "GLOBAL-400-01 본문 형식 오류(approved·expectedReviewVersion 누락, 정해진 값이 아닌 enum), " +
                         "ATTENDANCE-400-10 유형을 알 수 없는 사유서를 reasonType 없이 승인, " +
                         "ATTENDANCE-400-11 선택지로 정해진 유형과 다른 reasonType",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
@@ -484,19 +487,31 @@ interface AttendanceCommandApi {
             "요청 형식은 기존과 같고 응답 본문(data)이 없습니다. 승인 결과는 v3 와 같은 사유 유형 규칙으로 정하고, " +
                 "이미 같은 결정이면 버전이 있어도 아무것도 바꾸지 않습니다(결과 재계산은 v3). " +
                 "유형을 알 수 없는 자유 입력 사유서는 유형을 지정할 수 없어 승인할 수 없고(ATTENDANCE-400-10) 반려만 됩니다. " +
+                "선택지 사유서를 승인하면 결과를 미리 보여주지 않은 채 유형과 한도에 따라 인정결석·지각·결석(한도 초과)이 됩니다. " +
                 "어드민이 v3 로 옮기면 삭제합니다.",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "심사 처리", useReturnTypeSchema = true),
             ApiResponse(
+                responseCode = "404",
+                description =
+                    "SESSION-404-01 세션 없음, ATTENDANCE-404-01 승인할 출석 기록 없음, ATTENDANCE-404-02 사유서 없음, " +
+                        "MEMBER-404-01 회원 없음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
                 responseCode = "400",
-                description = "v3 와 같음",
+                description =
+                    "GLOBAL-400-01 본문 형식 오류, ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정, " +
+                        "ATTENDANCE-400-10 유형을 알 수 없는 자유 입력 사유서 승인",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "v3 와 같음",
+                description =
+                    "ATTENDANCE-409-03 버전 없이 반려된 사유서 승인 또는 승인된 사유서 반려, " +
+                        "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

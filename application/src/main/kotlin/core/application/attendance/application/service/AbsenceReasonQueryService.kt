@@ -112,10 +112,15 @@ class AbsenceReasonQueryService(
                         reviewOutcome = reason.reviewOutcome,
                         approvedAt = instantToLocalDateTime(reason.approvedAt),
                         lateAllowance = LateAllowanceUsage(used = used, limit = limit),
+                        // 규정 도입 전 승인은 재승인해도 바뀌지 않으므로 미리보기를 주지 않는다.
                         approvalPreview =
-                            types.map { type ->
-                                val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
-                                ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
+                            if (reason.status == AbsenceReasonStatus.APPROVED && reason.reviewOutcome == null) {
+                                emptyList()
+                            } else {
+                                types.map { type ->
+                                    val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
+                                    ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
+                                }
                             },
                         requiresReasonType = reason.effectiveReasonType == null,
                         reReviewAvailable =

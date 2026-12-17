@@ -222,7 +222,9 @@ class AbsenceReasonCommandService(
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
         val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
-        if (wasApproved && (command.expectedReviewVersion == null || !command.allowReReview)) {
+        // 규정 도입 전 승인(승인 결과 없음)은 재승인으로 바꾸지 않는다. 새 규정을 적용하려면 반려로 정정한 뒤 다시 승인한다.
+        val legacyApproval = wasApproved && absenceReason.reviewOutcome == null
+        if (wasApproved && (command.expectedReviewVersion == null || !command.allowReReview || legacyApproval)) {
             return result(
                 cohortId,
                 absenceReason,
@@ -309,7 +311,7 @@ class AbsenceReasonCommandService(
         return AbsenceReasonReviewResponse(
             changed = changed,
             status = absenceReason.status.name,
-            reasonType = absenceReason.reasonType,
+            reasonType = absenceReason.effectiveReasonType,
             reviewOutcome = absenceReason.reviewOutcome,
             reviewVersion = absenceReason.reviewVersion,
             lateAllowance = LateAllowanceUsage(used = used, limit = limit),
