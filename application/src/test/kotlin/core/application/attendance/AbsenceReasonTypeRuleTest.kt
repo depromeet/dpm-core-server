@@ -94,6 +94,17 @@ class AbsenceReasonTypeRuleTest {
     }
 
     @Test
+    fun `내용이 선택지 문구면 저장된 유형보다 문구의 유형을 쓰고 자유 입력에만 저장된 유형을 쓴다`() {
+        // 이전 버전 앱이 유형을 지우지 않고 내용만 바꾼 상황
+        val labelChanged = reason(contents = "가족 결혼", type = AbsenceReasonType.BUSINESS_TRIP)
+        assertThat(labelChanged.effectiveReasonType).isEqualTo(AbsenceReasonType.FAMILY_WEDDING)
+
+        val freeText = reason(contents = "예전 자유 사유", type = AbsenceReasonType.BUSINESS_TRIP)
+        assertThat(freeText.effectiveReasonType).isEqualTo(AbsenceReasonType.BUSINESS_TRIP)
+        assertThat(reason(contents = "예전 자유 사유", type = null).effectiveReasonType).isNull()
+    }
+
+    @Test
     fun `v2 심사 요청은 기존 형식을 유지하고 v3 는 버전을 필수로 받는다`() {
         val mapper = jacksonObjectMapper()
         val legacy = mapper.readValue<AbsenceReasonReviewRequest>("""{"approved":true}""")
@@ -170,14 +181,16 @@ class AbsenceReasonTypeRuleTest {
         )
     }
 
-    private fun reason(contents: String) =
-        AbsenceReason(
-            id = AbsenceReasonId(1),
-            sessionId = SessionId(1),
-            memberId = MemberId(1),
-            contents = contents,
-            status = AbsenceReasonStatus.PENDING,
-            createdAt = Instant.EPOCH,
-            reasonType = AbsenceReasonType.fromLabel(contents),
-        )
+    private fun reason(
+        contents: String,
+        type: AbsenceReasonType? = AbsenceReasonType.fromLabel(contents),
+    ) = AbsenceReason(
+        id = AbsenceReasonId(1),
+        sessionId = SessionId(1),
+        memberId = MemberId(1),
+        contents = contents,
+        status = AbsenceReasonStatus.PENDING,
+        createdAt = Instant.EPOCH,
+        reasonType = type,
+    )
 }

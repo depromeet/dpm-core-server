@@ -52,9 +52,12 @@ class AbsenceReason(
     var approvedAt: Instant? = approvedAt
         private set
 
-    /** 저장된 유형이 없으면 내용이 선택지와 정확히 같을 때만 유형을 정한다. 자유 입력이면 null */
+    /**
+     * 내용이 선택지 문구면 그 유형이 우선이다. 저장된 유형은 자유 입력에만 쓰고, 없으면 null 이다.
+     * 이전 버전 앱이 유형을 지우지 않고 내용만 바꾼 경우에도 선택지 내용과 어긋난 유형으로 판정하지 않는다.
+     */
     val effectiveReasonType: AbsenceReasonType?
-        get() = reasonType ?: AbsenceReasonType.fromLabel(contents)
+        get() = AbsenceReasonType.fromLabel(contents) ?: reasonType
 
     /** 지각 인정 한도를 실제로 사용한 승인인지 */
     val usesLateAllowance: Boolean
