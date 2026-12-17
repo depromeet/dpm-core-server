@@ -311,7 +311,9 @@ interface AttendanceQueryApi {
                                                 "presentCount": 1,
                                                 "lateCount": 1,
                                                 "excusedAbsentCount": 0,
-                                                "absentCount": 1
+                                                "absentCount": 1,
+                                                "earlyLeaveCount": 0,
+                                                "lateAndEarlyLeaveCount": 0
                                             },
                                             "sessions": [
                                                 {
@@ -407,7 +409,9 @@ interface AttendanceQueryApi {
                                                 "presentCount": 1,
                                                 "lateCount": 1,
                                                 "excusedAbsentCount": 0,
-                                                "absentCount": 1
+                                                "absentCount": 1,
+                                                "earlyLeaveCount": 0,
+                                                "lateAndEarlyLeaveCount": 0
                                             },
                                             "sessions": [
                                                 {

@@ -24,6 +24,10 @@ data class MemberDetailAttendanceCountInfo(
     val lateCount: Int,
     val excusedAbsentCount: Int,
     val absentCount: Int,
+    @field:Schema(description = "조퇴(지각 없음) 횟수")
+    val earlyLeaveCount: Int = 0,
+    @field:Schema(description = "지각+조퇴 횟수. 다른 횟수에 중복해 세지 않음")
+    val lateAndEarlyLeaveCount: Int = 0,
 )
 
 data class MemberDetailSessionInfo(

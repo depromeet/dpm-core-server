@@ -35,8 +35,7 @@ class Attendance(
 
     fun registeredAbsenceTime(): Instant? = lateParticipatedAt?.takeIf { status == AttendanceStatus.ABSENT }
 
-    fun isSessionFeedbackEligible(): Boolean =
-        status == AttendanceStatus.PRESENT || status == AttendanceStatus.LATE || registeredAbsenceTime() != null
+    fun isSessionFeedbackEligible(): Boolean = status.participated || registeredAbsenceTime() != null
 
     var attendedAt: Instant? = attendedAt
         private set
@@ -89,13 +88,16 @@ class Attendance(
         this.autoAbsentAt = null
     }
 
-    /** 운영진 변경 표지(updatedAt)를 기록하고 출석 인증 시각과 자동 결석 표지를 지운다. 운영진이 정한 상태는 인증 시각과 무관하다. */
+    /**
+     * 운영진 변경 표지(updatedAt)를 기록하고 출석 인증 시각과 자동 결석 표지를 지운다. 운영진이 정한 상태는 인증 시각과 무관하다.
+     * 조퇴는 출석한 뒤의 일이라 조퇴가 포함된 상태로 바꿀 때는 인증 시각을 남긴다.
+     */
     fun updateStatus(
         newStatus: AttendanceStatus,
         updatedAt: Instant = Instant.now(),
     ) {
         this.status = newStatus
-        this.attendedAt = null
+        this.attendedAt = attendedAt.takeIf { newStatus in AttendanceStatus.EARLY_LEAVE_STATUSES }
         this.lateParticipatedAt = null
         this.updatedAt = updatedAt
         this.autoAbsentAt = null

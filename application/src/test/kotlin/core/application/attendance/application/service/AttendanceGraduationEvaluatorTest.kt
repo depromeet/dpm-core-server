@@ -30,16 +30,27 @@ class AttendanceGraduationEvaluatorTest {
                 Case(sessions = 40, late = 8) to IMPOSSIBLE,
                 Case(sessions = 40, online = 4, late = 1) to IMPOSSIBLE,
                 Case(sessions = 40, late = 9) to IMPOSSIBLE,
-                // 오프라인 환산 결석 2.5회는 위험, 3회부터 불가
+                // 온라인·오프라인을 나누지 않는다. 오프라인만 2회·3회여도 합산 기준으로 판정한다
                 Case(sessions = 40, offline = 1, online = 1) to NORMAL,
-                Case(sessions = 40, offline = 2) to AT_RISK,
-                Case(sessions = 40, offline = 3) to IMPOSSIBLE,
-                Case(sessions = 40, offline = 2, late = 1, offlineLate = 1) to AT_RISK,
-                Case(sessions = 40, offline = 2, late = 2, offlineLate = 2) to IMPOSSIBLE,
-                Case(sessions = 40, late = 5, offlineLate = 5) to AT_RISK,
-                Case(sessions = 40, late = 6, offlineLate = 6) to IMPOSSIBLE,
-                // 온라인 지각은 오프라인 환산 결석에 더하지 않는다
+                Case(sessions = 40, offline = 2) to NORMAL,
+                Case(sessions = 40, offline = 2, late = 1) to NORMAL,
+                Case(sessions = 40, offline = 3) to AT_RISK,
                 Case(sessions = 40, offline = 2, late = 2) to AT_RISK,
+                Case(sessions = 40, offline = 3, late = 1) to AT_RISK,
+                Case(sessions = 40, offline = 4) to IMPOSSIBLE,
+                // 조퇴 0.5회, 지각+조퇴 1회
+                Case(sessions = 40, earlyLeave = 5) to NORMAL,
+                Case(sessions = 40, earlyLeave = 6) to AT_RISK,
+                Case(sessions = 40, late = 2, earlyLeave = 3) to NORMAL,
+                Case(sessions = 40, late = 3, earlyLeave = 3) to AT_RISK,
+                Case(sessions = 40, lateAndEarly = 2, late = 1) to NORMAL,
+                Case(sessions = 40, lateAndEarly = 3) to AT_RISK,
+                Case(sessions = 40, lateAndEarly = 3, earlyLeave = 1) to AT_RISK,
+                Case(sessions = 40, lateAndEarly = 4) to IMPOSSIBLE,
+                Case(sessions = 40, online = 1, offline = 1, lateAndEarly = 1, late = 1, earlyLeave = 1) to IMPOSSIBLE,
+                Case(sessions = 40, online = 1, offline = 1, lateAndEarly = 1, late = 1) to AT_RISK,
+                // 인정 결석은 조퇴가 섞여도 더하지 않는다
+                Case(sessions = 40, excused = 5, earlyLeave = 5) to NORMAL,
                 // 출석률은 판정하지 않는다. 남은 세션 수도 판정을 바꾸지 않는다
                 Case(sessions = 20, online = 4) to IMPOSSIBLE,
                 Case(sessions = 5, online = 1) to NORMAL,
@@ -56,7 +67,8 @@ class AttendanceGraduationEvaluatorTest {
     private data class Case(
         val sessions: Int,
         val late: Int = 0,
-        val offlineLate: Int = 0,
+        val earlyLeave: Int = 0,
+        val lateAndEarly: Int = 0,
         val excused: Int = 0,
         val online: Int = 0,
         val offline: Int = 0,
@@ -69,7 +81,8 @@ class AttendanceGraduationEvaluatorTest {
                 excusedAbsentCount = excused,
                 onlineAbsentCount = online,
                 offlineAbsentCount = offline,
-                offlineLateCount = offlineLate,
+                earlyLeaveCount = earlyLeave,
+                lateAndEarlyLeaveCount = lateAndEarly,
             )
     }
 }

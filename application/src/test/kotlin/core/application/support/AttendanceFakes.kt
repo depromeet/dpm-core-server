@@ -176,7 +176,7 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         targets.forEach {
             if (!keepLateParticipation) it.lateParticipatedAt = null
             it.status = status
-            it.attendedAt = null
+            if (status !in AttendanceStatus.EARLY_LEAVE_STATUSES) it.attendedAt = null
             it.updatedAt = updatedAt
             it.autoAbsentAt = null
         }
