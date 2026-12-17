@@ -9,6 +9,7 @@ package_upgrade: false
 packages:
   - openjdk-21-jre-headless
   - nginx
+  - logrotate
   - certbot
   - python3-certbot-dns-cloudflare
   - python3-venv
@@ -80,6 +81,16 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  # ---- nginx: access.log 형식 ----
+  # 사용자 자리에는 앱이 응답 헤더 X-Log-Subject 로 준 값(m:회원 id, e:외부인 id)이 들어간다. 없으면 "-".
+  # OAuth code 같은 인증값이 남지 않도록 쿼리스트링과 Referer 는 기록하지 않는다.
+  - path: /etc/nginx/conf.d/dpm-log.conf
+    permissions: "0644"
+    content: |
+      log_format dpm '$remote_addr - $upstream_http_x_log_subject [$time_local] '
+                     '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                     '"-" "$http_user_agent" rt=$request_time urt=$upstream_response_time';
+
   # ---- nginx: HTTP 단계 (인증서 발급 전) ----
   - path: /etc/nginx/sites-available/dpm-http
     permissions: "0644"
@@ -88,6 +99,7 @@ write_files:
           listen 80 default_server;
           listen [::]:80 default_server;
           server_name ${domain};
+          access_log /var/log/nginx/access.log dpm;
           client_max_body_size 20m;
 
           location / {
@@ -97,6 +109,7 @@ write_files:
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
               proxy_set_header X-Forwarded-Proto $scheme;
               proxy_read_timeout 60s;
+              proxy_hide_header X-Log-Subject;
           }
       }
 
@@ -108,6 +121,7 @@ write_files:
           listen 80 default_server;
           listen [::]:80 default_server;
           server_name ${domain};
+          access_log /var/log/nginx/access.log dpm;
 
           # 인증서 갱신(HTTP-01 webroot)용 경로만 리다이렉트하지 않는다
           location ^~ /.well-known/acme-challenge/ {
@@ -125,6 +139,7 @@ write_files:
           listen 443 ssl http2;
           listen [::]:443 ssl http2;
           server_name ${domain};
+          access_log /var/log/nginx/access.log dpm;
           client_max_body_size 20m;
 
           ssl_certificate     /etc/letsencrypt/live/${domain}/fullchain.pem;
@@ -139,6 +154,7 @@ write_files:
               proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
               proxy_set_header X-Forwarded-Proto $scheme;
               proxy_read_timeout 60s;
+              proxy_hide_header X-Log-Subject;
           }
       }
 
