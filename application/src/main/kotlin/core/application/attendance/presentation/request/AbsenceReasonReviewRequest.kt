@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.Nulls
 import core.domain.attendance.enums.AttendanceStatus
 import io.swagger.v3.oas.annotations.media.Schema
 
+/** v2 심사 요청. 기존 형식을 그대로 유지한다. 유형 지정·예상 결과 확인·결과 재계산은 v3 요청을 쓴다. */
 @Schema(description = "결석 사유서 검토(승인/반려) 요청")
 data class AbsenceReasonReviewRequest(
     @Schema(description = "승인 여부 (true: 승인, false: 반려)", example = "true")

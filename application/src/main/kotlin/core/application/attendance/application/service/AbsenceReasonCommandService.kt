@@ -7,11 +7,18 @@ import core.application.attendance.application.exception.AbsenceReasonReviewConf
 import core.application.attendance.application.exception.AbsenceReasonTooLongException
 import core.application.attendance.application.exception.AttendanceExceptionCode
 import core.application.attendance.application.exception.InvalidAbsenceReasonImageException
+import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
+import core.application.attendance.presentation.response.LateAllowanceUsage
+import core.application.attendance.presentation.response.ReReviewCandidate
+import core.application.common.converter.TimeMapper.instantToLocalDateTime
 import core.application.common.exception.BusinessException
+import core.application.member.application.exception.MemberNotFoundException
 import core.application.member.application.service.TrackMemberBadges
 import core.application.session.application.exception.SessionNotFoundException
 import core.domain.absencereason.aggregate.AbsenceReason
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.absencereason.enums.AbsenceReasonStatus
+import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.port.inbound.command.AbsenceReasonReviewCommand
 import core.domain.absencereason.port.inbound.command.AbsenceReportCreateCommand
 import core.domain.absencereason.port.inbound.command.AbsenceReportUpdateCommand
@@ -19,10 +26,12 @@ import core.domain.absencereason.port.outbound.AbsenceReasonImageConflictExcepti
 import core.domain.absencereason.port.outbound.AbsenceReasonImagePersistencePort
 import core.domain.absencereason.port.outbound.AbsenceReasonPersistencePort
 import core.domain.attendance.enums.AttendanceStatus
+import core.domain.attendance.port.outbound.AttendancePersistencePort
 import core.domain.cohort.port.outbound.CohortPersistencePort
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.port.inbound.MemberQueryUseCase
+import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.notification.event.AbsenceReasonReviewedEvent
 import core.domain.notification.event.AbsenceReasonSubmittedEvent
@@ -33,8 +42,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 
-/** 모든 변경은 세션 행 쓰기 잠금을 먼저 잡는다(잠금 순서 세션 -> 출석 -> 사유서). */
+/** 모든 변경은 세션 행 쓰기 잠금을 먼저 잡는다(잠금 순서 세션 -> 회원 -> 출석 -> 사유서). */
 @Service
 @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
 class AbsenceReasonCommandService(
@@ -45,7 +55,10 @@ class AbsenceReasonCommandService(
     private val cohortPersistencePort: CohortPersistencePort,
     private val memberQueryUseCase: MemberQueryUseCase,
     private val attendanceCommandService: AttendanceCommandService,
+    private val attendancePersistencePort: AttendancePersistencePort,
+    private val memberPersistencePort: MemberPersistencePort,
     private val eventPublisher: ApplicationEventPublisher,
+    private val clock: Clock,
 ) {
     private val logger = KotlinLogging.logger { }
 
@@ -64,6 +77,7 @@ class AbsenceReasonCommandService(
             absenceReasonPersistencePort.findBySessionIdAndMemberId(command.sessionId.value, command.memberId.value)
         val notifyStaff = existing?.status != AbsenceReasonStatus.PENDING
         existing?.ensureEditable()
+        ensureSupportedContents(existing, command.contents)
         val attachment = resolveAttachment(existing, command.sessionId, command.memberId, command.imageIds)
         if (existing != null && attachment.isUnchangedRetryOf(existing, command.contents)) return
 
@@ -102,6 +116,7 @@ class AbsenceReasonCommandService(
 
         absenceReason.ensureEditable()
         val notifyStaff = absenceReason.status == AbsenceReasonStatus.REJECTED
+        ensureSupportedContents(absenceReason, command.contents)
         val attachment = resolveAttachment(absenceReason, command.sessionId, command.memberId, command.imageIds)
         if (attachment.isUnchangedRetryOf(absenceReason, command.contents)) return
 
@@ -130,17 +145,27 @@ class AbsenceReasonCommandService(
         absenceReasonPersistencePort.delete(absenceReason)
     }
 
-    /** 최초 심사 또는 이전 결과의 정정. 출석·사유서 변경은 동일 트랜잭션에서 처리한다. */
+    /**
+     * 최초 심사 또는 이전 결과의 정정. 출석·사유서 변경은 동일 트랜잭션에서 처리한다.
+     *
+     * 잠금 순서: 세션 -> 회원(·기수 소속) -> 출석 -> 사유서. 회원 잠금으로 같은 회원의 다른 주차 승인을 직렬화해
+     * 지각 인정 사용 횟수를 승인 완료 순서대로 센다.
+     *
+     * 승인 결과는 사유 유형으로 정한다. 출석 인정 유형은 인정결석, 지각 인정 유형은 같은 기수에서 승인 순서로 2회까지 지각이고
+     * 이후는 결석(한도 초과)이다. 지각 인정 승인을 반려로 정정해 한도가 비면 한도 초과 결석을 재심사 후보로 돌려준다.
+     * 후보는 운영진이 재심사(승인 재요청)할 때만 바뀐다.
+     */
     @TrackMemberBadges
-    fun reviewAbsenceReason(command: AbsenceReasonReviewCommand) {
+    fun reviewAbsenceReason(command: AbsenceReasonReviewCommand): AbsenceReasonReviewResponse {
         val session = lockSession(command.sessionId)
+        val memberId = command.memberId.value
+        // 회원 행이 없으면 잠글 대상이 없어 한도 직렬화가 깨지므로 진행하지 않는다.
+        memberPersistencePort.lockApprovalTargets(listOf(memberId)).singleOrNull() ?: throw MemberNotFoundException()
 
         val absenceReason =
-            absenceReasonPersistencePort
-                .findBySessionIdAndMemberId(command.sessionId.value, command.memberId.value)
+            absenceReasonPersistencePort.findBySessionIdAndMemberId(command.sessionId.value, memberId)
                 ?: throw AbsenceReasonNotFoundException()
 
-        val decision = if (command.approved) AbsenceReasonStatus.APPROVED else AbsenceReasonStatus.REJECTED
         val expectedVersion = command.expectedReviewVersion
         if (expectedVersion != null && expectedVersion != absenceReason.reviewVersion) {
             throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_REVIEW_VERSION_CONFLICT)
@@ -150,33 +175,195 @@ class AbsenceReasonCommandService(
         if (attendanceStatus != null && (!reversesApproval || attendanceStatus == AttendanceStatus.EXCUSED_ABSENT)) {
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
-        if (absenceReason.status == decision) return
+        if (command.approved) return approve(session, absenceReason, command)
+        // 반려에는 유형·예상 출석을 쓰지 않는다(보내도 무시).
+
+        val cohortId = session.cohortId.value
+        if (absenceReason.status == AbsenceReasonStatus.REJECTED) {
+            return result(
+                cohortId,
+                absenceReason,
+                changed = false,
+            )
+        }
         if (absenceReason.status != AbsenceReasonStatus.PENDING && expectedVersion == null) {
             throw AbsenceReasonReviewConflictException()
         }
         if (reversesApproval && attendanceStatus == null) {
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
-
-        val newAttendance = if (command.approved) AttendanceStatus.EXCUSED_ABSENT else attendanceStatus
-        if (newAttendance == AttendanceStatus.PENDING &&
+        if (attendanceStatus == AttendanceStatus.PENDING &&
             cohortPersistencePort.findById(session.cohortId)?.isActive != true
         ) {
             throw BusinessException(AttendanceExceptionCode.ATTENDANCE_REOPEN_CLOSED)
         }
-        if (newAttendance != null) {
-            attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, newAttendance)
+        if (attendanceStatus != null) {
+            attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, attendanceStatus)
         }
-        if (command.approved) absenceReason.approve() else absenceReason.reject()
-
+        val freesLateAllowance = absenceReason.usesLateAllowance
+        absenceReason.reject()
         absenceReasonPersistencePort.save(absenceReason)
-        eventPublisher.publishEvent(
-            AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, command.approved),
+        eventPublisher.publishEvent(AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, null))
+        return result(cohortId, absenceReason, changed = true, includeCandidates = freesLateAllowance)
+    }
+
+    /**
+     * 승인 또는 승인 결과 재심사. 이미 승인된 사유서는 reviewVersion 을 받은 재심사에서만 결과를 다시 계산하고,
+     * 결과(유형·출석)가 같고 실제 출석도 그 결과와 같으면 아무것도 바꾸지 않는다. 버전 없는 같은 결정과
+     * 이전 버전 API 의 같은 결정은 이전처럼 무시한다.
+     */
+    private fun approve(
+        session: Session,
+        absenceReason: AbsenceReason,
+        command: AbsenceReasonReviewCommand,
+    ): AbsenceReasonReviewResponse {
+        val cohortId = session.cohortId.value
+        if (command.expectedAttendanceStatus.let { it != null && it !in APPROVAL_ATTENDANCE_STATUSES }) {
+            throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
+        }
+        val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
+        // 규정 도입 전 승인(승인 결과 없음)은 재승인으로 바꾸지 않는다. 새 규정을 적용하려면 반려로 정정한 뒤 다시 승인한다.
+        val legacyApproval = wasApproved && absenceReason.reviewOutcome == null
+        if (wasApproved && (command.expectedReviewVersion == null || !command.allowReReview || legacyApproval)) {
+            return result(
+                cohortId,
+                absenceReason,
+                changed = false,
+            )
+        }
+        if (absenceReason.status == AbsenceReasonStatus.REJECTED && command.expectedReviewVersion == null) {
+            throw AbsenceReasonReviewConflictException()
+        }
+
+        val type = resolveReasonType(absenceReason, command.reasonType)
+        val used = lateAllowanceUsed(cohortId, absenceReason, excludeSelf = true)
+        val outcome = AbsenceReasonReviewOutcome.of(type, used)
+        val expected = command.expectedAttendanceStatus
+        if (expected != null && expected != outcome.attendanceStatus) {
+            throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED)
+        }
+        // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
+        val currentAttendance =
+            attendancePersistencePort.findAttendanceBy(session.id!!.value, command.memberId.value)?.status
+        if (wasApproved &&
+            absenceReason.reasonType == type &&
+            absenceReason.reviewOutcome == outcome &&
+            currentAttendance == outcome.attendanceStatus
+        ) {
+            return result(cohortId, absenceReason, changed = false)
+        }
+
+        val freesLateAllowance = absenceReason.usesLateAllowance && outcome != AbsenceReasonReviewOutcome.LATE_ALLOWANCE
+        // 제출자에게 알릴지는 승인 전에 반영돼 있던 출석과 비교한다.
+        val previousAttendance = if (wasApproved) currentAttendance else null
+        attendanceCommandService.updateAttendanceAfterReview(session, command.memberId, outcome.attendanceStatus)
+        absenceReason.approve(type, outcome, clock.instant())
+        absenceReasonPersistencePort.save(absenceReason)
+        // 유형만 바뀌고 제출자가 보는 출석 결과가 같으면 알리지 않는다.
+        if (previousAttendance != outcome.attendanceStatus) {
+            eventPublisher.publishEvent(
+                AbsenceReasonReviewedEvent(command.sessionId, command.memberId, session.week, outcome),
+            )
+        }
+        return result(cohortId, absenceReason, changed = true, includeCandidates = freesLateAllowance)
+    }
+
+    /** 선택지와 같은 내용이면 그 유형으로 고정한다. 자유 입력은 운영진이 고른 유형, 없으면 이전에 정한 유형을 쓴다. */
+    private fun resolveReasonType(
+        absenceReason: AbsenceReason,
+        requested: AbsenceReasonType?,
+    ): AbsenceReasonType {
+        val labelType = AbsenceReasonType.fromLabel(absenceReason.contents)
+        if (labelType != null) {
+            if (requested != null && requested != labelType) {
+                throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_TYPE_MISMATCH)
+            }
+            return labelType
+        }
+        return requested ?: absenceReason.reasonType
+            ?: throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_TYPE_REQUIRED)
+    }
+
+    private fun lateAllowanceUsed(
+        cohortId: Long,
+        absenceReason: AbsenceReason,
+        excludeSelf: Boolean,
+    ): Int {
+        val memberId = absenceReason.memberId.value
+        val exclude = absenceReason.id?.value.takeIf { excludeSelf }
+        return absenceReasonPersistencePort.countLateAllowanceUsage(cohortId, listOf(memberId), exclude)[memberId] ?: 0
+    }
+
+    private fun result(
+        cohortId: Long,
+        absenceReason: AbsenceReason,
+        changed: Boolean,
+        includeCandidates: Boolean = false,
+    ): AbsenceReasonReviewResponse {
+        val used = lateAllowanceUsed(cohortId, absenceReason, excludeSelf = false)
+        val limit = AbsenceReasonType.LATE_ALLOWANCE_LIMIT
+        val candidates =
+            if (includeCandidates && used < limit) {
+                reReviewCandidates(cohortId, absenceReason.memberId)
+            } else {
+                emptyList()
+            }
+        return AbsenceReasonReviewResponse(
+            changed = changed,
+            status = absenceReason.status.name,
+            reasonType = absenceReason.effectiveReasonType,
+            reviewOutcome = absenceReason.reviewOutcome,
+            reviewVersion = absenceReason.reviewVersion,
+            lateAllowance = LateAllowanceUsage(used = used, limit = limit),
+            freedLateAllowance = if (includeCandidates) 1 else 0,
+            reReviewCandidates = candidates,
         )
+    }
+
+    /** 한도 초과로 결석 처리된 같은 기수 승인 사유서를 승인 순서대로. 화면 이동과 재심사 요청에 필요한 값을 담는다. */
+    private fun reReviewCandidates(
+        cohortId: Long,
+        memberId: MemberId,
+    ): List<ReReviewCandidate> {
+        val reasons = absenceReasonPersistencePort.findLimitExceeded(cohortId, memberId.value)
+        if (reasons.isEmpty()) return emptyList()
+        val memberName = memberQueryUseCase.getMemberById(memberId).name
+        return reasons.mapNotNull { reason ->
+            val candidateSession =
+                sessionPersistencePort.findSessionById(reason.sessionId.value) ?: return@mapNotNull null
+            ReReviewCandidate(
+                sessionId = reason.sessionId.value,
+                week = candidateSession.week,
+                memberId = memberId.value,
+                memberName = memberName,
+                contents = reason.contents,
+                reasonType = reason.reasonType,
+                reviewOutcome = reason.reviewOutcome,
+                attendanceStatus =
+                    attendancePersistencePort
+                        .findAttendanceBy(reason.sessionId.value, memberId.value)
+                        ?.status
+                        ?.name,
+                approvedAt = instantToLocalDateTime(reason.approvedAt),
+                reviewVersion = reason.reviewVersion,
+            )
+        }
     }
 
     private fun AbsenceReason.ensureEditable() {
         if (status == AbsenceReasonStatus.APPROVED) throw AbsenceReasonReviewConflictException()
+    }
+
+    /**
+     * 신규·변경 사유는 정해진 선택지만 허용한다. 규정 도입 전 자유 입력 사유서는 원문을 그대로 다시 낼 때만 유지한다.
+     */
+    private fun ensureSupportedContents(
+        existing: AbsenceReason?,
+        contents: String,
+    ) {
+        if (AbsenceReasonType.fromLabel(contents) != null) return
+        if (existing != null && existing.contents == contents) return
+        throw BusinessException(AttendanceExceptionCode.UNSUPPORTED_ABSENCE_REASON_TYPE)
     }
 
     private fun lockSession(sessionId: SessionId): Session =
@@ -313,6 +500,10 @@ class AbsenceReasonCommandService(
     }
 
     companion object {
+        /** 승인으로 나올 수 있는 출석 상태. expectedAttendanceStatus 에 다른 값이 오면 요청 오류다. */
+        private val APPROVAL_ATTENDANCE_STATUSES =
+            AbsenceReasonReviewOutcome.entries.map { it.attendanceStatus }.toSet()
+
         /** absence_reasons.contents 컬럼 길이 */
         const val MAX_CONTENTS_LENGTH = 50
     }
