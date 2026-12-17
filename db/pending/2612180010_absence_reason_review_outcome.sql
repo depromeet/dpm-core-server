@@ -16,7 +16,11 @@
 --       - 롤백 기간에 구버전 앱으로 승인한 건은 review_outcome 이 NULL(규정 도입 전 승인과 같은 취급)로 남는다.
 --       - 새 앱이 지각 인정(LATE_ALLOWANCE)으로 승인한 건을 구버전 앱에서 반려 후 재승인하거나 인정결석으로 바꾸면
 --         review_outcome 은 LATE_ALLOWANCE 인데 출석은 EXCUSED_ABSENT 가 될 수 있다.
---         재배포 전 아래 ROLLBACK CHECK 로 확인하고, 해당 건은 운영진이 사유서 심사(재심사)로 정정한다(일괄 UPDATE 하지 않음).
+--         재배포 전 아래 ROLLBACK CHECK [1] 로 확인하고, 해당 건은 운영진이 사유서 심사(재심사)로 정정한다(일괄 UPDATE 하지 않음).
+--       - 구버전 앱은 사유서 내용을 바꿀 때 reason_type 을 지우지 않는다. 롤백 기간에 내용이 자유 입력으로 바뀌면
+--         예전 유형이 남아 재배포 후 그 유형으로 승인될 수 있다(선택지 문구로 바뀐 건은 문구의 유형이 우선이라 영향 없음).
+--         재배포 전 ROLLBACK CHECK [2] 로 롤백 기간에 바뀐 자유 입력 건을 찾아 운영진이 유형을 확인한다.
+--         운영진이 자유 입력에 직접 정한 유형도 같은 모양이므로 일괄 초기화하지 않는다.
 -- =============================================================================
 
 -- [1] absence_reasons.reason_type
@@ -124,6 +128,7 @@ FROM absence_reasons;
 -- =============================================================================
 -- ROLLBACK CHECK (읽기 전용 — 앱 롤백 후 재배포 전에만 확인)
 -- =============================================================================
+-- [1] 승인 결과와 실제 출석이 어긋난 승인 건
 -- SELECT r.absence_reason_id, r.session_id, r.member_id, r.review_outcome, a.status AS attendance_status
 -- FROM absence_reasons r
 -- JOIN attendances a ON a.session_id = r.session_id AND a.member_id = r.member_id AND a.deleted_at IS NULL
@@ -132,6 +137,14 @@ FROM absence_reasons;
 --   AND a.status <> CASE r.review_outcome
 --       WHEN 'EXCUSED' THEN 'EXCUSED_ABSENT' WHEN 'LATE_ALLOWANCE' THEN 'LATE' ELSE 'ABSENT' END;
 -- 기대값: 0행
+--
+-- [2] 롤백 기간(@rollback_started_at 이후, UTC)에 자유 입력으로 바뀌었는데 예전 유형이 남은 건. 운영진이 유형을 확인한다.
+-- SET @rollback_started_at = '2026-12-31 00:00:00';
+-- SELECT r.absence_reason_id, r.session_id, r.member_id, r.status, r.reason_type, r.contents, r.updated_at
+-- FROM absence_reasons r
+-- WHERE r.reason_type IS NOT NULL
+--   AND r.updated_at >= @rollback_started_at
+--   AND r.contents NOT IN ('코딩 테스트·취업 활동', '회사 출장·워크숍', '가족 결혼', '가족 장례', '본인 상견례');
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.

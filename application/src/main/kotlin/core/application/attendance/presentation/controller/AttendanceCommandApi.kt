@@ -121,7 +121,8 @@ interface AttendanceCommandApi {
                 "attendanceStatus 는 PENDING, PRESENT, LATE, ABSENT, EXCUSED_ABSENT 중 하나이며 " +
                 "그 밖의 값은 400(GLOBAL-400-01)입니다. " +
                 "수정 시 기존 출석 인증 시각을 지우고 명단에서 isManuallyUpdated로 표시합니다. " +
-                "승인된 사유서가 있으면 인정결석 이외의 상태는 심사 정정에서 변경하세요.",
+                "승인된 사유서가 있으면 승인 결과가 반영한 출석(인정결석·지각·한도 초과 결석)과 같은 상태만 허용하고, " +
+                "다른 상태는 사유서 심사에서 정정하세요(ATTENDANCE-409-04).",
         requestBody =
             RequestBody(
                 description = "출석 상태 갱신 요청",
@@ -464,7 +465,7 @@ interface AttendanceCommandApi {
             ApiResponse(
                 responseCode = "409",
                 description =
-                    "ATTENDANCE-409-03 버전 없이 심사 정정, ATTENDANCE-409-05 이미 바뀐 사유서, ATTENDANCE-409-06 재인증 불가, " +
+                    "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
                         "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
