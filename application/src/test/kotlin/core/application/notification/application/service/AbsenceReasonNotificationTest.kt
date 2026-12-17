@@ -2,6 +2,7 @@ package core.application.notification.application.service
 
 import com.sun.net.httpserver.HttpServer
 import core.application.notification.application.event.AbsenceReasonNotificationListener
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.cohort.vo.CohortId
 import core.domain.member.port.outbound.MemberRolePersistencePort
 import core.domain.member.vo.MemberId
@@ -16,7 +17,7 @@ import core.persistence.expo.ExpoPushTicket
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -34,18 +35,20 @@ class AbsenceReasonNotificationTest {
     private val session = SessionId(456)
 
     @ParameterizedTest
-    @ValueSource(booleans = [true, false])
-    fun `심사 결과는 제출자 기기에만 해당 결정과 세션 번호를 보낸다`(approved: Boolean) {
+    @CsvSource(
+        "EXCUSED, ABSENCE_REASON_APPROVED",
+        "LATE_ALLOWANCE, ABSENCE_REASON_LATE_APPROVED",
+        "LIMIT_EXCEEDED_ABSENT, ABSENCE_REASON_LIMIT_EXCEEDED",
+        ", ABSENCE_REASON_REJECTED",
+    )
+    fun `심사 결과는 제출자 기기에만 최종 판정별 문구와 세션 번호를 보낸다`(
+        outcome: AbsenceReasonReviewOutcome?,
+        type: NotificationMessageType,
+    ) {
         val devices = listOf("device")
         given(tokens.findTokensForRecipients(listOf(member))).willReturn(devices)
-        val type =
-            if (approved) {
-                NotificationMessageType.ABSENCE_REASON_APPROVED
-            } else {
-                NotificationMessageType.ABSENCE_REASON_REJECTED
-            }
 
-        listener.onReviewed(AbsenceReasonReviewedEvent(session, member, 2, approved))
+        listener.onReviewed(AbsenceReasonReviewedEvent(session, member, 2, outcome))
 
         verify(expo).sendBatch(
             devices,
@@ -98,7 +101,7 @@ class AbsenceReasonNotificationTest {
             val subject = AbsenceReasonNotificationListener(staff, AbsenceReasonPushService(tokens, client))
             given(tokens.findTokensForRecipients(listOf(member))).willReturn(listOf("device"))
 
-            subject.onReviewed(AbsenceReasonReviewedEvent(session, member, 2, true))
+            subject.onReviewed(AbsenceReasonReviewedEvent(session, member, 2, AbsenceReasonReviewOutcome.EXCUSED))
 
             assertThat(requests.get()).isEqualTo(1)
         } finally {

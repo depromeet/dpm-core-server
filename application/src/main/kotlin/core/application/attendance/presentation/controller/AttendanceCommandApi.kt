@@ -6,6 +6,7 @@ import core.application.attendance.presentation.request.AbsenceReportUpdateReque
 import core.application.attendance.presentation.request.AttendanceRecordRequest
 import core.application.attendance.presentation.request.AttendanceStatusBulkUpdateRequest
 import core.application.attendance.presentation.request.AttendanceStatusUpdateRequest
+import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.AttendanceRecordSuccessResponse
 import core.application.attendance.presentation.response.AttendanceResponse
 import core.application.common.exception.CustomResponse
@@ -149,7 +150,7 @@ interface AttendanceCommandApi {
                 description = "출석 상태 갱신 성공",
                 useReturnTypeSchema = true,
             ),
-            ApiResponse(responseCode = "409", description = "ATTENDANCE-409-04 승인된 사유서와 충돌"),
+            ApiResponse(responseCode = "409", description = APPROVED_REASON_CONFLICT_DESCRIPTION),
         ],
     )
     fun updateAttendance(
@@ -195,7 +196,7 @@ interface AttendanceCommandApi {
                 description = "출석 상태 일괄 갱신 성공",
                 useReturnTypeSchema = true,
             ),
-            ApiResponse(responseCode = "409", description = "ATTENDANCE-409-04 승인된 사유서와 충돌"),
+            ApiResponse(responseCode = "409", description = APPROVED_REASON_CONFLICT_DESCRIPTION),
         ],
     )
     fun updateAttendanceBulk(
@@ -224,7 +225,7 @@ interface AttendanceCommandApi {
                                 name = "이미지 첨부",
                                 value = """
                                     {
-                                        "contents": "아파서 병원다녀옴",
+                                        "contents": "가족 결혼",
                                         "imageIds": [12, 15]
                                     }
                                 """,
@@ -233,7 +234,7 @@ interface AttendanceCommandApi {
                                 name = "반려된 사유서 재제출(기존 첨부 유지, 첨부가 없으면 400)",
                                 value = """
                                     {
-                                        "contents": "아파서 병원다녀옴"
+                                        "contents": "가족 결혼"
                                     }
                                 """,
                             ),
@@ -281,7 +282,7 @@ interface AttendanceCommandApi {
                                 name = "첨부 순서 변경/교체",
                                 value = """
                                     {
-                                        "contents": "갑자기 일이 생겨 불참",
+                                        "contents": "코딩 테스트·취업 활동",
                                         "imageIds": [15, 12]
                                     }
                                 """,
@@ -290,7 +291,7 @@ interface AttendanceCommandApi {
                                 name = "내용만 수정(기존 첨부 유지)",
                                 value = """
                                     {
-                                        "contents": "갑자기 일이 생겨 불참"
+                                        "contents": "코딩 테스트·취업 활동"
                                     }
                                 """,
                             ),
@@ -351,16 +352,24 @@ interface AttendanceCommandApi {
     @Operation(
         summary = "결석 사유 검토·정정 (운영진)",
         description =
-            "최초 승인 시 인정결석으로 변경하고, 최초 반려 시 기존 출석 상태를 유지합니다. " +
+            "승인 결과는 사유 유형으로 정합니다. 가족 결혼·가족 장례·본인 상견례는 인정결석(EXCUSED_ABSENT), " +
+                "코딩 테스트·취업 활동과 회사 출장·워크숍은 같은 기수에서 운영진 승인 완료 순서로 합산 2회까지 지각(LATE), " +
+                "이후는 결석(ABSENT, 한도 초과)입니다. 반려·인정결석·한도 초과·일반 지각은 사용 횟수에 넣지 않습니다. " +
+                "최초 반려 시 기존 출석 상태를 유지합니다. " +
                 "이미 심사한 사유서를 정정할 때는 사유서 조회 응답의 reviewVersion을 expectedReviewVersion에 넣으세요. " +
+                "승인된 사유서에 버전과 함께 승인을 다시 요청하면 결과를 다시 계산하고, 같으면 아무것도 바꾸지 않습니다(changed=false). " +
+                "지각 인정 승인을 반려로 정정해 한도가 비면 응답 reReviewCandidates 에 한도 초과 결석 사유서를 승인 순서로 돌려줍니다. " +
+                "후보는 자동으로 바뀌지 않으며, 후보의 sessionId·memberId 경로에 후보 reviewVersion 으로 승인을 다시 요청할 때만 바뀝니다. " +
                 "승인에서 반려로 정정할 때는 finalAttendanceStatus를 지정합니다. " +
                 "활성 기수이고 지각 인정 마감이 19시 이내인 세션에 한해 PENDING을 선택해 디퍼의 인증을 다시 열 수 있습니다. " +
                 "선택 가능 시간은 세션 당일 출석 인증 시작부터 19시 전까지입니다. " +
-                "반려에서 승인으로 정정하면 인정결석으로 바뀝니다.",
+                "반려에서 승인으로 정정하면 사유 유형에 따른 결과로 바뀝니다.",
         requestBody =
             RequestBody(
                 description =
-                    "심사 결과가 실제로 바뀌면 제출자에게 ABSENCE_REASON_APPROVED 또는 ABSENCE_REASON_REJECTED 푸시를 보냅니다. " +
+                    "심사 결과가 실제로 바뀌면 커밋 후 제출자에게 결과별 푸시를 보냅니다: " +
+                        "ABSENCE_REASON_APPROVED(인정결석), ABSENCE_REASON_LATE_APPROVED(지각 인정), " +
+                        "ABSENCE_REASON_LIMIT_EXCEEDED(한도 초과 결석), ABSENCE_REASON_REJECTED(반려). 운영진 푸시는 없습니다. " +
                         "이전 reviewVersion으로 요청하면 ATTENDANCE-409-05를 반환합니다. " +
                         "정정 응답을 받지 못하고 같은 요청을 다시 보내도 이 오류가 날 수 있습니다. " +
                         "사유서와 출석을 다시 조회해 원하는 결과가 이미 반영됐는지 확인하세요. " +
@@ -375,7 +384,28 @@ interface AttendanceCommandApi {
                                 name = "결석 사유 승인 요청 예시",
                                 value = """
                                     {
-                                        "approved": true
+                                        "approved": true,
+                                        "expectedAttendanceStatus": "LATE"
+                                    }
+                                """,
+                            ),
+                            ExampleObject(
+                                name = "유형을 알 수 없는 자유 입력 사유서 승인",
+                                value = """
+                                    {
+                                        "approved": true,
+                                        "reasonType": "FAMILY_WEDDING",
+                                        "expectedAttendanceStatus": "EXCUSED_ABSENT"
+                                    }
+                                """,
+                            ),
+                            ExampleObject(
+                                name = "한도 초과 결석 재심사",
+                                value = """
+                                    {
+                                        "approved": true,
+                                        "expectedReviewVersion": "130:APPROVED:2026-11-21T06:00:00Z",
+                                        "expectedAttendanceStatus": "LATE"
                                     }
                                 """,
                             ),
@@ -398,17 +428,65 @@ interface AttendanceCommandApi {
         value = [
             ApiResponse(
                 responseCode = "200",
-                description = "심사가 끝났습니다. 응답 본문에 심사 결과 데이터가 없으므로 사유서와 출석 정보를 다시 조회하세요.",
+                description = "심사 결과. changed=false 면 이미 같은 결과라 아무것도 바꾸지 않았습니다.",
                 useReturnTypeSchema = true,
+                content = [
+                    Content(
+                        mediaType = "application/json",
+                        examples = [
+                            ExampleObject(
+                                name = "지각 인정 승인 취소 후 재심사 후보",
+                                value = """
+                                    {
+                                        "status": "OK",
+                                        "message": "요청에 성공했습니다",
+                                        "code": "GLOBAL-200-01",
+                                        "data": {
+                                            "changed": true,
+                                            "status": "REJECTED",
+                                            "reasonType": "CODING_TEST_JOB",
+                                            "reviewOutcome": null,
+                                            "reviewVersion": "123:REJECTED:2026-11-28T06:00:00Z",
+                                            "lateAllowance": { "used": 1, "limit": 2 },
+                                            "freedLateAllowance": 1,
+                                            "reReviewCandidates": [
+                                                {
+                                                    "sessionId": 15,
+                                                    "week": 6,
+                                                    "memberId": 34,
+                                                    "memberName": "홍길동",
+                                                    "contents": "회사 출장·워크숍",
+                                                    "reasonType": "BUSINESS_TRIP",
+                                                    "reviewOutcome": "LIMIT_EXCEEDED_ABSENT",
+                                                    "attendanceStatus": "ABSENT",
+                                                    "approvedAt": "2026-11-21T15:00:00",
+                                                    "reviewVersion": "130:APPROVED:2026-11-21T06:00:00Z"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                """,
+                            ),
+                        ],
+                    ),
+                ],
             ),
             ApiResponse(
                 responseCode = "404",
                 description = "SESSION-404-01 세션 없음, ATTENDANCE-404-01 승인할 출석 기록 없음, ATTENDANCE-404-02 사유서 없음",
             ),
-            ApiResponse(responseCode = "400", description = "ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정"),
+            ApiResponse(
+                responseCode = "400",
+                description =
+                    "ATTENDANCE-400-06 승인 취소 출석 상태 누락 또는 잘못된 상태 지정, " +
+                        "ATTENDANCE-400-10 유형을 알 수 없는 사유서를 reasonType 없이 승인, " +
+                        "ATTENDANCE-400-11 선택지로 정해진 유형과 다른 reasonType",
+            ),
             ApiResponse(
                 responseCode = "409",
-                description = "ATTENDANCE-409-03 버전 없이 심사 정정, ATTENDANCE-409-05 이미 바뀐 사유서, ATTENDANCE-409-06 재인증 불가",
+                description =
+                    "ATTENDANCE-409-03 버전 없이 심사 정정, ATTENDANCE-409-05 이미 바뀐 사유서, ATTENDANCE-409-06 재인증 불가, " +
+                        "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜",
             ),
         ],
     )
@@ -416,7 +494,7 @@ interface AttendanceCommandApi {
         sessionId: SessionId,
         memberId: MemberId,
         request: AbsenceReasonReviewRequest,
-    ): CustomResponse<Void>
+    ): CustomResponse<AbsenceReasonReviewResponse>
 }
 
 private const val ABSENCE_REASON_IMAGE_FLOW =
@@ -428,4 +506,10 @@ private const val ABSENCE_REASON_400_DESCRIPTION =
     "ATTENDANCE-400-02 사유 없음, ATTENDANCE-400-03 50자 초과, " +
         "ATTENDANCE-400-04 없거나 본인 것이 아닌 이미지/잘못된 id, ATTENDANCE-400-05 같은 이미지 id 중복, " +
         "ATTENDANCE-400-07 증빙 없음(새 사유서 imageIds 생략, [] 요청, 첨부 없는 사유서의 생략), " +
-        "ATTENDANCE-400-08 내용이 같은 이미지 중복"
+        "ATTENDANCE-400-08 내용이 같은 이미지 중복, " +
+        "ATTENDANCE-400-09 정해진 선택지가 아닌 사유(기존 자유 입력 사유서는 원문 그대로일 때만 유지)"
+
+private const val APPROVED_REASON_CONFLICT_DESCRIPTION =
+    "ATTENDANCE-409-04 승인된 사유서가 반영한 출석(인정결석·지각·한도 초과 결석)과 다른 상태로 바꾸려 함. " +
+        "같은 상태로의 갱신은 허용합니다. 운영진 화면은 응답 메시지를 그대로 보여주고 " +
+        "해당 세션의 사유서 심사 화면으로 안내하세요. 정정은 사유서 심사(승인 취소 시 finalAttendanceStatus)에서 합니다."

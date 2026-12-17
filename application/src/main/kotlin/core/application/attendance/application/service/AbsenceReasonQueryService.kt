@@ -1,17 +1,23 @@
 package core.application.attendance.application.service
 
 import core.application.attendance.presentation.response.AbsenceReasonImageInfo
+import core.application.attendance.presentation.response.ApprovalPreview
+import core.application.attendance.presentation.response.LateAllowanceUsage
 import core.application.attendance.presentation.response.MyAbsenceReasonResponse
 import core.application.attendance.presentation.response.SessionAbsenceReasonItem
 import core.application.attendance.presentation.response.SessionAbsenceReasonsResponse
 import core.application.common.converter.TimeMapper.instantToLocalDateTime
 import core.domain.absencereason.aggregate.AbsenceReason
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
+import core.domain.absencereason.enums.AbsenceReasonStatus
+import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.port.outbound.AbsenceReasonImagePersistencePort
 import core.domain.absencereason.port.outbound.AbsenceReasonPersistencePort
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
+import core.domain.session.port.outbound.SessionPersistencePort
 import core.domain.session.vo.SessionId
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -23,6 +29,7 @@ class AbsenceReasonQueryService(
     private val absenceReasonImagePersistencePort: AbsenceReasonImagePersistencePort,
     private val imagePersistencePort: ImagePersistencePort,
     private val memberQueryUseCase: MemberQueryUseCase,
+    private val sessionPersistencePort: SessionPersistencePort,
 ) {
     /**
      * 로그인한 디퍼가 해당 세션에 제출한 결석 사유서를 조회한다. 제출 이력이 없으면 null 을 반환한다.
@@ -43,6 +50,8 @@ class AbsenceReasonQueryService(
                     images = imageIds.map { AbsenceReasonImageInfo(it.value, fileNames[it]) },
                     createdAt = instantToLocalDateTime(reason.createdAt),
                     updatedAt = instantToLocalDateTime(reason.updatedAt),
+                    reasonType = reason.effectiveReasonType,
+                    reviewOutcome = reason.reviewOutcome,
                 )
             }
 
@@ -64,12 +73,30 @@ class AbsenceReasonQueryService(
         val imageIds: Map<Long, List<ImageId>> =
             absenceReasonImagePersistencePort.findImageIdsByAbsenceReasonIds(reasons.mapNotNull { it.id?.value })
         val fileNames = findFileNames(imageIds.values.flatten())
+        val cohortId = sessionPersistencePort.findSessionById(sessionId.value)?.cohortId?.value
+        val usage: Map<Long, Int> =
+            cohortId
+                ?.let {
+                    absenceReasonPersistencePort.countLateAllowanceUsage(
+                        it,
+                        reasons.map {
+                                r ->
+                            r.memberId.value
+                        },
+                    )
+                }
+                .orEmpty()
+        val limit = AbsenceReasonType.LATE_ALLOWANCE_LIMIT
 
         val items =
             reasons
                 .sortedByDescending { it.createdAt }
                 .map { reason ->
                     val reasonImageIds = reason.id?.let { imageIds[it.value] }.orEmpty()
+                    val used = usage[reason.memberId.value] ?: 0
+                    // 다시 승인할 때는 이 사유서 자신의 사용분을 빼고 계산한다.
+                    val usedByOthers = used - if (reason.usesLateAllowance) 1 else 0
+                    val types = reason.effectiveReasonType?.let(::listOf) ?: AbsenceReasonType.entries
                     SessionAbsenceReasonItem(
                         memberId = reason.memberId.value,
                         memberName = memberNames[reason.memberId] ?: "",
@@ -80,6 +107,20 @@ class AbsenceReasonQueryService(
                         createdAt = instantToLocalDateTime(reason.createdAt),
                         updatedAt = instantToLocalDateTime(reason.updatedAt),
                         reviewVersion = reason.reviewVersion,
+                        reasonType = reason.effectiveReasonType,
+                        reviewOutcome = reason.reviewOutcome,
+                        approvedAt = instantToLocalDateTime(reason.approvedAt),
+                        lateAllowance = LateAllowanceUsage(used = used, limit = limit),
+                        approvalPreview =
+                            types.map { type ->
+                                val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
+                                ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
+                            },
+                        requiresReasonType = reason.effectiveReasonType == null,
+                        reReviewAvailable =
+                            reason.status == AbsenceReasonStatus.APPROVED &&
+                                reason.reviewOutcome == AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT &&
+                                used < limit,
                     )
                 }
 
