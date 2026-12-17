@@ -38,8 +38,9 @@ class ImageUploadRepository(
         uploadId: String,
         token: String,
         etag: String,
+        contentSha256: String,
         leaseUntil: Instant,
-    ): Boolean = imageUploadJpaRepository.markValidated(uploadId, token, etag, leaseUntil) == 1
+    ): Boolean = imageUploadJpaRepository.markValidated(uploadId, token, etag, contentSha256, leaseUntil) == 1
 
     override fun reject(
         uploadId: String,

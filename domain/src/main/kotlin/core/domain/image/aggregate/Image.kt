@@ -18,6 +18,8 @@ class Image(
     val createdAt: Instant,
     /** 업로드할 때 받은 원본 파일명. 표시용이며, 파일명 없이 올렸거나 기능 도입 전 이미지는 null */
     val originalFileName: String? = null,
+    /** 검증한 원본 바이트의 SHA-256(소문자 hex). 기능 도입 전 이미지는 null 이며 내용 중복 판정에서 제외한다 */
+    val contentSha256: String? = null,
 ) {
     fun isOwnedBy(memberId: MemberId): Boolean = ownerMemberId == memberId
 
@@ -43,6 +45,7 @@ class Image(
             size: Long,
             createdAt: Instant,
             originalFileName: String? = null,
+            contentSha256: String? = null,
         ): Image =
             Image(
                 ownerMemberId = ownerMemberId,
@@ -51,6 +54,7 @@ class Image(
                 size = size,
                 originalFileName = originalFileName,
                 createdAt = createdAt,
+                contentSha256 = contentSha256,
             )
     }
 }

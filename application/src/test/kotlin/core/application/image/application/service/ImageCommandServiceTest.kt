@@ -23,6 +23,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -86,6 +87,21 @@ class ImageCommandServiceTest {
         assertThat(completed.parId).isNull()
         assertThat(completed.leaseToken).isNull()
         assertTempFilesDeleted()
+    }
+
+    @Test
+    fun `검증한 바이트의 SHA-256 을 세션과 이미지에 남기고 같은 uploadId 재시도는 같은 이미지를 돌려준다`() {
+        val bytes = ImageFixtures.png()
+        val upload = uploaded(bytes)
+        val expected = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        val first = service.completeUpload(owner, upload.id) as ImageUploadCompletion.Completed
+        val retry = service.completeUpload(owner, upload.id) as ImageUploadCompletion.Completed
+
+        assertThat(images.images.values.single().contentSha256).isEqualTo(expected)
+        assertThat(uploads.uploads.getValue(upload.id).contentSha256).isEqualTo(expected)
+        assertThat(retry.image.imageId).isEqualTo(first.image.imageId)
+        assertThat(images.images).hasSize(1)
     }
 
     @Test

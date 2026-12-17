@@ -22,6 +22,8 @@ import core.domain.member.vo.MemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -65,7 +67,13 @@ class ImageCommandService(
         val now = Instant.now(clock)
         val uploadId = UUID.randomUUID().toString()
         val stagingKey = ImageUpload.STAGING_KEY_PREFIX + uploadId
-        val par = imageStoragePort.createUploadUrl(stagingKey, now.plus(properties.uploadUrlTtl))
+        val par =
+            try {
+                imageStoragePort.createUploadUrl(stagingKey, now.plus(properties.uploadUrlTtl))
+            } catch (e: Exception) {
+                logger.warn(e) { "$LOG_PREFIX stage=ISSUE 업로드 URL 발급 실패: memberId=${ownerMemberId.value}" }
+                throw e
+            }
         try {
             imageUploadPersistencePort.save(
                 ImageUpload.create(
@@ -80,8 +88,14 @@ class ImageCommandService(
                 ),
             )
         } catch (e: Exception) {
+            logger.warn(e) { "$LOG_PREFIX stage=ISSUE 업로드 세션 저장 실패: uploadId=$uploadId" }
             runQuietly("세션 저장 실패 후 PAR 회수", uploadId) { imageStoragePort.revokeUrl(par.parId) }
             throw e
+        }
+        // URL·파일명은 남기지 않는다.
+        logger.info {
+            "$LOG_PREFIX stage=ISSUE 업로드 URL 발급: uploadId=$uploadId, memberId=${ownerMemberId.value}, " +
+                "contentType=${type.mimeType}, size=$size"
         }
         return ImageUploadCreateResponse(uploadId, par.url, par.expiresAt)
     }
@@ -163,6 +177,7 @@ class ImageCommandService(
             try {
                 inspect(upload)
             } catch (e: Exception) {
+                logger.warn(e) { "$LOG_PREFIX stage=VERIFY 검증 중 오류: uploadId=${upload.id}" }
                 runQuietly("검증 lease 반환", upload.id) {
                     imageUploadPersistencePort.releaseVerification(upload.id, token)
                 }
@@ -172,16 +187,25 @@ class ImageCommandService(
         return when (inspection) {
             Inspection.NotUploaded -> {
                 imageUploadPersistencePort.releaseVerification(upload.id, token)
+                // 프론트의 저장소 PUT 은 서버가 관측하지 못한다. 미전송·실패·지연 중 무엇인지는 클라이언트 기록으로 구분한다.
+                logger.info { "$LOG_PREFIX stage=VERIFY 업로드 객체 없음(클라이언트 PUT 미완료, 서버 관측 불가): uploadId=${upload.id}" }
                 throw ImageUploadException(ImageExceptionCode.NOT_UPLOADED)
             }
             is Inspection.Rejected -> {
                 if (!imageUploadPersistencePort.reject(upload.id, token, inspection.code.name)) return false
+                logger.info { "$LOG_PREFIX stage=VERIFY 검증 거절: uploadId=${upload.id}, code=${inspection.code.name}" }
                 runQuietly("거절된 업로드 정리", upload.id) { removeStaging(upload) }
                 throw InvalidImageException(inspection.code)
             }
             is Inspection.Valid -> {
                 val leaseUntil = Instant.now(clock).plus(properties.processingLease)
-                imageUploadPersistencePort.markValidated(upload.id, token, inspection.etag, leaseUntil)
+                imageUploadPersistencePort.markValidated(
+                    upload.id,
+                    token,
+                    inspection.etag,
+                    inspection.contentSha256,
+                    leaseUntil,
+                )
             }
         }
     }
@@ -206,7 +230,8 @@ class ImageCommandService(
             if (rejection != null) return Inspection.Rejected(rejection)
 
             imageValidator.validate(temp, upload.contentType.mimeType)
-            return Inspection.Valid(downloaded.etag)
+            // 검증한 임시 파일(복사 원본과 같은 ETag 의 바이트)로 해시를 낸다. 저장소를 다시 읽지 않는다.
+            return Inspection.Valid(downloaded.etag, sha256Hex(temp))
         } catch (e: InvalidImageException) {
             return Inspection.Rejected(e.imageCode)
         } finally {
@@ -302,6 +327,7 @@ class ImageCommandService(
                 upload.size,
                 Instant.now(clock),
                 upload.originalFileName,
+                upload.contentSha256,
             )
         val saved =
             imageUploadPersistencePort.complete(upload.id, token, image) ?: return ImageUploadCompletion.InProgress
@@ -310,6 +336,7 @@ class ImageCommandService(
             removeStaging(upload)
             imageUploadPersistencePort.clearParId(upload.id)
         }
+        logger.info { "$LOG_PREFIX stage=COPY 업로드 완료: uploadId=${upload.id}, imageId=${saved.id?.value}" }
         return ImageUploadCompletion.Completed(
             ImageUploadResponse(
                 imageId = requireNotNull(saved.id) { "저장된 이미지에 id 가 없습니다" }.value,
@@ -326,6 +353,7 @@ class ImageCommandService(
         code: ImageExceptionCode,
     ): ImageUploadCompletion {
         if (!imageUploadPersistencePort.fail(upload.id, token, code.name)) return ImageUploadCompletion.InProgress
+        logger.warn { "$LOG_PREFIX stage=COPY 확정 실패: uploadId=${upload.id}, code=${code.name}" }
         runQuietly("실패한 업로드 정리", upload.id) { removeStaging(upload) }
         throw ImageUploadException(code)
     }
@@ -418,10 +446,26 @@ class ImageCommandService(
 
         data class Valid(
             val etag: String,
+            val contentSha256: String,
         ) : Inspection
+    }
+
+    private fun sha256Hex(file: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(file).use { input ->
+            val buffer = ByteArray(HASH_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
         private const val UUID_LENGTH = 36
+        private const val HASH_BUFFER_BYTES = 64 * 1024
+        private const val LOG_PREFIX = "[image-upload]"
     }
 }

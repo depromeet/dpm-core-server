@@ -47,6 +47,8 @@ class ImageUploadEntity(
     val leaseUntil: Instant?,
     @Column(name = "etag", length = 255)
     val etag: String?,
+    @Column(name = "content_sha256", length = 64)
+    val contentSha256: String?,
     @Column(name = "work_request_id", length = 255)
     val workRequestId: String?,
     @Column(name = "image_id")
@@ -69,6 +71,7 @@ class ImageUploadEntity(
             leaseToken = leaseToken,
             leaseUntil = leaseUntil,
             etag = etag,
+            contentSha256 = contentSha256,
             workRequestId = workRequestId,
             imageId = imageId?.let(::ImageId),
             failureCode = failureCode,
@@ -89,6 +92,7 @@ class ImageUploadEntity(
                 leaseToken = upload.leaseToken,
                 leaseUntil = upload.leaseUntil,
                 etag = upload.etag,
+                contentSha256 = upload.contentSha256,
                 workRequestId = upload.workRequestId,
                 imageId = upload.imageId?.value,
                 failureCode = upload.failureCode,

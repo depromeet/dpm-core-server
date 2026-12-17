@@ -10,12 +10,12 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
-/** 요청 본문 의미(생략=유지, []=해제, 순서)와 운영진 이미지 URL 조회 권한·응답을 확인한다. 저장 동작은 MySQL 통합 테스트에서 본다. */
+/** 요청 본문 의미(생략=유지, []=증빙 없음, 순서)와 운영진 이미지 URL 조회 권한·응답을 확인한다. 저장 동작은 MySQL 통합 테스트에서 본다. */
 class AbsenceReasonImageContractTest {
     private val objectMapper = jacksonObjectMapper()
 
     @Test
-    fun `imageIds 생략과 null 은 유지, 빈 배열은 해제, 값은 순서를 지킨다`() {
+    fun `imageIds 생략과 null 은 유지, 빈 배열은 빈 목록(서비스가 증빙 없음으로 거절), 값은 순서를 지킨다`() {
         assertThat(objectMapper.readValue<AbsenceReportCreateRequest>("""{"contents":"사유"}""").toImageIds()).isNull()
         assertThat(objectMapper.readValue<AbsenceReportUpdateRequest>("""{"contents":"사유","imageIds":null}""").toImageIds()).isNull()
         assertThat(objectMapper.readValue<AbsenceReportUpdateRequest>("""{"contents":"사유","imageIds":[]}""").toImageIds()).isEmpty()

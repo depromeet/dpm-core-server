@@ -50,7 +50,7 @@ interface ImageUploadJpaRepository : JpaRepository<ImageUploadEntity, String> {
     @Query(
         """
         update ImageUploadEntity u
-        set u.status = 'COPYING', u.etag = :etag, u.leaseUntil = :leaseUntil
+        set u.status = 'COPYING', u.etag = :etag, u.contentSha256 = :contentSha256, u.leaseUntil = :leaseUntil
         where u.id = :id and u.status = 'VERIFYING' and u.leaseToken = :token
         """,
     )
@@ -58,6 +58,7 @@ interface ImageUploadJpaRepository : JpaRepository<ImageUploadEntity, String> {
         @Param("id") id: String,
         @Param("token") token: String,
         @Param("etag") etag: String,
+        @Param("contentSha256") contentSha256: String,
         @Param("leaseUntil") leaseUntil: Instant,
     ): Int
 
