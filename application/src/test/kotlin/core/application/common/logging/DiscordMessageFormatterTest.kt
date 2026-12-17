@@ -120,9 +120,9 @@ class DiscordMessageFormatterTest {
 
     @Test
     fun `로그인한 요청이면 memberId 를 함께 보여준다`() {
-        val event = event("터졌다", NullPointerException(), mdc = mapOf(MdcLoggingFilter.MEMBER_ID to "1234"))
+        val event = event("터졌다", NullPointerException(), mdc = mapOf(MdcLoggingFilter.MEMBER_ID to "m:1234"))
 
-        assertThat(fieldsOf(embedOf(event))["사용자"]).isEqualTo("memberId 1234")
+        assertThat(fieldsOf(embedOf(event))["사용자"]).isEqualTo("m:1234")
     }
 
     @Test

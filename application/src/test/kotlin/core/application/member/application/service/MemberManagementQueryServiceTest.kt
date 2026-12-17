@@ -97,6 +97,55 @@ class MemberManagementQueryServiceTest {
     }
 
     @Test
+    fun `정보 미입력 카드는 디퍼의 파트와 팀 누락을 한 번씩 세고 운영진과 코어를 제외한다`() {
+        val rows =
+            listOf(
+                member(1, "가", MemberPart.WEB, team = 0),
+                member(2, "나", null),
+                member(3, "다", null, team = 0),
+                member(4, "라", null, team = 0),
+                member(5, "마", null, team = 0),
+                member(6, "바", null, team = 0, status = MemberStatus.PENDING),
+                member(7, "사", MemberPart.SERVER),
+            )
+        `when`(members.findManagementMembers(19)).thenReturn(rows)
+        `when`(roles.findActiveRoleAssignmentsByMemberIds(rows.map { it.memberId })).thenReturn(
+            mapOf(
+                1L to listOf(role("DEEPER"), role("ORGANIZER", 18)),
+                2L to listOf(role("DEEPER")),
+                3L to listOf(role("CORE")),
+                4L to listOf(role("ORGANIZER")),
+                5L to listOf(role("DEEPER")),
+                7L to listOf(role("DEEPER")),
+            ),
+        )
+
+        val result = service.getOverview(MemberManagementRequest(missingInformationOnly = true))
+
+        assertThat(result.members.map { it.memberId }).containsExactly(1L, 2L, 5L)
+        assertThat(result.summary.missingInformationCount).isEqualTo(result.totalElements)
+    }
+
+    @Test
+    fun `파트와 팀이 있어도 타입 미배정이면 카드에 포함하고 디퍼 총원에서는 제외한다`() {
+        `when`(members.findManagementMembers(19)).thenReturn(listOf(member(5, "마", MemberPart.WEB)))
+        val request = MemberManagementRequest(missingInformationOnly = true, memberTypes = listOf(MemberType.DEEPER, MemberType.UNASSIGNED))
+
+        val result = service.getOverview(request)
+
+        assertThat(result.members.single().memberType).isEqualTo("UNASSIGNED")
+        assertThat(result.summary.deeperCount).isZero()
+        assertThat(result.summary.missingInformationCount).isEqualTo(1)
+        assertThat(result.totalElements).isEqualTo(1)
+
+        `when`(roles.findActiveRoleAssignmentsByMemberIds(listOf(5L))).thenReturn(mapOf(5L to listOf(role("DEEPER"))))
+        val assigned = service.getOverview(request)
+        assertThat(assigned.summary.deeperCount).isEqualTo(1)
+        assertThat(assigned.summary.missingInformationCount).isZero()
+        assertThat(assigned.members).isEmpty()
+    }
+
+    @Test
     fun `총원은 타입 미배정 승인 회원을 포함하고 대기자는 제외하며 검색에 영향받지 않는다`() {
         val response = service.getOverview(MemberManagementRequest(search = "가", parts = listOf("WEB")))
         assertThat(response.totalElements).isEqualTo(1)

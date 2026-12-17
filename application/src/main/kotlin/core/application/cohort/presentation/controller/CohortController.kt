@@ -38,7 +38,7 @@ class CohortController(
             CohortListResponse.from(cohortQueryService.getAllCohorts()),
         )
 
-    @PreAuthorize("hasAuthority('update:attendance')")
+    @PreAuthorize("hasAnyAuthority('read:member', 'update:attendance')")
     @GetMapping("/v3/cohorts/current/teams")
     override fun getCurrentCohortTeams(): CustomResponse<CohortTeamsResponse> =
         CustomResponse.ok(CohortTeamsResponse.from(cohortQueryService.getActiveCohortTeams()))

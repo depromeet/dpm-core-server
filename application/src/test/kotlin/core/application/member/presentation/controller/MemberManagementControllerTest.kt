@@ -236,10 +236,13 @@ class MemberManagementControllerTest {
     }
 
     @Test
-    fun `목록 조회 권한만으로 공통 선택지 조회 권한을 대신하지 않는다`() {
+    fun `익명과 회원 수정 권한만 가진 요청은 공통 선택지를 조회할 수 없다`() {
         mvc.perform(authenticated("update:member")).andExpect(status().isOk)
-        mvc.perform(authenticatedRequest("/v3/members/parts", "update:member")).andExpect(status().isForbidden)
-        mvc.perform(authenticatedRequest("/v3/cohorts/current/teams", "update:member")).andExpect(status().isForbidden)
+        listOf("/v3/members/parts", "/v3/cohorts/current/teams").forEach { path ->
+            mvc.perform(get(path)).andExpect(status().isForbidden)
+            mvc.perform(authenticatedRequest(path)).andExpect(status().isForbidden)
+            mvc.perform(authenticatedRequest(path, "update:member")).andExpect(status().isForbidden)
+        }
         verifyNoInteractions(cohorts)
     }
 

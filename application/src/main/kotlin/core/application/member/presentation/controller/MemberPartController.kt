@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController
 
 @RestController
 class MemberPartController : MemberPartApi {
-    @PreAuthorize("hasAuthority('update:attendance')")
+    @PreAuthorize("hasAnyAuthority('read:member', 'update:attendance')")
     @GetMapping("/v3/members/parts")
     override fun getParts(): CustomResponse<MemberPartsResponse> =
         CustomResponse.ok(MemberPartsResponse(MemberPart.entries.map { it.name } + UNASSIGNED))

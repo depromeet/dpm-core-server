@@ -63,7 +63,12 @@ class MemberManagementTargetQueryService(
                 teamNumber = member.teamNumber,
                 status = member.status,
                 missingInformation =
-                    approved && (member.part == null || member.teamNumber == 0 || type == UNASSIGNED),
+                    approved &&
+                        when (type) {
+                            UNASSIGNED -> true
+                            RoleType.Deeper.code -> member.part == null || member.teamNumber == 0
+                            else -> false
+                        },
                 graduationStatus =
                     attendanceSummaries[member.memberId]?.takeIf { approved && member.cohortId == cohortId }?.let {
                         if (isActiveCohort) graduationEvaluator.evaluate(it) else AttendanceGraduationStatus.COMPLETED
