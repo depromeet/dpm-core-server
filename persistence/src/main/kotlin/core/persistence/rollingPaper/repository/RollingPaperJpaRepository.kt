@@ -14,6 +14,21 @@ interface RollingPaperJpaRepository : JpaRepository<RollingPaperEntity, Long> {
     fun findByIdAndDeletedAtIsNull(id: Long): RollingPaperEntity?
 
     /**
+     * [senderParticipantId] 가 쓴(숨김 `deleted_at IS NULL` 제외) 글 중 [originIds] 를 답장 대상으로 가리키는 원본 id.
+     * reply_to_id 는 nullable 이고 IN 이 NULL 을 걸러내므로, 답장이 아닌 글은 자연히 빠진다. 받은 목록 v2 의 hasReplied 계산용.
+     */
+    @Query(
+        """
+        SELECT DISTINCT rp.replyToId FROM RollingPaperEntity rp
+        WHERE rp.senderId = :senderParticipantId AND rp.deletedAt IS NULL AND rp.replyToId IN :originIds
+        """,
+    )
+    fun findRepliedOriginIds(
+        @Param("senderParticipantId") senderParticipantId: Long,
+        @Param("originIds") originIds: Collection<Long>,
+    ): List<Long>
+
+    /**
      * 보낸 참여자가 쓴(숨김 `deleted_at IS NULL` 제외) 롤페의 **받는 회원 id** 를 중복 없이 조회한다.
      * 받는 참여자(rolling_paper_members)로 조인해 회원 id 를 꺼내며, 받는 참여자가 외부인이면(member_id NULL) 자연히 빠진다.
      * alreadyWritten(#770) 계산용.

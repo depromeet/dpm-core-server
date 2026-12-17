@@ -1,0 +1,26 @@
+package core.application.rollingPaper.presentation.response
+
+import core.domain.rollingPaper.enums.RollingPaperStationery
+import core.domain.rollingPaper.enums.RollingPaperVisibility
+import io.swagger.v3.oas.annotations.media.Schema
+import java.time.Instant
+
+@Schema(description = "내가 보낸 롤링페이퍼 목록 v2. v1 보낸 목록 + 아직 아무도 받지 않은 대기 중 롤페")
+data class MySentRollingPapersV2Response(
+    @field:Schema(description = "실제로 전송된 보낸 롤페(v1 과 동일). 최신순")
+    val rollingPapers: List<MySentRollingPaperItem>,
+    @field:Schema(description = "공유 완료를 확인했지만 아직 아무도 받지 않은 롤페")
+    val pendingRollingPapers: List<PendingRollingPaperItem>,
+)
+
+@Schema(description = "대기 중(아직 안 받아간) 롤페")
+data class PendingRollingPaperItem(
+    val giftId: Long,
+    @field:Schema(description = "보낸 사람이 입력한 받는 사람 이름(1~10자). 받기 전까지만 표시")
+    val recipientName: String,
+    val content: String,
+    val stationery: RollingPaperStationery,
+    val visibility: RollingPaperVisibility,
+    @field:Schema(description = "공유 완료 확인 시각")
+    val sentAt: Instant,
+)

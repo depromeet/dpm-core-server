@@ -430,6 +430,11 @@ class RollingPaperCommandServiceTest {
 
         override fun findByIdOrNull(id: Long): RollingPaper? = store.firstOrNull { it.id?.value == id && it.deletedAt == null }
 
+        override fun findRepliedOriginIds(
+            senderParticipantId: Long,
+            originIds: Set<Long>,
+        ): Set<Long> = throw NotImplementedError("작성 경로 미사용")
+
         override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = throw NotImplementedError("작성 경로 미사용")
 
         override fun findReceived(

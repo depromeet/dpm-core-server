@@ -6,6 +6,7 @@ import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
 import core.application.common.exception.GlobalExceptionHandler
 import core.application.rollingPaper.application.service.RollingPaperCommandService
+import core.application.rollingPaper.application.service.RollingPaperGiftService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.rollingPaper.application.service.RollingPaperReportService
@@ -85,11 +86,13 @@ class RollingPaperContractControllerTest {
 
     @Autowired lateinit var queryService: RollingPaperQueryService
 
+    @Autowired lateinit var giftService: RollingPaperGiftService
+
     private lateinit var mvc: MockMvc
 
     @BeforeEach
     fun setup() {
-        reset(commandService, inviteService, reportService, queryService)
+        reset(commandService, inviteService, reportService, queryService, giftService)
         Mockito.`when`(inviteService.createMyInvite(RollingPaperPrincipal.Member(MemberId(1)))).thenReturn("a1b2c3d4e5f6g7h8")
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
@@ -238,6 +241,54 @@ class RollingPaperContractControllerTest {
         assertFalse(read.path("responses").has("501"), "읽음 경로에 501 이 남아있다")
     }
 
+    @Test
+    fun `OpenAPI에 롤페와 함께 초대장(gift) 4경로와 v2 조회 2경로가 응답 코드·필드와 함께 선언된다`() {
+        val document =
+            mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val paths = document.path("paths")
+
+        // 만들기: POST, 201·400·401·409
+        val create = paths.path("/v1/rolling-papers/gifts").path("post")
+        assertTrue(!create.isMissingNode, "gift 만들기 경로 없음")
+        listOf("201", "400", "401", "409").forEach { assertTrue(create.path("responses").has(it), "gift 만들기에 $it 없음") }
+
+        // 확정: PATCH, 204·401·404
+        val confirm = paths.path("/v1/rolling-papers/gifts/{token}/confirm").path("patch")
+        assertTrue(!confirm.isMissingNode, "gift 확정 경로 없음")
+        listOf("204", "401", "404").forEach { assertTrue(confirm.path("responses").has(it), "gift 확정에 $it 없음") }
+
+        // 미리보기: GET, 200·404
+        val preview = paths.path("/v1/rolling-papers/gifts/{token}").path("get")
+        assertTrue(!preview.isMissingNode, "gift 미리보기 경로 없음")
+        listOf("200", "404").forEach { assertTrue(preview.path("responses").has(it), "gift 미리보기에 $it 없음") }
+
+        // 받기: POST, 201·400·401·403·404·409
+        val claim = paths.path("/v1/rolling-papers/gifts/{token}/claim").path("post")
+        assertTrue(!claim.isMissingNode, "gift 받기 경로 없음")
+        listOf("201", "400", "401", "403", "404", "409").forEach { assertTrue(claim.path("responses").has(it), "gift 받기에 $it 없음") }
+
+        // v2 조회 2경로
+        listOf("/v2/rolling-papers/me/sent", "/v2/rolling-papers/me/received").forEach { path ->
+            val op = paths.path(path).path("get")
+            assertTrue(!op.isMissingNode, "v2 조회 경로 없음: $path")
+            assertTrue(op.path("responses").has("200"), "v2 조회에 200 없음: $path")
+        }
+
+        // 응답 DTO 필드 존재(components.schemas)
+        val schemas = document.path("components").path("schemas")
+        assertTrue(schemas.path("RollingPaperGiftResponse").path("properties").has("token"), "gift 응답에 token 필드 없음")
+        assertTrue(schemas.path("RollingPaperGiftResponse").path("properties").has("giftId"), "gift 응답에 giftId 필드 없음")
+        assertTrue(schemas.path("RollingPaperGiftPreviewResponse").path("properties").has("state"), "미리보기 응답에 state 필드 없음")
+        assertTrue(
+            schemas.path("MySentRollingPapersV2Response").path("properties").has("pendingRollingPapers"),
+            "v2 보낸 응답에 pendingRollingPapers 필드 없음",
+        )
+        assertTrue(schemas.path("PendingRollingPaperItem").path("properties").has("recipientName"), "대기 중 항목에 recipientName 없음")
+        val receivedItem = schemas.path("MyReceivedRollingPaperV2Item").path("properties")
+        assertTrue(receivedItem.has("fromGift"), "v2 받은 항목에 fromGift 필드 없음")
+        assertTrue(receivedItem.has("hasReplied"), "v2 받은 항목에 hasReplied 필드 없음")
+    }
+
     private fun reportEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/rolling-papers/1/reports"), REPORT_BODY)
 
     private fun memberPageEndpoint(): MockHttpServletRequestBuilder = get("/v1/members/2/rolling-papers")
@@ -266,13 +317,24 @@ class RollingPaperContractControllerTest {
 
     private fun recipientsEndpoint(): MockHttpServletRequestBuilder = get("/v1/rolling-papers/recipients")
 
+    private fun createGiftEndpoint(): MockHttpServletRequestBuilder = json(post("/v1/rolling-papers/gifts"), GIFT_CREATE_BODY)
+
+    private fun confirmGiftEndpoint(): MockHttpServletRequestBuilder = patch("/v1/rolling-papers/gifts/mockgift00000001/confirm")
+
+    private fun claimGiftEndpoint(): MockHttpServletRequestBuilder = post("/v1/rolling-papers/gifts/mockgift00000001/claim")
+
+    private fun mySentV2Endpoint(): MockHttpServletRequestBuilder = get("/v2/rolling-papers/me/sent")
+
+    private fun myReceivedV2Endpoint(): MockHttpServletRequestBuilder = get("/v2/rolling-papers/me/received")
+
     /** read:member 가 필요한 경로(역할 없으면 403). #770 받는 사람 목록 포함. 신고는 isAuthenticated 라 여기 없음. */
     private fun readMemberEndpoints(): List<MockHttpServletRequestBuilder> = listOf(writeMemberEndpoint(), recipientsEndpoint(), memberPageEndpoint())
 
     /** 익명 접근이 막혀야 하는 보호 경로(permitAll 인 이벤트·D1 제외). */
     private fun guardedEndpoints(): List<MockHttpServletRequestBuilder> =
         readMemberEndpoints() + writeInviteEndpoint() + writeReplyEndpoint() + createInviteEndpoint() +
-            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint() + invitePageEndpoint() + reportEndpoint()
+            myEndpoint() + myReceivedEndpoint() + mySentEndpoint() + markReadEndpoint() + invitePageEndpoint() + reportEndpoint() +
+            createGiftEndpoint() + confirmGiftEndpoint() + claimGiftEndpoint() + mySentV2Endpoint() + myReceivedV2Endpoint()
 
     private fun json(
         request: MockHttpServletRequestBuilder,
@@ -323,6 +385,9 @@ class RollingPaperContractControllerTest {
         @Bean
         fun rollingPaperQueryService(): RollingPaperQueryService = mock(RollingPaperQueryService::class.java)
 
+        @Bean
+        fun rollingPaperGiftService(): RollingPaperGiftService = mock(RollingPaperGiftService::class.java)
+
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())
             // 롤페 /me 는 @CurrentRollingPaperPrincipal 로 바뀌었으므로 리졸버를 추가해야 2xx 가 나온다.
@@ -348,5 +413,7 @@ class RollingPaperContractControllerTest {
         const val INVALID_KEY_BODY =
             """{"stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"not-a-uuid"}"""
         const val REPORT_BODY = """{"reason":"SPAM","detail":null}"""
+        const val GIFT_CREATE_BODY =
+            """{"recipientName":"홍길동","stationery":"HOLLY","content":"메리 크리스마스","visibility":"PUBLIC","requestKey":"11111111-1111-1111-1111-111111111111"}"""
     }
 }

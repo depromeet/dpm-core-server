@@ -22,6 +22,15 @@ interface RollingPaperPersistencePort {
     fun findByIdOrNull(id: Long): RollingPaper?
 
     /**
+     * 내 참여자([senderParticipantId])가 쓴(숨김 `deleted_at IS NULL` 제외) 글 중, [originIds] 를
+     * 답장 대상(`reply_to_id`)으로 가리키는 원본 글 id 집합. 받은 목록 v2 의 hasReplied 계산용(N+1 방지, 한 번에 조회).
+     */
+    fun findRepliedOriginIds(
+        senderParticipantId: Long,
+        originIds: Set<Long>,
+    ): Set<Long>
+
+    /**
      * 보낸 참여자([senderParticipantId])가 쓴(숨김 `deleted_at IS NULL` 제외) 롤페의 **받는 회원 id** 집합.
      * 받는 사람 목록(#770)의 alreadyWritten 계산용(수신자별 개별 조회 N+1 방지).
      * 받는 참여자가 외부인이면 회원 id 가 없어 집합에서 자연히 빠진다.

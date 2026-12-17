@@ -233,6 +233,11 @@ class RollingPaperReportServiceTest {
 
         override fun findByIdOrNull(id: Long): RollingPaper? = store.firstOrNull { it.id?.value == id && it.deletedAt == null }
 
+        override fun findRepliedOriginIds(
+            senderParticipantId: Long,
+            originIds: Set<Long>,
+        ): Set<Long> = throw NotImplementedError("신고 경로 미사용")
+
         override fun save(rollingPaper: RollingPaper): RollingPaper = throw NotImplementedError("신고 경로 미사용")
 
         override fun existsBySenderIdAndRequestKey(
