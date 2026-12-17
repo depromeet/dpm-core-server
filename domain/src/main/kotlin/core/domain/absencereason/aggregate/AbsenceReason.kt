@@ -1,6 +1,8 @@
 package core.domain.absencereason.aggregate
 
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.absencereason.enums.AbsenceReasonStatus
+import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.port.inbound.command.AbsenceReportCreateCommand
 import core.domain.absencereason.vo.AbsenceReasonId
 import core.domain.member.vo.MemberId
@@ -22,6 +24,9 @@ class AbsenceReason(
     status: AbsenceReasonStatus,
     createdAt: Instant? = null,
     updatedAt: Instant? = null,
+    reasonType: AbsenceReasonType? = null,
+    reviewOutcome: AbsenceReasonReviewOutcome? = null,
+    approvedAt: Instant? = null,
 ) {
     var contents: String = contents
         private set
@@ -35,28 +40,64 @@ class AbsenceReason(
     var updatedAt: Instant? = updatedAt
         private set
 
+    /** 저장된 사유 유형. 제출 때 선택지로 정했거나 운영진이 승인할 때 지정한 값이다. */
+    var reasonType: AbsenceReasonType? = reasonType
+        private set
+
+    /** 승인 결과. 승인 상태에서만 값이 있고, 규정 도입 전 승인은 null 이다. */
+    var reviewOutcome: AbsenceReasonReviewOutcome? = reviewOutcome
+        private set
+
+    /** 운영진 승인 완료 시각. 지각 인정 한도를 승인 순서로 셀 때 쓴다. 수정 시각과 별개다. */
+    var approvedAt: Instant? = approvedAt
+        private set
+
+    /** 저장된 유형이 없으면 내용이 선택지와 정확히 같을 때만 유형을 정한다. 자유 입력이면 null */
+    val effectiveReasonType: AbsenceReasonType?
+        get() = reasonType ?: AbsenceReasonType.fromLabel(contents)
+
+    /** 지각 인정 한도를 실제로 사용한 승인인지 */
+    val usesLateAllowance: Boolean
+        get() = status == AbsenceReasonStatus.APPROVED && reviewOutcome == AbsenceReasonReviewOutcome.LATE_ALLOWANCE
+
     /** 조회 시점 이후 다시 승인·반려·재제출된 사유서에는 예전 요청을 적용하지 않는다. */
     val reviewVersion: String
         get() = "${requireNotNull(id).value}:$status:${updatedAt ?: createdAt}"
 
     /**
-     * 사유서를 재제출합니다. [AbsenceReasonStatus.PENDING] 상태로 돌아갑니다.
+     * 사유서를 재제출합니다. [AbsenceReasonStatus.PENDING] 상태로 돌아가며 이전 승인 결과는 지운다.
      *
      * @param contents 새로운 결석 사유
      */
     fun resubmit(contents: String) {
+        // 선택지면 그 유형으로, 기존 내용을 그대로 다시 낸 자유 입력이면 운영진이 정한 유형을 유지한다.
+        this.reasonType = AbsenceReasonType.fromLabel(contents) ?: reasonType.takeIf { contents == this.contents }
         this.contents = contents
         this.status = AbsenceReasonStatus.PENDING
+        this.reviewOutcome = null
+        this.approvedAt = null
         this.updatedAt = nextUpdatedAt()
     }
 
-    fun approve() {
+    /**
+     * 승인하거나 승인된 사유서의 결과를 다시 정한다. 처음 승인할 때만 [now] 를 승인 시각으로 남겨 재심사해도 승인 순서가 유지된다.
+     */
+    fun approve(
+        type: AbsenceReasonType,
+        outcome: AbsenceReasonReviewOutcome,
+        now: Instant,
+    ) {
+        if (status != AbsenceReasonStatus.APPROVED || approvedAt == null) this.approvedAt = now
+        this.reasonType = type
+        this.reviewOutcome = outcome
         this.status = AbsenceReasonStatus.APPROVED
         this.updatedAt = nextUpdatedAt()
     }
 
     fun reject() {
         this.status = AbsenceReasonStatus.REJECTED
+        this.reviewOutcome = null
+        this.approvedAt = null
         this.updatedAt = nextUpdatedAt()
     }
 
@@ -91,6 +132,7 @@ class AbsenceReason(
                 contents = command.contents,
                 status = AbsenceReasonStatus.PENDING,
                 createdAt = Instant.now(),
+                reasonType = AbsenceReasonType.fromLabel(command.contents),
             )
     }
 }
