@@ -33,8 +33,11 @@ class MdcLoggingFilter : OncePerRequestFilter() {
 
     private fun requestUriWithQuery(request: HttpServletRequest): String =
         request.queryString
-            ?.let { "${request.requestURI}?$it" }
+            ?.let { "${request.requestURI}?${maskQuery(it)}" }
             ?: request.requestURI
+
+    /** OAuth 콜백의 code 처럼 쿼리로 오는 인증값이 콘솔·journal 에 평문으로 남지 않게 한다. */
+    private fun maskQuery(query: String): String = SENSITIVE_QUERY.replace(query) { "${it.groupValues[1]}=***" }
 
     companion object {
         const val REQUEST_ID = "requestId"
@@ -59,6 +62,8 @@ class MdcLoggingFilter : OncePerRequestFilter() {
         const val LOG_SUBJECT_HEADER = "X-Log-Subject"
 
         private const val REQUEST_ID_LENGTH = 8
+        private val SENSITIVE_QUERY =
+            Regex("(?i)(?<=^|&)(code|state|token|id_?token|access_?token|refresh_?token|client_secret)=[^&]*")
         private val KEYS = listOf(REQUEST_ID, HTTP_METHOD, REQUEST_URI, CLIENT_IP, MEMBER_ID, USER_ID, USER_EMAIL)
     }
 }
