@@ -1,7 +1,12 @@
 package core.application.security.oauth.token
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import core.application.common.logging.MdcLoggingFilter
+import core.domain.auth.vo.SubjectType
+import core.domain.externalMember.aggregate.ExternalMember
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.vo.ExternalMemberId
+import core.domain.member.enums.OAuthProvider
 import core.domain.member.port.outbound.MemberPersistencePort
 import jakarta.servlet.http.Cookie
 import org.assertj.core.api.Assertions.assertThat
@@ -10,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import org.slf4j.MDC
 import org.springframework.mock.web.MockFilterChain
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
@@ -26,6 +32,7 @@ class JwtAuthenticationFilterTest {
     @AfterEach
     fun tearDown() {
         SecurityContextHolder.clearContext()
+        MDC.clear()
     }
 
     @Test
@@ -52,6 +59,7 @@ class JwtAuthenticationFilterTest {
         assertThat(chain.request).isNull()
         assertThat(response.status).isEqualTo(401)
         assertThat(response.contentAsString).contains("JWT-401-1")
+        assertThat(response.getHeader(MdcLoggingFilter.LOG_SUBJECT_HEADER)).isNull()
     }
 
     @Test
@@ -185,6 +193,34 @@ class JwtAuthenticationFilterTest {
         assertThat(response.status).isEqualTo(200)
         assertThat(chain.request).isNotNull()
         assertThat(SecurityContextHolder.getContext().authentication.name).isEqualTo("2")
+        assertThat(response.getHeader(MdcLoggingFilter.LOG_SUBJECT_HEADER)).isEqualTo("m:2")
+    }
+
+    @Test
+    fun `id 가 같은 회원과 외부인을 로그 헤더와 MDC 에서 구분한다`() {
+        val identity = core.domain.member.vo.LoginIdentity(core.domain.member.enums.LoginMethod.KAKAO, 10)
+        `when`(jwtTokenProvider.validateToken(anyString())).thenReturn(true)
+        `when`(jwtTokenProvider.getMemberId(anyString())).thenReturn(12L)
+        `when`(jwtTokenProvider.getSubjectType("member")).thenReturn(SubjectType.MEMBER)
+        `when`(jwtTokenProvider.getSubjectType("external")).thenReturn(SubjectType.EXTERNAL_MEMBER)
+        `when`(members.isLoginAvailable(12L)).thenReturn(true)
+        `when`(jwtTokenProvider.getSessionIdentity("member")).thenReturn(identity)
+        `when`(identities.isValid(12L, identity)).thenReturn(true)
+        `when`(externalMembers.findById(ExternalMemberId(12L)))
+            .thenReturn(ExternalMember(ExternalMemberId(12L), OAuthProvider.KAKAO, "external-id", "외부인"))
+        val authentication = UsernamePasswordAuthenticationToken("12", "token", emptyList())
+        `when`(jwtTokenProvider.getAuthentication("member")).thenReturn(authentication)
+        `when`(jwtTokenProvider.getExternalMemberAuthentication("external", 12L)).thenReturn(authentication)
+
+        mapOf("member" to "m:12", "external" to "e:12").forEach { (token, expected) ->
+            val response = MockHttpServletResponse()
+            var userIdInChain: String? = null
+            filter.doFilter(request().apply { addHeader("Authorization", "Bearer $token") }, response) { _, _ ->
+                userIdInChain = MDC.get(MdcLoggingFilter.USER_ID)
+            }
+            assertThat(response.getHeader(MdcLoggingFilter.LOG_SUBJECT_HEADER)).isEqualTo(expected)
+            assertThat(userIdInChain).isEqualTo(expected)
+        }
     }
 
     private fun request() = MockHttpServletRequest("GET", "/v1/sessions")
