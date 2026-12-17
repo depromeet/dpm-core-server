@@ -255,13 +255,15 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val (first, second) = List(2) { newSession() }
         val image = newImage(member)
         submit(first, member, "첫 사유", listOf(image))
-        submit(second, member, "둘째 사유", listOf(newImage(member)))
+        val secondImage = newImage(member)
+        submit(second, member, "둘째 사유", listOf(secondImage))
 
         // 사유서 내용을 저장한 뒤 첨부 단계에서 거절되므로 내용 변경도 롤백돼야 한다
         assertThatThrownBy { update(second, member, "바뀌면 안 됨", listOf(image)) }
             .isInstanceOf(AbsenceReasonImageAlreadyAttachedException::class.java)
         assertThat(queryService.getMyAbsenceReason(second.id!!, member)!!.contents).isEqualTo("둘째 사유")
-        assertThat(myImageIds(second, member)).doesNotContain(image.value)
+        // 기존 증빙이 하나도 사라지지 않아야 한다
+        assertThat(myImageIds(second, member)).containsExactly(secondImage.value)
         assertThatThrownBy { submit(newSession(), member, "새 사유", listOf(image)) }
             .isInstanceOf(AbsenceReasonImageAlreadyAttachedException::class.java)
 

@@ -10,6 +10,9 @@
 -- 검증: 파일 하단 VERIFY 섹션
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포. NULL 허용 컬럼 추가라 구버전 앱도 그대로 동작한다.
 --       롤백 시 앱만 되돌리면 되며 컬럼 삭제는 필요 없다.
+--       - 단, 이전 버전 앱은 증빙 필수·내용 중복 검사를 하지 않는다. 롤백 기간에 증빙 없이 저장되거나
+--         같은 내용의 이미지가 중복 첨부된 사유서가 생길 수 있고, 운영진 심사는 증빙을 다시 검사하지 않는다.
+--         재배포 전 아래 ROLLBACK CHECK 로 찾아 운영진이 확인한다(일괄 수정·삭제하지 않음).
 -- =============================================================================
 
 -- [1] images.content_sha256
@@ -65,6 +68,29 @@ SELECT
     (SELECT COUNT(*) FROM images WHERE content_sha256 IS NOT NULL)        AS images_with_hash,
     (SELECT COUNT(*) FROM image_uploads WHERE content_sha256 IS NOT NULL) AS uploads_with_hash;
 -- 기대값: 적용 직후 0, 0 (기존 데이터는 보정하지 않음)
+
+-- =============================================================================
+-- ROLLBACK CHECK (읽기 전용 — 앱 롤백 후 재배포 전에만 확인)
+-- =============================================================================
+-- @rollback_started_at: 앱을 이전 버전으로 되돌린 시각(UTC)
+-- SET @rollback_started_at = '2026-12-31 00:00:00';
+--
+-- [1] 롤백 기간에 제출·수정됐는데 증빙이 없는 사유서
+-- SELECT r.absence_reason_id, r.session_id, r.member_id, r.status, r.updated_at
+-- FROM absence_reasons r
+-- LEFT JOIN absence_reason_images ri ON ri.absence_reason_id = r.absence_reason_id
+-- WHERE COALESCE(r.updated_at, r.created_at) >= @rollback_started_at
+--   AND ri.absence_reason_image_id IS NULL;
+-- 기대값: 0행. 있으면 승인 전에 운영진이 증빙을 요청하거나 반려한다.
+--
+-- [2] 한 사유서에 같은 내용(해시)의 이미지가 두 장 이상 붙은 경우
+-- SELECT ri.absence_reason_id, i.content_sha256, COUNT(*) AS duplicated
+-- FROM absence_reason_images ri
+-- JOIN images i ON i.image_id = ri.image_id
+-- WHERE i.content_sha256 IS NOT NULL
+-- GROUP BY ri.absence_reason_id, i.content_sha256
+-- HAVING COUNT(*) > 1;
+-- 기대값: 0행. 있으면 디퍼가 수정할 때 중복이 거절되므로 운영진이 확인 후 안내한다.
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.
