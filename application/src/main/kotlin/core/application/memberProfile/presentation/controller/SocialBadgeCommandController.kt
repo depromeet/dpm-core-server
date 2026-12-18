@@ -6,11 +6,8 @@ import core.application.memberProfile.presentation.request.SocialBadgesReplaceRe
 import core.application.memberProfile.presentation.response.SocialBadgesResponse
 import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
-import core.domain.memberProfile.socialBadge.enums.SocialBadgeType
 import jakarta.validation.Valid
 import org.springframework.security.access.prepost.PreAuthorize
-import org.springframework.web.bind.annotation.DeleteMapping
-import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
@@ -28,14 +25,4 @@ class SocialBadgeCommandController(
         CustomResponse.ok(
             socialBadgeCommandService.replaceAll(memberId, request.badges.orEmpty()),
         )
-
-    @PreAuthorize("isAuthenticated()")
-    @DeleteMapping("/v1/members/me/profile/social-badges/{type}")
-    override fun deleteMyBadgeByType(
-        @CurrentMemberId memberId: MemberId,
-        @PathVariable type: SocialBadgeType,
-    ): CustomResponse<Nothing> {
-        socialBadgeCommandService.deleteByType(memberId, type)
-        return CustomResponse.noContent()
-    }
 }

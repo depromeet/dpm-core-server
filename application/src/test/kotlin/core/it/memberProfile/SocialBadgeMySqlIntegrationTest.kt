@@ -15,7 +15,6 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
-import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -66,12 +65,12 @@ class SocialBadgeMySqlIntegrationTest {
     }
 
     @Test
-    fun `UNIQUE(member_id, type) 제약 위반 시 예외가 발생한다`() {
-        jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (1, 'GITHUB', 'https://github.com/a', now(6), now(6))")
+    fun `GENERAL 은 같은 멤버에게 여러 행을 저장할 수 있다`() {
+        jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (1, 'GENERAL', 'https://a.example.com', now(6), now(6))")
+        jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (1, 'GENERAL', 'https://b.example.com', now(6), now(6))")
 
-        org.junit.jupiter.api.Assertions.assertThrows(DataIntegrityViolationException::class.java) {
-            jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (1, 'GITHUB', 'https://github.com/b', now(6), now(6))")
-        }
+        val count = jdbc.queryForObject("select count(*) from social_badges where member_id = 1 and type = 'GENERAL'", Long::class.java)
+        assertThat(count).isEqualTo(2L)
     }
 
     @Test
@@ -93,7 +92,7 @@ class SocialBadgeMySqlIntegrationTest {
                     memberId,
                     listOf(
                         SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/new"),
-                        SocialBadgeItemRequest(type = SocialBadgeType.BLOG, url = "https://blog.example.com"),
+                        SocialBadgeItemRequest(type = SocialBadgeType.INSTAGRAM, url = "https://instagram.com/new"),
                     ),
                 )
             }

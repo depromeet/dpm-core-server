@@ -43,7 +43,6 @@ class SocialBadgeContractControllerTest {
         ).containsExactlyInAnyOrder(
             "GET /v1/members/me/profile/social-badges isAuthenticated()",
             "PUT /v1/members/me/profile/social-badges isAuthenticated()",
-            "DELETE /v1/members/me/profile/social-badges/{type} isAuthenticated()",
         )
     }
 }

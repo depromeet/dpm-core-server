@@ -13,7 +13,6 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Index
 import jakarta.persistence.Table
-import jakarta.persistence.UniqueConstraint
 import org.hibernate.annotations.CreationTimestamp
 import org.hibernate.annotations.UpdateTimestamp
 import java.time.Instant
@@ -21,12 +20,6 @@ import java.time.Instant
 @Entity
 @Table(
     name = "social_badges",
-    uniqueConstraints = [
-        UniqueConstraint(
-            name = "uk_social_badges_member_type",
-            columnNames = ["member_id", "type"],
-        ),
-    ],
     indexes = [
         Index(name = "idx_social_badges_member_id", columnList = "member_id"),
     ],
