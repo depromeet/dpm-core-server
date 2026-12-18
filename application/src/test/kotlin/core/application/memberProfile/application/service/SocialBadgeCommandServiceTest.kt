@@ -33,13 +33,47 @@ class SocialBadgeCommandServiceTest {
         val items =
             listOf(
                 SocialBadgeItemRequest(type = SocialBadgeType.LINKEDIN, url = "https://linkedin.com/in/new"),
-                SocialBadgeItemRequest(type = SocialBadgeType.BLOG, url = "https://myblog.example.com"),
+                SocialBadgeItemRequest(type = SocialBadgeType.INSTAGRAM, url = "https://instagram.com/new"),
             )
         val result = service.replaceAll(memberId, items)
 
         assertThat(result.badges).hasSize(2)
-        assertThat(result.badges.map { it.type }).containsExactly(SocialBadgeType.LINKEDIN, SocialBadgeType.BLOG)
+        assertThat(result.badges.map { it.type }).containsExactly(SocialBadgeType.LINKEDIN, SocialBadgeType.INSTAGRAM)
         assertThat(port.all().map { it.type }).doesNotContain(SocialBadgeType.GITHUB)
+    }
+
+    @Test
+    fun `GENERAL 타입은 요청에 여러 개 넣어도 모두 저장된다`() {
+        val items =
+            listOf(
+                SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/x"),
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://a.example.com"),
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://b.example.com"),
+            )
+
+        val result = service.replaceAll(memberId, items)
+
+        assertThat(result.badges).hasSize(3)
+        assertThat(result.badges.count { it.type == SocialBadgeType.GENERAL }).isEqualTo(2)
+    }
+
+    @Test
+    fun `소셜 타입 중복은 409이지만 GENERAL 중복은 허용한다`() {
+        val socialDup =
+            listOf(
+                SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/a"),
+                SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/b"),
+            )
+        assertThatThrownBy { service.replaceAll(memberId, socialDup) }
+            .isInstanceOf(DuplicateSocialBadgeTypeException::class.java)
+
+        val generalDup =
+            listOf(
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://a.example.com"),
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://b.example.com"),
+            )
+        val result = service.replaceAll(memberId, generalDup)
+        assertThat(result.badges).hasSize(2)
     }
 
     @Test

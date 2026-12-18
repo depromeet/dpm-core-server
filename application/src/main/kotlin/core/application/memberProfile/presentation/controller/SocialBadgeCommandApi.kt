@@ -17,9 +17,11 @@ interface SocialBadgeCommandApi {
     @Operation(
         summary = "본인 소셜뱃지 세트 교체",
         description =
-            "요청 바디의 badges 리스트로 기존 소셜뱃지를 완전히 덮어쓴다. " +
-                "빈 리스트를 전달하면 모든 소셜뱃지가 삭제된다. " +
-                "같은 type 이 중복되면 409 를 반환한다.",
+            "요청 바디의 badges 리스트로 기존 링크를 완전히 덮어쓴다. " +
+                "빈 리스트를 전달하면 모든 링크가 삭제된다. " +
+                "GENERAL 을 제외한 소셜 타입(GITHUB/LINKEDIN/BEHANCE/INSTAGRAM/NOTION) 은 멤버당 1개로 제한되며, " +
+                "요청 바디 안에 같은 소셜 타입이 둘 이상 들어오면 409 를 반환한다. " +
+                "GENERAL 은 일반 링크로 요청에 여러 개 넣어도 모두 저장된다.",
     )
     @ApiResponses(
         value = [
@@ -36,7 +38,7 @@ interface SocialBadgeCommandApi {
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "동일 type 중복",
+                description = "동일 소셜 타입 중복 (GENERAL 제외)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -48,7 +50,10 @@ interface SocialBadgeCommandApi {
 
     @Operation(
         summary = "본인 소셜뱃지 특정 타입 삭제",
-        description = "지정한 type 의 소셜뱃지를 삭제한다. 해당 type 이 없으면 404 를 반환한다.",
+        description =
+            "지정한 type 의 링크를 삭제한다. 해당 type 이 없으면 404 를 반환한다. " +
+                "GENERAL 타입을 지정하면 멤버의 모든 GENERAL 링크가 함께 삭제된다. " +
+                "특정 GENERAL 링크만 지우려면 PUT 으로 세트를 다시 교체하는 방식을 사용한다.",
     )
     @ApiResponses(
         value = [
@@ -60,7 +65,7 @@ interface SocialBadgeCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "삭제 대상 소셜뱃지 없음",
+                description = "삭제 대상 링크 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

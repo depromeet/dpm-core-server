@@ -21,18 +21,19 @@ class SocialBadgeCommandService(
     private val socialBadgePersistencePort: SocialBadgePersistencePort,
 ) {
     /**
-     * 멤버의 소셜뱃지 세트를 요청 바디로 완전히 덮어쓴다.
-     * - 리스트 안에 같은 type 이 둘 이상 있으면 SOCIAL_BADGE-409-01.
+     * 멤버의 링크 세트를 요청 바디로 완전히 덮어쓴다.
+     * - 리스트 안에 같은 소셜 타입(GENERAL 제외) 이 둘 이상 있으면 SOCIAL_BADGE-409-01.
+     *   GENERAL 타입은 여러 개 등록할 수 있어 중복 검사에서 제외한다.
      * - 각 항목의 url 이 공백·2048자 초과면 SOCIAL_BADGE-400-01.
-     * - 빈 리스트면 멤버의 모든 소셜뱃지를 지운다.
+     * - 빈 리스트면 멤버의 모든 링크를 지운다.
      */
     fun replaceAll(
         memberId: MemberId,
         items: List<SocialBadgeItemRequest>,
     ): SocialBadgesResponse {
         val normalized = items.map(::requireValidItem)
-        val types = normalized.map { it.first }
-        if (types.distinct().size != types.size) {
+        val socialTypes = normalized.map { it.first }.filter { it != SocialBadgeType.GENERAL }
+        if (socialTypes.distinct().size != socialTypes.size) {
             throw DuplicateSocialBadgeTypeException()
         }
         val toSave =
