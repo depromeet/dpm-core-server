@@ -26,6 +26,7 @@ import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.aggregate.RollingPaperGift
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.port.outbound.RollingPaperGiftPersistencePort
@@ -160,66 +161,83 @@ class RollingPaperQueryService(
      */
     @Transactional(readOnly = true)
     fun getMyReceived(principal: RollingPaperPrincipal): MyReceivedRollingPapersResponse {
-        val cohortId = cohortQueryUseCase.getActiveCohortId()
-        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
-        val open = eventProperties.period.isOpenAt(clock.instant())
-        val participant = currentMemberResolver.find(principal) ?: return MyReceivedRollingPapersResponse(emptyList())
-        val papers = rollingPaperPersistencePort.findReceived(participant.id!!.value, cohortId.value)
-        val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
-        val items =
-            papers.map { paper ->
-                val sender = senders.getValue(paper.senderId)
-                MyReceivedRollingPaperItem(
-                    rollingPaperId = paper.id!!.value,
-                    sender = sender,
-                    content = paper.content,
-                    stationery = paper.stationery,
-                    visibility = paper.visibility,
-                    isNew = paper.readAt == null,
-                    canReply = open && !sender.unknown,
-                    isReply = paper.isReply,
-                    createdAt = requireNotNull(paper.createdAt),
-                )
-            }
-        return MyReceivedRollingPapersResponse(items)
+        val ctx = receivedContext(principal) ?: return MyReceivedRollingPapersResponse(emptyList())
+        return MyReceivedRollingPapersResponse(ctx.items)
     }
 
     /**
-     * 받은 롤페 목록 v2(#832). v1 과 같되 항목에 fromGift·hasReplied 를 더한다.
-     * - fromGift: 이번 PR 은 gift 테이블이 없어 항상 false.
-     * - hasReplied: 내 참여자가 보낸 글 중 reply_to_id 가 '받은 글 id 집합'에 든 원본 id 를 한 번에 조회해 판정(N+1 금지, 숨김 제외는 기존 조회와 동일).
+     * 받은 롤페 목록 v2(#832). v1 결과를 그대로 쓰고 항목에 fromGift·hasReplied 만 더한다(v1 수정 시 v2 가 따로 놀지 않도록).
+     * - fromGift: 받은 글 id 집합으로 gift.rolling_paper_id IN 조회해 한 번에 판정(N+1 금지).
+     * - hasReplied: 내 참여자가 보낸 글 중 reply_to_id 가 '받은 글 id 집합'에 든 원본 id 를 한 번에 조회해 판정(숨김 제외는 기존 조회와 동일).
      */
     @Transactional(readOnly = true)
     fun getMyReceivedV2(principal: RollingPaperPrincipal): MyReceivedRollingPapersV2Response {
-        val cohortId = cohortQueryUseCase.getActiveCohortId()
-        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
-        val open = eventProperties.period.isOpenAt(clock.instant())
-        val participant = currentMemberResolver.find(principal) ?: return MyReceivedRollingPapersV2Response(emptyList())
-        val participantId = requireNotNull(participant.id).value
-        val papers = rollingPaperPersistencePort.findReceived(participantId, cohortId.value)
-        val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
-        val receivedIds = papers.map { requireNotNull(it.id).value }
-        val repliedOriginIds = rollingPaperPersistencePort.findRepliedOriginIds(participantId, receivedIds.toSet())
+        val ctx = receivedContext(principal) ?: return MyReceivedRollingPapersV2Response(emptyList())
+        val receivedIds = ctx.items.map { it.rollingPaperId }.toSet()
+        val repliedOriginIds = rollingPaperPersistencePort.findRepliedOriginIds(ctx.participantId, receivedIds)
+        val giftPaperIds = rollingPaperGiftPersistencePort.findClaimedRollingPaperIdsIn(receivedIds)
         val items =
-            papers.map { paper ->
-                val sender = senders.getValue(paper.senderId)
-                val paperId = requireNotNull(paper.id).value
-                MyReceivedRollingPaperV2Item(
-                    rollingPaperId = paperId,
-                    sender = sender,
-                    content = paper.content,
-                    stationery = paper.stationery,
-                    visibility = paper.visibility,
-                    isNew = paper.readAt == null,
-                    canReply = open && !sender.unknown,
-                    isReply = paper.isReply,
-                    fromGift = false,
-                    hasReplied = paperId in repliedOriginIds,
-                    createdAt = requireNotNull(paper.createdAt),
+            ctx.items.map {
+                it.toV2(
+                    fromGift = it.rollingPaperId in giftPaperIds,
+                    hasReplied = it.rollingPaperId in repliedOriginIds,
                 )
             }
         return MyReceivedRollingPapersV2Response(items)
     }
+
+    /** 받은 목록 v1·v2 공용 컨텍스트. 참여자 행이 없으면 null(빈 목록). 항목 생성은 [toReceivedItem] 한 곳에만 둔다. */
+    private fun receivedContext(principal: RollingPaperPrincipal): ReceivedContext? {
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val open = eventProperties.period.isOpenAt(clock.instant())
+        val participant = currentMemberResolver.find(principal) ?: return null
+        val participantId = requireNotNull(participant.id).value
+        val papers = rollingPaperPersistencePort.findReceived(participantId, cohortId.value)
+        val senders = participantAssembler.assemble(papers.map { it.senderId }.toSet(), cohortId, cohort)
+        val items = papers.map { toReceivedItem(it, senders.getValue(it.senderId), open) }
+        return ReceivedContext(participantId, items)
+    }
+
+    private fun toReceivedItem(
+        paper: RollingPaper,
+        sender: RollingPaperParticipantResponse,
+        open: Boolean,
+    ): MyReceivedRollingPaperItem =
+        MyReceivedRollingPaperItem(
+            rollingPaperId = requireNotNull(paper.id).value,
+            sender = sender,
+            content = paper.content,
+            stationery = paper.stationery,
+            visibility = paper.visibility,
+            isNew = paper.readAt == null,
+            canReply = open && !sender.unknown,
+            isReply = paper.isReply,
+            createdAt = requireNotNull(paper.createdAt),
+        )
+
+    private fun MyReceivedRollingPaperItem.toV2(
+        fromGift: Boolean,
+        hasReplied: Boolean,
+    ): MyReceivedRollingPaperV2Item =
+        MyReceivedRollingPaperV2Item(
+            rollingPaperId = rollingPaperId,
+            sender = sender,
+            content = content,
+            stationery = stationery,
+            visibility = visibility,
+            isNew = isNew,
+            canReply = canReply,
+            isReply = isReply,
+            fromGift = fromGift,
+            hasReplied = hasReplied,
+            createdAt = createdAt,
+        )
+
+    private data class ReceivedContext(
+        val participantId: Long,
+        val items: List<MyReceivedRollingPaperItem>,
+    )
 
     /** 보낸 롤페 목록(B3 보낸 탭). 최신순·현재 기수·숨김 제외. 받는 사람 표시는 조립기로 한 번에. 읽음 여부는 노출하지 않는다. */
     @Transactional(readOnly = true)

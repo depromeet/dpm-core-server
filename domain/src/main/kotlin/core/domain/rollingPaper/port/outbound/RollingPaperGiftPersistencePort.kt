@@ -33,4 +33,10 @@ interface RollingPaperGiftPersistencePort {
         senderParticipantId: Long,
         cohortId: Long,
     ): List<RollingPaperGift>
+
+    /**
+     * 받은 목록 v2 의 fromGift 판정용. 주어진 롤페 id 들 중 gift 받기로 생긴(rolling_paper_id 가 연결된) id 집합만 돌려준다.
+     * 롤페 장수와 무관하게 한 번에 조회한다(N+1 금지).
+     */
+    fun findClaimedRollingPaperIdsIn(rollingPaperIds: Set<Long>): Set<Long>
 }

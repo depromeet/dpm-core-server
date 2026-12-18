@@ -5,15 +5,24 @@ import core.application.rollingPaper.application.exception.RollingPaperException
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.rollingPaper.presentation.response.RollingPaperGiftPreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperGiftResponse
+import core.application.rollingPaper.presentation.response.RollingPaperParticipantResponse
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.rollingPaper.aggregate.RollingPaper
 import core.domain.rollingPaper.aggregate.RollingPaperGift
+import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperGiftPreviewStatus
+import core.domain.rollingPaper.enums.RollingPaperGiftStatus
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
+import core.domain.rollingPaper.event.RollingPaperWrittenEvent
+import core.domain.rollingPaper.port.inbound.command.RollingPaperWriteCommand
 import core.domain.rollingPaper.port.outbound.RollingPaperGiftPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.service.InviteSlugGenerator
 import core.domain.rollingPaper.service.RollingPaperRecipientName
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -22,16 +31,21 @@ import java.time.Clock
 /**
  * "롤페와 함께 초대장 보내기"(#832) 보내는 쪽(#836).
  *
- * - [create](만들기)·[confirm](확정)은 실제로 저장·상태 전이한다(DRAFT → SENT).
- * - [preview](미리보기)·[claim](받기)은 아직 **Mock** 이다(받는 쪽 PR 에서 실제 구현). 토큰 형식만 검사한다.
+ * - [create](만들기)·[confirm](확정)·[claim](받기)은 실제로 저장·상태 전이한다(DRAFT → SENT → CLAIMED).
+ * - [preview](미리보기)는 비로그인으로도 열리고 내용은 주지 않는다.
  * - 인증(401)은 컨트롤러의 `@CurrentRollingPaperPrincipal` 리졸버가 처리한다.
+ * - 보낸 참여자 이름·도달 가능 판정은 받은·보낸 목록과 같은 [RollingPaperParticipantAssembler] 로 한다(판정 기준 일관).
  */
 @Service
 class RollingPaperGiftService(
     private val rollingPaperGiftPersistencePort: RollingPaperGiftPersistencePort,
+    private val rollingPaperPersistencePort: RollingPaperPersistencePort,
+    private val rollingPaperMemberPersistencePort: RollingPaperMemberPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
+    private val participantAssembler: RollingPaperParticipantAssembler,
     private val cohortQueryUseCase: CohortQueryUseCase,
     private val eventProperties: RollingPaperEventProperties,
+    private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) {
     /**
@@ -108,21 +122,145 @@ class RollingPaperGiftService(
         if (gift.confirm(clock.instant())) rollingPaperGiftPersistencePort.save(gift)
     }
 
-    /** 미리보기(비로그인 허용). **Mock**: 토큰 형식만 검사하고 고정 응답. 내용은 주지 않는다. */
+    /**
+     * 미리보기(비로그인 허용, 읽기 전용). 내용은 응답에 넣지 않는다.
+     * 토큰 형식 오류·없는 링크·다른 기수·보낸 사람 도달 불가(탈퇴·삭제)는 모두 404-06.
+     * state 판정 순서: 내가 보낸 링크면 MINE → 이미 받힌 링크면 연결 롤페 받는 사람이 나면 CLAIMED_BY_ME, 아니면 CLAIMED_BY_OTHER →
+     * 기간 밖이면 EVENT_CLOSED → 받을 수 있으면 CLAIMABLE.
+     */
     @Transactional(readOnly = true)
-    fun preview(token: String): RollingPaperGiftPreviewResponse {
+    fun preview(
+        principal: RollingPaperPrincipal?,
+        token: String,
+    ): RollingPaperGiftPreviewResponse {
         requireValidTokenFormat(token)
+        val gift =
+            rollingPaperGiftPersistencePort.findByToken(token)
+                ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        if (gift.cohortId != cohortQueryUseCase.getActiveCohortId()) {
+            throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        }
+        val sender = requireReachableSender(gift)
+        val me = principal?.let { currentMemberResolver.find(it) }
         return RollingPaperGiftPreviewResponse(
-            senderName = MOCK_SENDER_NAME,
-            state = RollingPaperGiftPreviewStatus.CLAIMABLE,
+            senderName = requireNotNull(sender.name),
+            state = resolvePreviewState(gift, me),
         )
     }
 
-    /** 받기. **Mock**: 토큰 형식·기간(400-03)만 실제로 검사하고 고정 rollingPaperId 를 돌려준다. */
-    fun claim(token: String): Long {
+    /**
+     * 받기(메서드 전체 트랜잭션). gift 를 확정과 같은 비관적 쓰기 잠금으로 읽어 커밋까지 유지하므로,
+     * 확정·받기가 겹쳐도 상태를 덮어쓰지 않는다. 이벤트는 커밋 후 리스너가 처리한다.
+     * 토큰 형식·없는 링크·다른 기수·보낸 사람 도달 불가 → 404-06, 기간 밖 → 400-03, 본인 → 403-04,
+     * 이미 다른 사람이 받음 → 409-04(내가 받은 링크면 같은 rollingPaperId 로 201), 참여자 생성 동시 충돌 → 409-02.
+     */
+    @Transactional
+    fun claim(
+        principal: RollingPaperPrincipal,
+        token: String,
+    ): Long {
         requireValidTokenFormat(token)
         requireOpen()
-        return MOCK_ROLLING_PAPER_ID
+        val gift =
+            rollingPaperGiftPersistencePort.findByTokenForUpdate(token)
+                ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        if (gift.cohortId != cohortId) throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        val senderParticipant =
+            rollingPaperMemberPersistencePort.findById(gift.senderId)
+                ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        val senderDisplay = requireReachableSender(gift)
+        // 참여자 행을 만들기 전에 본인 여부를 가린다(보낸 사람 본인은 받을 수 없음).
+        if (isSelf(principal, senderParticipant)) {
+            throw BusinessException(RollingPaperExceptionCode.GIFT_CLAIM_SELF_NOT_ALLOWED)
+        }
+        // 이미 받힌 링크: 내가 받은 거면 같은 롤페 id, 아니면 409-04.
+        if (gift.status == RollingPaperGiftStatus.CLAIMED) {
+            val linkedId = requireNotNull(gift.rollingPaperId).value
+            val linked = rollingPaperPersistencePort.findByIdOrNull(linkedId)
+            val me = currentMemberResolver.find(principal)
+            if (me != null && linked != null && linked.receiverId == me.id) return linkedId
+            throw BusinessException(RollingPaperExceptionCode.GIFT_ALREADY_CLAIMED)
+        }
+        val receiver = currentMemberResolver.getOrCreate(principal)
+        val saved =
+            rollingPaperPersistencePort.save(
+                RollingPaper.create(
+                    RollingPaperWriteCommand(
+                        senderId = gift.senderId,
+                        receiverId = requireNotNull(receiver.id),
+                        cohortId = cohortId,
+                        stationery = gift.stationery,
+                        visibility = gift.visibility,
+                        content = gift.content,
+                        requestKey = "$GIFT_REQUEST_KEY_PREFIX${gift.token}",
+                        replyToId = null,
+                    ),
+                    createdAt = requireNotNull(gift.createdAt),
+                ),
+            )
+        val savedId = requireNotNull(saved.id)
+        gift.claim(savedId, clock.instant())
+        rollingPaperGiftPersistencePort.save(gift)
+        publishClaimed(saved, gift, senderParticipant, receiver, requireNotNull(senderDisplay.name))
+        return savedId.value
+    }
+
+    private fun resolvePreviewState(
+        gift: RollingPaperGift,
+        me: RollingPaperMember?,
+    ): RollingPaperGiftPreviewStatus {
+        if (me != null && me.id == gift.senderId) return RollingPaperGiftPreviewStatus.MINE
+        if (gift.status == RollingPaperGiftStatus.CLAIMED) {
+            val linked = gift.rollingPaperId?.let { rollingPaperPersistencePort.findByIdOrNull(it.value) }
+            return if (me != null && linked != null && linked.receiverId == me.id) {
+                RollingPaperGiftPreviewStatus.CLAIMED_BY_ME
+            } else {
+                RollingPaperGiftPreviewStatus.CLAIMED_BY_OTHER
+            }
+        }
+        if (!eventProperties.period.isOpenAt(clock.instant())) return RollingPaperGiftPreviewStatus.EVENT_CLOSED
+        return RollingPaperGiftPreviewStatus.CLAIMABLE
+    }
+
+    /** 보낸 참여자 표시 정보(이름·도달 여부)를 받은·보낸 목록과 같은 조립기로 구한다. 도달 불가(탈퇴·삭제)면 404-06. */
+    private fun requireReachableSender(gift: RollingPaperGift): RollingPaperParticipantResponse {
+        val cohortId = gift.cohortId
+        val cohort = cohortQueryUseCase.getActiveCohortValue().toIntOrNull()
+        val sender = participantAssembler.assemble(setOf(gift.senderId), cohortId, cohort)[gift.senderId]
+        if (sender == null || sender.unknown) throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        return sender
+    }
+
+    private fun isSelf(
+        principal: RollingPaperPrincipal,
+        senderParticipant: RollingPaperMember,
+    ): Boolean =
+        when (principal) {
+            is RollingPaperPrincipal.Member -> senderParticipant.memberId == principal.memberId
+            is RollingPaperPrincipal.External -> senderParticipant.externalMemberId == principal.externalMemberId
+        }
+
+    private fun publishClaimed(
+        saved: RollingPaper,
+        gift: RollingPaperGift,
+        senderParticipant: RollingPaperMember,
+        receiver: RollingPaperMember,
+        senderName: String,
+    ) {
+        eventPublisher.publishEvent(
+            RollingPaperWrittenEvent(
+                rollingPaperId = requireNotNull(saved.id).value,
+                cohortId = saved.cohortId,
+                senderParticipantId = gift.senderId.value,
+                receiverParticipantId = requireNotNull(receiver.id).value,
+                senderMemberId = senderParticipant.memberId?.value,
+                receiverMemberId = receiver.memberId?.value,
+                senderName = senderName,
+                replyToId = null,
+                fromGift = true,
+            ),
+        )
     }
 
     private fun normalizeRecipientName(recipientName: String): String =
@@ -146,8 +284,8 @@ class RollingPaperGiftService(
         RollingPaperGiftResponse(giftId = requireNotNull(id).value, token = token)
 
     private companion object {
-        private const val MOCK_SENDER_NAME = "홍길동"
-        private const val MOCK_ROLLING_PAPER_ID = 0L
+        /** 받기로 만든 롤페의 request_key. token 이 유니크라 (보낸 참여자, request_key) 도 유니크하다. */
+        private const val GIFT_REQUEST_KEY_PREFIX = "gift-"
         private val TOKEN_FORMAT = Regex("^[a-z0-9]{${InviteSlugGenerator.LENGTH}}$")
     }
 }

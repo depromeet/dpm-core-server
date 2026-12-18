@@ -95,7 +95,10 @@ class RollingPaperQueryController(
     override fun getGiftPreview(
         @PathVariable(name = "token") token: String,
         @CurrentRollingPaperPrincipalOrNull principal: RollingPaperPrincipal?,
-    ): CustomResponse<RollingPaperGiftPreviewResponse> = CustomResponse.ok(rollingPaperGiftService.preview(token))
+    ): CustomResponse<RollingPaperGiftPreviewResponse> =
+        CustomResponse.ok(
+            rollingPaperGiftService.preview(principal, token),
+        )
 
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/v2/rolling-papers/me/sent")

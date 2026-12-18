@@ -4,6 +4,8 @@ import core.entity.rollingPaper.RollingPaperGiftEntity
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 
 interface RollingPaperGiftJpaRepository : JpaRepository<RollingPaperGiftEntity, Long> {
     fun findByToken(token: String): RollingPaperGiftEntity?
@@ -23,4 +25,10 @@ interface RollingPaperGiftJpaRepository : JpaRepository<RollingPaperGiftEntity, 
         cohortId: Long,
         status: String,
     ): List<RollingPaperGiftEntity>
+
+    /** 받은 목록 v2 fromGift 판정: 주어진 롤페 id 중 gift 와 연결된 rolling_paper_id 만. */
+    @Query("select g.rollingPaperId from RollingPaperGiftEntity g where g.rollingPaperId in :rollingPaperIds")
+    fun findClaimedRollingPaperIdsIn(
+        @Param("rollingPaperIds") rollingPaperIds: Set<Long>,
+    ): List<Long>
 }

@@ -134,10 +134,11 @@ interface RollingPaperQueryApi {
     ): CustomResponse<RollingPaperInvitePreviewResponse>
 
     @Operation(
-        summary = "[MOCK] 롤페와 함께 초대장 — 미리보기 (비로그인 허용)",
+        summary = "롤페와 함께 초대장 — 미리보기 (비로그인 허용)",
         description =
             "링크를 열면 처음 보는 화면. 로그인 없이 호출할 수 있고 내용은 주지 않는다(보낸 사람 실명·상태만). " +
-                "로그인 토큰이 유효하지 않으면 401. ※ Mock: token 형식만 검사하고(아니면 404-06) 응답은 고정값이다.",
+                "로그인 토큰이 유효하지 않으면 401. state 로 받는 사람·보낸 사람 화면을 분기한다. " +
+                "token 형식 오류·없는 링크·다른 기수·보낸 사람 탈퇴·삭제는 모두 404-06.",
     )
     @ApiResponses(
         value = [

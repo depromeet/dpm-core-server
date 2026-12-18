@@ -667,6 +667,13 @@ class RollingPaperQueryServiceTest {
         override fun findByToken(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
 
         override fun findByTokenForUpdate(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findClaimedRollingPaperIdsIn(rollingPaperIds: Set<Long>): Set<Long> =
+            gifts
+                .filter { it.status == RollingPaperGiftStatus.CLAIMED }
+                .mapNotNull { it.rollingPaperId?.value }
+                .filter { it in rollingPaperIds }
+                .toSet()
     }
 
     /** 내 참여자([exists])와 조립용 상대 참여자([participants])를 돌려주는 조회용 fake. */
