@@ -1,5 +1,6 @@
 package core.it.rollingPaper
 
+import core.persistence.rollingPaper.repository.RollingPaperGiftRepository
 import core.persistence.rollingPaper.repository.RollingPaperMemberRepository
 import core.persistence.rollingPaper.repository.RollingPaperReportRepository
 import core.persistence.rollingPaper.repository.RollingPaperRepository
@@ -14,5 +15,10 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 @EnableAutoConfiguration
 @EntityScan(basePackages = ["core.entity"])
 @EnableJpaRepositories(basePackages = ["core.persistence"])
-@Import(RollingPaperRepository::class, RollingPaperMemberRepository::class, RollingPaperReportRepository::class)
+@Import(
+    RollingPaperRepository::class,
+    RollingPaperMemberRepository::class,
+    RollingPaperReportRepository::class,
+    RollingPaperGiftRepository::class,
+)
 class RollingPaperMySqlIntegrationTestApplication

@@ -12,6 +12,7 @@ import core.application.rollingPaper.presentation.response.MyRollingPaperRespons
 import core.application.rollingPaper.presentation.response.MySentRollingPaperItem
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersV2Response
+import core.application.rollingPaper.presentation.response.PendingRollingPaperItem
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperPageItem
@@ -25,7 +26,9 @@ import core.domain.cohort.vo.CohortId
 import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
+import core.domain.rollingPaper.aggregate.RollingPaperGift
 import core.domain.rollingPaper.aggregate.RollingPaperMember
+import core.domain.rollingPaper.port.outbound.RollingPaperGiftPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
@@ -46,6 +49,7 @@ class RollingPaperQueryService(
     private val cohortTeams: CohortPersistencePort,
     private val recipientPersistencePort: RollingPaperRecipientPersistencePort,
     private val rollingPaperPersistencePort: RollingPaperPersistencePort,
+    private val rollingPaperGiftPersistencePort: RollingPaperGiftPersistencePort,
     private val currentMemberResolver: CurrentRollingPaperMemberResolver,
     private val participantAssembler: RollingPaperParticipantAssembler,
     private val rollingPaperMemberPersistencePort: RollingPaperMemberPersistencePort,
@@ -240,14 +244,31 @@ class RollingPaperQueryService(
     }
 
     /**
-     * 보낸 롤페 목록 v2(#832). v1 보낸 목록 + pendingRollingPapers(공유 완료했지만 아직 아무도 안 받은 롤페).
-     * 이번 PR 은 gift 테이블이 없어 pendingRollingPapers 는 항상 빈 배열이다. rollingPapers 는 v1 로직을 그대로 쓴다.
+     * 보낸 롤페 목록 v2(#832). v1 보낸 목록 + pendingRollingPapers(공유 완료했지만 아직 아무도 안 받은 SENT gift).
+     * rollingPapers 는 v1 로직을 그대로 쓰고, pendingRollingPapers 는 내 참여자의 SENT gift(현재 기수, 작성 시각 내림차순)다.
      */
     @Transactional(readOnly = true)
-    fun getMySentV2(principal: RollingPaperPrincipal): MySentRollingPapersV2Response =
-        MySentRollingPapersV2Response(
-            rollingPapers = getMySent(principal).rollingPapers,
-            pendingRollingPapers = emptyList(),
+    fun getMySentV2(principal: RollingPaperPrincipal): MySentRollingPapersV2Response {
+        val rollingPapers = getMySent(principal).rollingPapers
+        val participant =
+            currentMemberResolver.find(principal)
+                ?: return MySentRollingPapersV2Response(rollingPapers, emptyList())
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val pending =
+            rollingPaperGiftPersistencePort
+                .findSentByParticipant(participant.id!!.value, cohortId.value)
+                .map { it.toPendingItem() }
+        return MySentRollingPapersV2Response(rollingPapers, pending)
+    }
+
+    private fun RollingPaperGift.toPendingItem(): PendingRollingPaperItem =
+        PendingRollingPaperItem(
+            giftId = id!!.value,
+            recipientName = recipientName,
+            content = content,
+            stationery = stationery,
+            visibility = visibility,
+            createdAt = requireNotNull(createdAt),
         )
 
     /**

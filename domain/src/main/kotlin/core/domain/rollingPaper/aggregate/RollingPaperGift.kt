@@ -1,0 +1,106 @@
+package core.domain.rollingPaper.aggregate
+
+import core.domain.cohort.vo.CohortId
+import core.domain.rollingPaper.enums.RollingPaperGiftStatus
+import core.domain.rollingPaper.enums.RollingPaperStationery
+import core.domain.rollingPaper.enums.RollingPaperVisibility
+import core.domain.rollingPaper.vo.RollingPaperGiftId
+import core.domain.rollingPaper.vo.RollingPaperId
+import core.domain.rollingPaper.vo.RollingPaperMemberId
+import java.time.Instant
+
+/**
+ * 롤페와 함께 초대장(gift) 한 건. "롤페와 함께 초대장 보내기"(#832, 보내는 쪽 #836).
+ *
+ * 받는 사람을 모른 채 롤페를 먼저 쓰고 링크([token])로 공유한다. 받히면 실제 [RollingPaper] 로 전환된다(받기는 다음 PR).
+ * - [senderId] 는 보낸 사람의 **참여자 id**([RollingPaperMemberId], 회원·외부인 공통). 받는 사람은 아직 이름 문자열([recipientName])뿐이다.
+ * - 한 사람이 여러 gift 를 만들 수 있고 gift 마다 [token] 이 다르다. 중복 전송 방지는 UNIQUE(sender_id, request_key) 로만 막는다.
+ * - 상태 전이: [RollingPaperGiftStatus] DRAFT → SENT([confirm]) → CLAIMED(다음 PR). 보낸 탭에는 SENT 만 보인다.
+ */
+class RollingPaperGift(
+    val id: RollingPaperGiftId? = null,
+    val cohortId: CohortId,
+    val senderId: RollingPaperMemberId,
+    val recipientName: String,
+    val stationery: RollingPaperStationery,
+    val visibility: RollingPaperVisibility,
+    val content: String,
+    val token: String,
+    val requestKey: String,
+    status: RollingPaperGiftStatus = RollingPaperGiftStatus.DRAFT,
+    rollingPaperId: RollingPaperId? = null,
+    sentAt: Instant? = null,
+    claimedAt: Instant? = null,
+    createdAt: Instant? = null,
+    updatedAt: Instant? = null,
+) {
+    var status: RollingPaperGiftStatus = status
+        private set
+
+    var rollingPaperId: RollingPaperId? = rollingPaperId
+        private set
+
+    var sentAt: Instant? = sentAt
+        private set
+
+    var claimedAt: Instant? = claimedAt
+        private set
+
+    var createdAt: Instant? = createdAt
+        private set
+
+    var updatedAt: Instant? = updatedAt
+        private set
+
+    /**
+     * 공유 완료 확인. DRAFT 일 때만 SENT 로 바꾸고 [sentAt] 을 채운다. 이미 SENT·CLAIMED 면 아무것도 하지 않는다(멱등).
+     * 실제로 바뀌었으면 true(저장 필요), 아니면 false 를 돌려준다.
+     */
+    fun confirm(now: Instant): Boolean {
+        if (status != RollingPaperGiftStatus.DRAFT) return false
+        status = RollingPaperGiftStatus.SENT
+        sentAt = now
+        updatedAt = now
+        return true
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RollingPaperGift) return false
+        return id != null && id == other.id
+    }
+
+    override fun hashCode(): Int = id?.hashCode() ?: 0
+
+    override fun toString(): String = "RollingPaperGift(id=$id, senderId=$senderId, token=$token, status=$status)"
+
+    companion object {
+        /**
+         * 만들기. [recipientName] 은 서비스에서 [core.domain.rollingPaper.service.RollingPaperRecipientName] 로 정규화한 값,
+         * [token] 은 [core.domain.rollingPaper.service.InviteSlugGenerator] 로 만든 값을 넣는다. 상태는 DRAFT 로 시작한다.
+         */
+        fun create(
+            cohortId: CohortId,
+            senderId: RollingPaperMemberId,
+            recipientName: String,
+            stationery: RollingPaperStationery,
+            visibility: RollingPaperVisibility,
+            content: String,
+            token: String,
+            requestKey: String,
+            now: Instant,
+        ): RollingPaperGift =
+            RollingPaperGift(
+                cohortId = cohortId,
+                senderId = senderId,
+                recipientName = recipientName,
+                stationery = stationery,
+                visibility = visibility,
+                content = content,
+                token = token,
+                requestKey = requestKey,
+                status = RollingPaperGiftStatus.DRAFT,
+                createdAt = now,
+            )
+    }
+}
