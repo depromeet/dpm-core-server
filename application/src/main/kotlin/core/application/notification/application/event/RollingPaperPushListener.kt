@@ -45,8 +45,15 @@ class RollingPaperPushListener(
         sendTeamNudge(event) // ② 팀 격려 (OPEN 기간에만)
     }
 
-    /** ① 도착·답장 푸시. 받는 사람이 회원·현재 기수 디퍼일 때만 발송한다. 예외는 밖으로 내보내지 않는다. */
+    /**
+     * ① 도착·답장 푸시. 받는 사람이 회원·현재 기수 디퍼일 때만 발송한다. 예외는 밖으로 내보내지 않는다.
+     * '롤페와 함께 초대장' 받기로 생긴 글([RollingPaperWrittenEvent.fromGift])은 받는 사람이 직접 받기 동작을 한 것이라 도착 푸시를 보내지 않는다.
+     */
     private fun sendArrival(event: RollingPaperWrittenEvent) {
+        if (event.fromGift) {
+            logger.info("rolling paper arrival push skipped (fromGift) rollingPaperId={}", event.rollingPaperId)
+            return
+        }
         val receiverMemberId = event.receiverMemberId ?: return
         try {
             if (!recipients.isRecipient(MemberId(receiverMemberId), event.cohortId)) return

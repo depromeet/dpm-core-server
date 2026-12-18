@@ -327,11 +327,11 @@ interface RollingPaperCommandApi {
     ): CustomResponse<Void>
 
     @Operation(
-        summary = "[MOCK] 롤페와 함께 초대장 — 받기",
+        summary = "롤페와 함께 초대장 — 받기",
         description =
-            "링크로 로그인한 사람(보낸 본인 제외)이 롤페를 받아 자신에게 연결한다. 이미 내가 받은 링크면 같은 rollingPaperId 를 반환한다. " +
-                "받은 롤페는 받은 목록에 일반 롤페로 나타나며(작성 시각은 보낸 사람이 쓴 시각), 답장·신고가 가능하다. " +
-                "※ Mock: token 형식·기간(400-03)은 실제로 검사하고, 응답은 고정값(rollingPaperId=0)이며 저장하지 않는다.",
+            "링크로 로그인한 사람(보낸 본인 제외)이 롤페를 받아 자신에게 연결한다. 먼저 받은 사람이 주인이 된다. 이미 내가 받은 링크면 같은 rollingPaperId 를 반환한다. " +
+                "받은 롤페는 받은 목록에 일반 롤페로 나타난다(작성 시각은 보낸 사람이 쓴 시각). 답장·신고 가능. " +
+                "공유만 하고 '완료'를 안 누른(DRAFT) 링크도 받을 수 있다.",
     )
     @ApiResponses(
         value = [

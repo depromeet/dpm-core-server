@@ -46,4 +46,11 @@ class RollingPaperGiftRepository(
                 cohortId,
                 RollingPaperGiftStatus.SENT.name,
             ).map { it.toDomain() }
+
+    override fun findClaimedRollingPaperIdsIn(rollingPaperIds: Set<Long>): Set<Long> =
+        if (rollingPaperIds.isEmpty()) {
+            emptySet()
+        } else {
+            rollingPaperGiftJpaRepository.findClaimedRollingPaperIdsIn(rollingPaperIds).toSet()
+        }
 }

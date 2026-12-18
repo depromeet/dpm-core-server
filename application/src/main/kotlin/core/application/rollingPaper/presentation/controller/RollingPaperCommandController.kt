@@ -158,7 +158,7 @@ class RollingPaperCommandController(
         @PathVariable(name = "token") token: String,
         @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperWriteResponse> =
-        CustomResponse.created(RollingPaperWriteResponse(rollingPaperGiftService.claim(token)))
+        CustomResponse.created(RollingPaperWriteResponse(rollingPaperGiftService.claim(principal, token)))
 
     @PreAuthorize("isAuthenticated()")
     @DeleteMapping("/v1/rolling-papers/me")

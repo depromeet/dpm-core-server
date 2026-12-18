@@ -63,6 +63,7 @@ class RollingPaperPushListenerTest {
     private fun event(
         receiverMemberId: Long? = receiver,
         replyToId: Long? = null,
+        fromGift: Boolean = false,
     ) = RollingPaperWrittenEvent(
         rollingPaperId = paperId,
         cohortId = cohort,
@@ -72,6 +73,7 @@ class RollingPaperPushListenerTest {
         receiverMemberId = receiverMemberId,
         senderName = "보낸사람",
         replyToId = replyToId,
+        fromGift = fromGift,
     )
 
     private fun arrivalSend(type: NotificationMessageType) =
@@ -167,6 +169,18 @@ class RollingPaperPushListenerTest {
         given(teamNudgeService.handleWritten(e)).willThrow(RuntimeException("boom"))
 
         assertThatCode { listener.onWritten(e) }.doesNotThrowAnyException()
+    }
+
+    @Test
+    fun `fromGift 글은 도착 알림을 보내지 않지만 팀 격려는 그대로 실행된다`() {
+        val listener = listenerAt("2026-12-20T00:00:00Z")
+        val e = event(fromGift = true)
+
+        listener.onWritten(e)
+
+        // 받는 사람이 디퍼인지도 묻지 않고 도착 발송을 건너뛴다
+        verifyNoInteractions(recipients, expo)
+        verify(teamNudgeService).handleWritten(e)
     }
 
     @Test

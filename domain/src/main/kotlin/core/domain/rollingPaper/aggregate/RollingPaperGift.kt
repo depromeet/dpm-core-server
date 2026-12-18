@@ -64,6 +64,22 @@ class RollingPaperGift(
         return true
     }
 
+    /**
+     * 받기. 받히면 CLAIMED 로 바꾸고 연결된 [RollingPaper] id 와 [claimedAt] 을 채운다.
+     * DRAFT(공유만 하고 '완료'를 안 누른 경우)에서도 받을 수 있다. 이미 CLAIMED 면 멱등·충돌 판정은 서비스가
+     * 미리 끝내고 호출하므로, 여기서는 CLAIMED 재진입을 허용하지 않는다(상태 불변식 위반 → IllegalStateException).
+     */
+    fun claim(
+        rollingPaperId: RollingPaperId,
+        now: Instant,
+    ) {
+        check(status != RollingPaperGiftStatus.CLAIMED) { "이미 받힌 gift 는 다시 받을 수 없습니다: id=$id" }
+        status = RollingPaperGiftStatus.CLAIMED
+        this.rollingPaperId = rollingPaperId
+        claimedAt = now
+        updatedAt = now
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is RollingPaperGift) return false

@@ -85,7 +85,16 @@ class RollingPaper(
          * 작성. 답장이면 [RollingPaperWriteCommand.replyToId] 에 원본 글 id 가 들어 있다(판정은 호출 측에서 끝낸다).
          * 내용 길이·형식 검증은 서비스에서 [MAX_CONTENT_LENGTH] 로 수행한다.
          */
-        fun create(command: RollingPaperWriteCommand): RollingPaper =
+        fun create(command: RollingPaperWriteCommand): RollingPaper = create(command, Instant.now())
+
+        /**
+         * 작성 시각을 지정해 만든다. '롤페와 함께 초대장' 받기처럼 작성 시각이 **보낸 사람이 쓴 시각**이어야 하는 경우에 쓴다
+         * (받는 사람이 받은 시각이 아니라). 그 외에는 [createdAt] 을 생략한 오버로드가 now 를 쓴다.
+         */
+        fun create(
+            command: RollingPaperWriteCommand,
+            createdAt: Instant,
+        ): RollingPaper =
             RollingPaper(
                 senderId = command.senderId,
                 receiverId = command.receiverId,
@@ -95,7 +104,7 @@ class RollingPaper(
                 content = command.content,
                 replyToId = command.replyToId,
                 requestKey = command.requestKey,
-                createdAt = Instant.now(),
+                createdAt = createdAt,
             )
     }
 }

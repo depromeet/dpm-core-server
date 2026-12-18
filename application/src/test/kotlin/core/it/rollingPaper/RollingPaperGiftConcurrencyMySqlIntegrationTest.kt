@@ -3,14 +3,24 @@ package core.it.rollingPaper
 import core.application.rollingPaper.application.properties.RollingPaperEventProperties
 import core.application.rollingPaper.application.service.CurrentRollingPaperMemberResolver
 import core.application.rollingPaper.application.service.RollingPaperGiftService
+import core.application.rollingPaper.application.service.RollingPaperParticipantAssembler
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
+import core.domain.externalMember.aggregate.ExternalMember
+import core.domain.externalMember.port.outbound.ExternalMemberPersistencePort
+import core.domain.externalMember.vo.ExternalMemberId
+import core.domain.member.aggregate.Member
+import core.domain.member.enums.OAuthProvider
+import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
 import core.domain.rollingPaper.port.outbound.RollingPaperGiftPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
+import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import org.assertj.core.api.Assertions.assertThat
@@ -21,6 +31,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -46,21 +57,29 @@ class RollingPaperGiftConcurrencyMySqlIntegrationTest {
 
     @Autowired lateinit var memberPort: RollingPaperMemberPersistencePort
 
+    @Autowired lateinit var rollingPaperPort: RollingPaperPersistencePort
+
     @Autowired lateinit var jdbc: JdbcTemplate
 
     private val cohort = 19L
     private val open = Instant.parse("2026-12-22T00:00:00Z")
 
+    // 이 테스트는 만들기(create)만 검증하므로 조립기·이벤트 경로는 타지 않는다. 미사용 의존성은 호출 시 던지는 스텁으로 채운다.
     private val service by lazy {
         RollingPaperGiftService(
             rollingPaperGiftPersistencePort = giftPort,
+            rollingPaperPersistencePort = rollingPaperPort,
+            rollingPaperMemberPersistencePort = memberPort,
             currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
+            participantAssembler =
+                RollingPaperParticipantAssembler(memberPort, UnusedMemberQuery, UnusedExternalPort, UnusedRecipientPort),
             cohortQueryUseCase = FixedCohort(CohortId(cohort)),
             eventProperties =
                 RollingPaperEventProperties(
                     OffsetDateTime.parse("2026-12-20T00:00:00Z").withOffsetSameInstant(ZoneOffset.UTC),
                     OffsetDateTime.parse("2026-12-26T00:00:00Z").withOffsetSameInstant(ZoneOffset.UTC),
                 ),
+            eventPublisher = ApplicationEventPublisher { },
             clock = Clock.fixed(open, ZoneOffset.UTC),
         )
     }
@@ -126,6 +145,68 @@ class RollingPaperGiftConcurrencyMySqlIntegrationTest {
         override fun getActiveCohortValue(): String = active.value.toString()
 
         override fun findActiveCohortId(): CohortId = active
+    }
+
+    /** 만들기 경로는 조립기를 쓰지 않는다. 조립기 생성에만 필요한 미사용 의존성(호출되면 실패하도록 둔다). */
+    private object UnusedMemberQuery : MemberQueryUseCase {
+        override fun getMembersByIds(memberIds: List<MemberId>): List<Member> = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberById(memberId: MemberId): Member = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberNameRoleByMemberId(memberId: MemberId) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getAll(): List<Member> = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberTeamNumber(memberId: MemberId) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberTeamNumberByMemberIds(memberIds: List<MemberId>) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberTeamId(memberId: MemberId) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findAllMemberIdsByCohortIdAndAuthorityId(
+            cohortId: CohortId,
+            authorityId: AuthorityId,
+        ) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun getMemberIdsByCohortId(cohortId: CohortId) = throw NotImplementedError("만들기 경로 미사용")
+    }
+
+    private object UnusedExternalPort : ExternalMemberPersistencePort {
+        override fun findByIds(ids: Set<ExternalMemberId>): List<ExternalMember> = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findById(id: ExternalMemberId): ExternalMember? = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun save(externalMember: ExternalMember): ExternalMember = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findLockedByProviderAndExternalId(
+            provider: OAuthProvider,
+            externalId: String,
+        ): ExternalMember? = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findByIdForUpdate(id: ExternalMemberId): ExternalMember? = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findByIdForShare(id: ExternalMemberId): ExternalMember? = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun hardDelete(id: ExternalMemberId): Unit = throw NotImplementedError("만들기 경로 미사용")
+    }
+
+    private object UnusedRecipientPort : RollingPaperRecipientPersistencePort {
+        override fun findDeeperTeamNumbers(
+            memberIds: Set<Long>,
+            cohortId: CohortId,
+        ): Map<Long, Int?> = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun isRecipient(
+            memberId: MemberId,
+            cohortId: CohortId,
+        ): Boolean = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findRecipients(cohortId: CohortId) = throw NotImplementedError("만들기 경로 미사용")
+
+        override fun findTeamNumber(
+            memberId: MemberId,
+            cohortId: CohortId,
+        ) = throw NotImplementedError("만들기 경로 미사용")
     }
 
     companion object {
