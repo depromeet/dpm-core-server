@@ -56,7 +56,7 @@ class RollingPaperGiftService(
         RollingPaperContentPolicy.validate(content)
         val normalizedName = normalizeRecipientName(recipientName)
         val sender = currentMemberResolver.getOrCreate(principal)
-        val senderId = sender.id!!.value
+        val senderId = requireNotNull(sender.id).value
 
         rollingPaperGiftPersistencePort.findBySenderIdAndRequestKey(
             senderId,
@@ -66,7 +66,7 @@ class RollingPaperGiftService(
         val gift =
             RollingPaperGift.create(
                 cohortId = cohortQueryUseCase.getActiveCohortId(),
-                senderId = sender.id!!,
+                senderId = requireNotNull(sender.id),
                 recipientName = normalizedName,
                 stationery = stationery,
                 visibility = visibility,
@@ -88,6 +88,9 @@ class RollingPaperGiftService(
     /**
      * 확정(공유 완료 확인). 보낸 본인만 호출할 수 있다. 토큰 형식 오류·없는 링크·남의 링크·참여자 없는 사용자는 모두 404-06.
      * DRAFT 면 SENT + sent_at=now, 이미 SENT·CLAIMED 면 변화 없이 204. 기간 검사는 하지 않는다.
+     *
+     * gift 를 비관적 쓰기 잠금으로 읽는다. 받기(DRAFT 를 건너뛰진 않지만 SENT→CLAIMED 로 rolling_paper_id 를 채움)와
+     * 동시에 실행될 때, 잠금 없이 읽은 상태로 행 전체를 저장하면 서로의 변경을 덮어쓸 수 있어서다.
      */
     @Transactional
     fun confirm(
@@ -99,7 +102,7 @@ class RollingPaperGiftService(
             currentMemberResolver.find(principal)
                 ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
         val gift =
-            rollingPaperGiftPersistencePort.findByToken(token)
+            rollingPaperGiftPersistencePort.findByTokenForUpdate(token)
                 ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
         if (gift.senderId != myParticipant.id) throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
         if (gift.confirm(clock.instant())) rollingPaperGiftPersistencePort.save(gift)
@@ -140,7 +143,7 @@ class RollingPaperGiftService(
     }
 
     private fun RollingPaperGift.toResponse(): RollingPaperGiftResponse =
-        RollingPaperGiftResponse(giftId = id!!.value, token = token)
+        RollingPaperGiftResponse(giftId = requireNotNull(id).value, token = token)
 
     private companion object {
         private const val MOCK_SENDER_NAME = "홍길동"

@@ -31,6 +31,11 @@ class RollingPaperGiftRepository(
             token,
         )?.toDomain()
 
+    override fun findByTokenForUpdate(token: String): RollingPaperGift? =
+        rollingPaperGiftJpaRepository.findLockedByToken(
+            token,
+        )?.toDomain()
+
     override fun findSentByParticipant(
         senderParticipantId: Long,
         cohortId: Long,

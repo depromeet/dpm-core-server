@@ -110,20 +110,23 @@ class RollingPaperGiftServiceTest {
 
         f.service.confirm(member(1), token)
 
-        val gift = f.gifts.findByToken(token)!!
+        val gift = requireNotNull(f.gifts.findByToken(token))
         assertThat(gift.status).isEqualTo(RollingPaperGiftStatus.SENT)
         assertThat(gift.sentAt).isEqualTo(open)
     }
 
     @Test
-    fun `이미 SENT 인 gift 를 다시 확정해도 예외 없이 그대로 둔다`() {
+    fun `이미 SENT 인 gift 를 다시 확정해도 상태와 sent_at 이 그대로다`() {
         val f = fixture(now = open)
         val token = f.service.create(member(1), "영희", "내용", requestKey = "key-1").token
         f.service.confirm(member(1), token)
+        val sentAtAfterFirst = requireNotNull(f.gifts.findByToken(token)).sentAt
 
         f.service.confirm(member(1), token)
 
-        assertThat(f.gifts.findByToken(token)!!.status).isEqualTo(RollingPaperGiftStatus.SENT)
+        val gift = requireNotNull(f.gifts.findByToken(token))
+        assertThat(gift.status).isEqualTo(RollingPaperGiftStatus.SENT)
+        assertThat(gift.sentAt).isEqualTo(sentAtAfterFirst)
     }
 
     @Test
@@ -275,6 +278,8 @@ class RollingPaperGiftServiceTest {
         ): RollingPaperGift? = store.firstOrNull { it.senderId.value == senderParticipantId && it.requestKey == requestKey }
 
         override fun findByToken(token: String): RollingPaperGift? = store.firstOrNull { it.token == token }
+
+        override fun findByTokenForUpdate(token: String): RollingPaperGift? = findByToken(token)
 
         override fun findSentByParticipant(
             senderParticipantId: Long,

@@ -256,14 +256,14 @@ class RollingPaperQueryService(
         val cohortId = cohortQueryUseCase.getActiveCohortId()
         val pending =
             rollingPaperGiftPersistencePort
-                .findSentByParticipant(participant.id!!.value, cohortId.value)
+                .findSentByParticipant(requireNotNull(participant.id).value, cohortId.value)
                 .map { it.toPendingItem() }
         return MySentRollingPapersV2Response(rollingPapers, pending)
     }
 
     private fun RollingPaperGift.toPendingItem(): PendingRollingPaperItem =
         PendingRollingPaperItem(
-            giftId = id!!.value,
+            giftId = requireNotNull(id).value,
             recipientName = recipientName,
             content = content,
             stationery = stationery,

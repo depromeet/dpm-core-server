@@ -655,7 +655,7 @@ class RollingPaperQueryServiceTest {
                     it.status == RollingPaperGiftStatus.SENT &&
                         it.senderId.value == senderParticipantId &&
                         it.cohortId.value == cohortId
-                }.sortedWith(compareByDescending<RollingPaperGift> { it.createdAt }.thenByDescending { it.id!!.value })
+                }.sortedWith(compareByDescending<RollingPaperGift> { it.createdAt }.thenByDescending { requireNotNull(it.id).value })
 
         override fun save(gift: RollingPaperGift): RollingPaperGift = throw NotImplementedError("조회 경로 미사용")
 
@@ -665,6 +665,8 @@ class RollingPaperQueryServiceTest {
         ): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
 
         override fun findByToken(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByTokenForUpdate(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
     }
 
     /** 내 참여자([exists])와 조립용 상대 참여자([participants])를 돌려주는 조회용 fake. */

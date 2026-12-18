@@ -88,7 +88,7 @@ class RollingPaperGiftConcurrencyMySqlIntegrationTest {
         assertThat(results.mapNotNull { it.getOrNull()?.giftId }.distinct()).hasSize(1)
         assertThat(results.mapNotNull { it.getOrNull()?.token }.distinct()).hasSize(1)
         // gift 행은 정확히 하나
-        val count = jdbc.queryForObject("select count(*) from rolling_paper_gifts", Int::class.java)!!
+        val count = requireNotNull(jdbc.queryForObject("select count(*) from rolling_paper_gifts", Int::class.java))
         assertThat(count).isEqualTo(1)
     }
 

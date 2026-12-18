@@ -110,7 +110,7 @@ class RollingPaperGiftMySqlIntegrationTest {
         assertThat(giftPort.findByToken("z".repeat(16))).isNull()
     }
 
-    private fun count(): Int = jdbc.queryForObject("select count(*) from rolling_paper_gifts", Int::class.java)!!
+    private fun count(): Int = requireNotNull(jdbc.queryForObject("select count(*) from rolling_paper_gifts", Int::class.java))
 
     private fun gift(
         sender: Long,
