@@ -46,11 +46,9 @@ class FakeSocialBadgePersistencePort : SocialBadgePersistencePort {
         memberId: MemberId,
         type: SocialBadgeType,
     ): Int {
-        val key =
-            rows.entries.find { it.value.memberId == memberId && it.value.type == type }?.key
-                ?: return 0
-        rows.remove(key)
-        return 1
+        val before = rows.size
+        rows.entries.removeIf { it.value.memberId == memberId && it.value.type == type }
+        return before - rows.size
     }
 
     @Synchronized

@@ -15,8 +15,8 @@ interface SocialBadgeQueryApi {
     @Operation(
         summary = "본인 소셜뱃지 조회",
         description =
-            "로그인한 멤버가 가진 모든 링크를 반환한다. 정렬은 SocialBadgeType enum 선언 순서 " +
-                "(GITHUB → LINKEDIN → BEHANCE → INSTAGRAM → NOTION → GENERAL). " +
+            "로그인한 멤버가 가진 모든 링크를 반환한다. " +
+                "정렬은 유저가 PUT 으로 저장한 리스트 순서를 그대로 따른다. " +
                 "GENERAL 은 일반 링크로 멤버당 여러 개 반환될 수 있다.",
     )
     @ApiResponses(

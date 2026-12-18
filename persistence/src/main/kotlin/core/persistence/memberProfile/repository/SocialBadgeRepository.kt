@@ -14,7 +14,7 @@ class SocialBadgeRepository(
     private val jpaRepository: SocialBadgeJpaRepository,
 ) : SocialBadgePersistencePort {
     override fun findAllByMemberId(memberId: MemberId): List<SocialBadge> =
-        jpaRepository.findAllByMemberId(memberId.value).map { it.toDomain() }
+        jpaRepository.findAllByMemberIdOrderBySocialBadgeIdAsc(memberId.value).map { it.toDomain() }
 
     override fun findByMemberIdAndType(
         memberId: MemberId,
@@ -26,8 +26,8 @@ class SocialBadgeRepository(
         memberId: MemberId,
         badges: List<SocialBadge>,
     ): List<SocialBadge> {
-        // UNIQUE(member_id, type) 때문에 같은 트랜잭션에서 삭제 후 삽입할 때 삭제가 먼저 flush 되지 않으면
-        // 제약 위반이 날 수 있다. 명시적 flush 로 순서를 보장한다.
+        // saveAll 이 리스트 순서대로 insert 를 수행해 auto-increment PK 가 리스트 순서로 할당된다.
+        // GET 은 social_badge_id ASC 로 정렬하므로 유저가 PUT 한 리스트 순서가 그대로 응답 순서가 된다.
         jpaRepository.deleteAllByMemberId(memberId.value)
         jpaRepository.flush()
         if (badges.isEmpty()) return emptyList()

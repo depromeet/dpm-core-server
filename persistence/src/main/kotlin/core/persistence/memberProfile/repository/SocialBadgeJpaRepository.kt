@@ -5,7 +5,7 @@ import core.entity.memberProfile.SocialBadgeEntity
 import org.springframework.data.jpa.repository.JpaRepository
 
 interface SocialBadgeJpaRepository : JpaRepository<SocialBadgeEntity, Long> {
-    fun findAllByMemberId(memberId: Long): List<SocialBadgeEntity>
+    fun findAllByMemberIdOrderBySocialBadgeIdAsc(memberId: Long): List<SocialBadgeEntity>
 
     fun findByMemberIdAndType(
         memberId: Long,
