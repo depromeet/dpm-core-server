@@ -131,7 +131,16 @@ class RollingPaperCommandController(
         @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
         @Valid @RequestBody request: RollingPaperGiftCreateRequest,
     ): CustomResponse<RollingPaperGiftResponse> =
-        CustomResponse.created(rollingPaperGiftService.create(request.recipientName, request.content))
+        CustomResponse.created(
+            rollingPaperGiftService.create(
+                principal = principal,
+                recipientName = request.recipientName,
+                content = request.content,
+                stationery = request.stationery,
+                visibility = request.visibility,
+                requestKey = request.requestKey,
+            ),
+        )
 
     @PreAuthorize("isAuthenticated()")
     @PatchMapping("/v1/rolling-papers/gifts/{token}/confirm")
@@ -139,7 +148,7 @@ class RollingPaperCommandController(
         @PathVariable(name = "token") token: String,
         @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
     ): CustomResponse<Void> {
-        rollingPaperGiftService.confirm(token)
+        rollingPaperGiftService.confirm(principal, token)
         return CustomResponse.noContent()
     }
 

@@ -108,6 +108,8 @@ class EndpointAuthorizationCoverageTest {
                 "GET /v1/rolling-papers/event",
                 // 초대장 첫 화면(D1) — 비로그인 공개, 개인 식별 정보 없음(이름·받은 수·isMine 만)
                 "GET /v1/rolling-papers/invites/{slug}",
+                // 롤페와 함께 초대장 미리보기 — 비로그인 공개, 내용은 주지 않음(보낸 사람 실명·상태만)
+                "GET /v1/rolling-papers/gifts/{token}",
             )
     }
 }

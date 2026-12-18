@@ -9,14 +9,14 @@ import java.time.Instant
 data class MySentRollingPapersV2Response(
     @field:Schema(description = "받는 사람이 정해진(이미 받아간) 보낸 롤페. 작성 시각 최신순")
     val rollingPapers: List<MySentRollingPaperItem>,
-    @field:Schema(description = "공유 완료를 확인했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순")
+    @field:Schema(description = "작성 화면에서 '완료'로 공유를 확인했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순")
     val pendingRollingPapers: List<PendingRollingPaperItem>,
 )
 
 @Schema(description = "대기 중(아직 안 받아간) 롤페")
 data class PendingRollingPaperItem(
     val giftId: Long,
-    @field:Schema(description = "보낸 사람이 입력한 받는 사람 이름(1~10자). 받으면 이 목록에서 빠지고 rollingPapers 에 받은 사람 가입 이름으로 나타남")
+    @field:Schema(description = "보낸 사람이 입력한 받는 사람 이름. 받으면 이 목록에서 빠지고 rollingPapers 에 받은 사람 가입 이름으로 나타난다")
     val recipientName: String,
     val content: String,
     val stationery: RollingPaperStationery,

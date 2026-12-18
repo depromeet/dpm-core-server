@@ -14,6 +14,7 @@ import core.application.rollingPaper.presentation.response.RollingPaperRecipient
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -145,7 +146,7 @@ interface RollingPaperQueryApi {
         ],
     )
     fun getGiftPreview(
-        token: String,
+        @Parameter(description = "링크의 token(소문자+숫자 16자)") token: String,
         principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperGiftPreviewResponse>
 

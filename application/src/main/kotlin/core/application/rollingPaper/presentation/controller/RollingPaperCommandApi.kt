@@ -11,6 +11,7 @@ import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.ExampleObject
 import io.swagger.v3.oas.annotations.media.Schema
@@ -266,11 +267,10 @@ interface RollingPaperCommandApi {
     ): CustomResponse<Void>
 
     @Operation(
-        summary = "[MOCK] 롤페와 함께 초대장 — 만들기",
+        summary = "롤페와 함께 초대장 — 만들기",
         description =
-            "받는 사람을 모른 채 롤페를 먼저 쓰고 링크로 공유한다. 링크(token)를 발급하고 임시 저장하며, 이때는 보낸 탭에 보이지 않는다(확정 전). " +
-                "같은 requestKey 재요청이면 같은 giftId·token 을 201 로 반환한다. " +
-                "※ Mock: 요청 검증(인증·기간·내용·이름)은 실제와 같고, 응답은 고정값(giftId=1, token=\"mockgift00000001\")이며 저장하지 않는다.",
+            "받는 사람을 모른 채 롤페를 먼저 쓰고 링크로 공유한다. 링크(token)를 발급하고 DRAFT 로 저장하며, 이때는 보낸 탭에 보이지 않는다(확정 전). " +
+                "같은 (보낸 사람, requestKey) 재요청이면 저장된 같은 giftId·token 을 201 로 돌려준다(멱등).",
         requestBody =
             RequestBody(
                 description = "만들기 요청",
@@ -285,7 +285,7 @@ interface RollingPaperCommandApi {
     )
     @ApiResponses(
         value = [
-            ApiResponse(responseCode = "201", description = "발급 성공(임시 저장, 보낸 탭 미표시)", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "201", description = "발급 성공(DRAFT 저장, 보낸 탭 미표시)", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "400",
                 description =
@@ -293,7 +293,10 @@ interface RollingPaperCommandApi {
                         "400-07 받는 사람 이름 형식 오류(1~10자·줄바꿈·공백만 불가)",
             ),
             ApiResponse(responseCode = "401", description = "로그인하지 않음"),
-            ApiResponse(responseCode = "409", description = "ROLLING_PAPER-409-02 참여자 생성 동시 충돌(잠시 후 재시도)"),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-02 참여자 생성 또는 링크(token) 발급이 동시에 겹침(같은 requestKey 로 잠시 후 재시도)",
+            ),
         ],
     )
     fun createGift(
@@ -302,11 +305,10 @@ interface RollingPaperCommandApi {
     ): CustomResponse<RollingPaperGiftResponse>
 
     @Operation(
-        summary = "[MOCK] 롤페와 함께 초대장 — 확정",
+        summary = "롤페와 함께 초대장 — 확정",
         description =
-            "작성 화면에서 '완료' 후 공유 완료를 확인했을 때 호출한다. 이때부터 보낸 탭에 '대기 중'으로 표시된다. 이미 확정·받힘이면 그대로 204. " +
-                "보낸 본인만 호출할 수 있고, 남의 링크·없는 링크는 404-06. " +
-                "※ Mock: token 형식만 검사하고(아니면 404-06) 저장은 하지 않는다.",
+            "작성 화면에서 '완료' 후 공유 완료를 확인했을 때 호출한다. DRAFT 를 SENT 로 바꾸고, 이때부터 보낸 탭에 '대기 중'으로 표시된다. " +
+                "이미 확정·받힘이면 그대로 204(멱등). 보낸 본인만 호출할 수 있고, 남의 링크·없는 링크는 404-06. 기간 검사는 하지 않는다.",
     )
     @ApiResponses(
         value = [
@@ -316,11 +318,11 @@ interface RollingPaperCommandApi {
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(responseCode = "401", description = "로그인하지 않음"),
-            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크(형식 오류·없음)"),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크(형식 오류·없음·남의 링크)"),
         ],
     )
     fun confirmGift(
-        token: String,
+        @Parameter(description = "링크의 token(소문자+숫자 16자)") token: String,
         principal: RollingPaperPrincipal,
     ): CustomResponse<Void>
 
@@ -345,7 +347,7 @@ interface RollingPaperCommandApi {
         ],
     )
     fun claimGift(
-        token: String,
+        @Parameter(description = "링크의 token(소문자+숫자 16자)") token: String,
         principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperWriteResponse>
 
