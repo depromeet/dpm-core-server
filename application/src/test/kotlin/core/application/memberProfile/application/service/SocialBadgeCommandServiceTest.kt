@@ -3,7 +3,7 @@ package core.application.memberProfile.application.service
 import core.application.common.exception.BusinessException
 import core.application.memberProfile.application.exception.DuplicateSocialBadgeTypeException
 import core.application.memberProfile.application.exception.InvalidSocialBadgeUrlException
-import core.application.memberProfile.application.exception.SocialBadgeNotFoundException
+import core.application.memberProfile.application.exception.TooManySocialBadgesException
 import core.application.memberProfile.presentation.request.SocialBadgeItemRequest
 import core.application.support.FakeSocialBadgePersistencePort
 import core.domain.member.vo.MemberId
@@ -27,7 +27,6 @@ class SocialBadgeCommandServiceTest {
 
     @Test
     fun `PUT 세트 교체 시 기존 뱃지를 삭제하고 새 뱃지를 저장한다`() {
-        // 초기 데이터
         port.replaceAll(memberId, listOf(SocialBadge.create(memberId, SocialBadgeType.GITHUB, "https://github.com/old")))
 
         val items =
@@ -77,15 +76,26 @@ class SocialBadgeCommandServiceTest {
     }
 
     @Test
-    fun `PUT body에 같은 type이 중복되면 409 예외를 던진다`() {
+    fun `PUT body에 badges 가 5개 초과면 400 예외를 던진다`() {
         val items =
-            listOf(
-                SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/a"),
-                SocialBadgeItemRequest(type = SocialBadgeType.GITHUB, url = "https://github.com/b"),
-            )
+            (1..6).map {
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://example.com/$it")
+            }
 
         assertThatThrownBy { service.replaceAll(memberId, items) }
-            .isInstanceOf(DuplicateSocialBadgeTypeException::class.java)
+            .isInstanceOf(TooManySocialBadgesException::class.java)
+    }
+
+    @Test
+    fun `badges 가 정확히 5개면 저장된다`() {
+        val items =
+            (1..5).map {
+                SocialBadgeItemRequest(type = SocialBadgeType.GENERAL, url = "https://example.com/$it")
+            }
+
+        val result = service.replaceAll(memberId, items)
+
+        assertThat(result.badges).hasSize(5)
     }
 
     @Test
@@ -130,21 +140,6 @@ class SocialBadgeCommandServiceTest {
 
         assertThatThrownBy { service.replaceAll(memberId, items) }
             .isInstanceOf(InvalidSocialBadgeUrlException::class.java)
-    }
-
-    @Test
-    fun `존재하는 type 삭제 시 성공한다`() {
-        port.replaceAll(memberId, listOf(SocialBadge.create(memberId, SocialBadgeType.GITHUB, "https://github.com/x")))
-
-        service.deleteByType(memberId, SocialBadgeType.GITHUB)
-
-        assertThat(port.all()).isEmpty()
-    }
-
-    @Test
-    fun `없는 type 삭제 시 404 예외를 던진다`() {
-        assertThatThrownBy { service.deleteByType(memberId, SocialBadgeType.GITHUB) }
-            .isInstanceOf(SocialBadgeNotFoundException::class.java)
     }
 
     @Test
