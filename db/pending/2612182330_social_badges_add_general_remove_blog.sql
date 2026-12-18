@@ -16,8 +16,19 @@ START TRANSACTION;
 -- [1] 기존 BLOG 타입 데이터 삭제
 DELETE FROM social_badges WHERE type = 'BLOG';
 
--- [2] UNIQUE(member_id, type) 제약 제거
-ALTER TABLE social_badges DROP INDEX uq_social_badges_member_type;
+-- [2] UNIQUE(member_id, type) 제약 제거 (idempotent)
+SET @has_idx = (
+    SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME   = 'social_badges'
+      AND INDEX_NAME   = 'uq_social_badges_member_type'
+);
+SET @ddl = IF(@has_idx > 0,
+    'ALTER TABLE social_badges DROP INDEX uq_social_badges_member_type',
+    'SELECT ''index already removed''');
+PREPARE _stmt FROM @ddl;
+EXECUTE _stmt;
+DEALLOCATE PREPARE _stmt;
 
 COMMIT;
 

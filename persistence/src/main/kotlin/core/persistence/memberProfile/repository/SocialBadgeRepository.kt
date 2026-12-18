@@ -13,7 +13,7 @@ class SocialBadgeRepository(
     private val jpaRepository: SocialBadgeJpaRepository,
 ) : SocialBadgePersistencePort {
     override fun findAllByMemberId(memberId: MemberId): List<SocialBadge> =
-        jpaRepository.findAllByMemberIdOrderBySocialBadgeIdAsc(memberId.value).map { it.toDomain() }
+        jpaRepository.findAllByMemberIdOrderByIdAsc(memberId.value).map { it.toDomain() }
 
     @Transactional
     override fun replaceAll(
