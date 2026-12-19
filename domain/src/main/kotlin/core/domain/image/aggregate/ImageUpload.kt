@@ -28,6 +28,8 @@ class ImageUpload(
     val leaseToken: String? = null,
     val leaseUntil: Instant? = null,
     val etag: String? = null,
+    /** 검증 단계에서 계산한 업로드 바이트의 SHA-256(소문자 hex). 검증 전이거나 기능 도입 전 세션은 null */
+    val contentSha256: String? = null,
     val workRequestId: String? = null,
     val imageId: ImageId? = null,
     val failureCode: String? = null,

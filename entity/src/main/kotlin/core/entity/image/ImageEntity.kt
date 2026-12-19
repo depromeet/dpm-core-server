@@ -37,6 +37,8 @@ class ImageEntity(
     val originalFileName: String? = null,
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant,
+    @Column(name = "content_sha256", updatable = false, length = 64)
+    val contentSha256: String? = null,
 ) {
     fun toDomain(): Image =
         Image(
@@ -47,6 +49,7 @@ class ImageEntity(
             size = size,
             originalFileName = originalFileName,
             createdAt = createdAt,
+            contentSha256 = contentSha256,
         )
 
     companion object {
@@ -59,6 +62,7 @@ class ImageEntity(
                 size = image.size,
                 originalFileName = image.originalFileName,
                 createdAt = image.createdAt,
+                contentSha256 = image.contentSha256,
             )
     }
 }
