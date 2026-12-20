@@ -282,6 +282,7 @@ class RollingPaperQueryService(
     private fun RollingPaperGift.toPendingItem(): PendingRollingPaperItem =
         PendingRollingPaperItem(
             giftId = requireNotNull(id).value,
+            token = token,
             recipientName = recipientName,
             content = content,
             stationery = stationery,

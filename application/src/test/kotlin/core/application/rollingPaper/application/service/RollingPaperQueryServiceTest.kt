@@ -258,6 +258,19 @@ class RollingPaperQueryServiceTest {
         assertThat(response.pendingRollingPapers.first().recipientName).isEqualTo("영희")
     }
 
+    @Test
+    fun `보낸 목록 v2 pendingRollingPapers 항목에 해당 gift 의 token 이 담긴다`() {
+        val gift = sentGift(giftId = 7, name = "영희", createdAt = Instant.parse("2026-12-21T00:00:00Z"))
+
+        val response =
+            service(sentGifts = listOf(gift))
+                .getMySentV2(RollingPaperPrincipal.Member(MemberId(1)))
+
+        val item = response.pendingRollingPapers.single()
+        assertThat(item.giftId).isEqualTo(7)
+        assertThat(item.token).isEqualTo(gift.token) // '링크 다시 공유하기'에서 쓸 링크 값
+    }
+
     // --- 04 친구 페이지 ---
 
     @Test
@@ -539,7 +552,8 @@ class RollingPaperQueryServiceTest {
             stationery = RollingPaperStationery.HOLLY,
             visibility = RollingPaperVisibility.PUBLIC,
             content = "내용$giftId",
-            token = "t".repeat(16),
+            // giftId 별로 구분되는 16자 token
+            token = "tok" + "$giftId".padStart(13, '0'),
             requestKey = "r$giftId",
             status = RollingPaperGiftStatus.SENT,
             sentAt = createdAt,
