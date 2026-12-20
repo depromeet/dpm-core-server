@@ -351,6 +351,36 @@ interface RollingPaperCommandApi {
         principal: RollingPaperPrincipal,
     ): CustomResponse<RollingPaperWriteResponse>
 
+    @Operation(
+        summary = "롤페와 함께 초대장 — 보낸 목록에서 대기 중 롤페 지우기",
+        description =
+            "보낸 목록의 대기 중(pendingRollingPapers) 롤페를 목록에서만 숨긴다. " +
+                "롤페와 링크는 유지되어 이미 공유했다면 친구는 그대로 받을 수 있고, 받으면 rollingPapers 에 다시 나타난다. " +
+                "보낸 본인만 호출할 수 있다. 이미 숨긴 롤페면 그대로 204.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "204",
+                description = "숨김 처리(멱등, data 없음)",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(responseCode = "401", description = "로그인하지 않음"),
+            ApiResponse(
+                responseCode = "404",
+                description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크(없음·남의 롤페)",
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "ROLLING_PAPER-409-04 이미 친구가 받은 롤페(일반 보낸 롤페라 지울 수 없음)",
+            ),
+        ],
+    )
+    fun hidePendingGift(
+        @Parameter(description = "pendingRollingPapers 항목의 giftId") giftId: Long,
+        principal: RollingPaperPrincipal,
+    ): CustomResponse<Void>
+
     companion object {
         private const val WITHDRAW_NOT_FOUND_EXAMPLE = """
             {

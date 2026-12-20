@@ -33,6 +33,7 @@ class RollingPaperGift(
     claimedAt: Instant? = null,
     createdAt: Instant? = null,
     updatedAt: Instant? = null,
+    hiddenAt: Instant? = null,
 ) {
     var status: RollingPaperGiftStatus = status
         private set
@@ -50,6 +51,10 @@ class RollingPaperGift(
         private set
 
     var updatedAt: Instant? = updatedAt
+        private set
+
+    /** 보낸 목록에서 숨긴 시각. null 이면 pendingRollingPapers 에 노출, 값이 있으면 목록에서만 제외(링크·받기는 그대로). */
+    var hiddenAt: Instant? = hiddenAt
         private set
 
     /**
@@ -78,6 +83,20 @@ class RollingPaperGift(
         this.rollingPaperId = rollingPaperId
         claimedAt = now
         updatedAt = now
+    }
+
+    /**
+     * 보낸 목록에서 지우기(숨기기). 상태·링크는 건드리지 않고 [hiddenAt] 만 채워 목록에서만 뺀다.
+     * - 이미 받힌(CLAIMED) gift 는 일반 보낸 롤페라 지울 수 없다 → 상태 불변식 위반(IllegalStateException).
+     *   멱등·충돌 판정(409-04)은 서비스가 미리 끝내고 호출하므로, 여기서는 방어적으로 막기만 한다.
+     * - 이미 숨겼으면 아무것도 하지 않고 false(변화 없음 → 저장 불필요), 처음 숨기면 true 를 돌려준다.
+     */
+    fun hide(now: Instant): Boolean {
+        check(status != RollingPaperGiftStatus.CLAIMED) { "이미 받힌 gift 는 숨길 수 없습니다: id=$id" }
+        if (hiddenAt != null) return false
+        hiddenAt = now
+        updatedAt = now
+        return true
     }
 
     override fun equals(other: Any?): Boolean {

@@ -28,7 +28,17 @@ interface RollingPaperGiftPersistencePort {
      */
     fun findByTokenForUpdate(token: String): RollingPaperGift?
 
-    /** 보낸 탭(대기 중): [senderParticipantId] 의 SENT gift 를 [cohortId] 에서 작성 시각 내림차순(id 내림차순)으로. */
+    /**
+     * gift id 로 단건을 비관적 쓰기 잠금으로 조회. 보낸 목록에서 지우기(숨기기)에서 쓴다.
+     * 받기([findByTokenForUpdate])와 같은 행 잠금이라, 숨기기와 받기가 겹쳐도 서로의 상태를 덮어쓰지 않는다
+     * (받기가 먼저면 숨기기가 CLAIMED 를 보고 막히고, 숨기기가 먼저면 받기는 hidden_at 과 무관하게 진행).
+     */
+    fun findByIdForUpdate(giftId: Long): RollingPaperGift?
+
+    /**
+     * 보낸 탭(대기 중): [senderParticipantId] 의 SENT gift 를 [cohortId] 에서 작성 시각 내림차순(id 내림차순)으로.
+     * 보낸 목록에서 지운(hidden_at 이 있는) gift 는 제외한다.
+     */
     fun findSentByParticipant(
         senderParticipantId: Long,
         cohortId: Long,

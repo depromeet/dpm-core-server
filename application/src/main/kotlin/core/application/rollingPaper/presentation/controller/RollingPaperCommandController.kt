@@ -161,6 +161,16 @@ class RollingPaperCommandController(
         CustomResponse.created(RollingPaperWriteResponse(rollingPaperGiftService.claim(principal, token)))
 
     @PreAuthorize("isAuthenticated()")
+    @DeleteMapping("/v1/rolling-papers/me/sent/pending/{giftId}")
+    override fun hidePendingGift(
+        @PathVariable(name = "giftId") giftId: Long,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<Void> {
+        rollingPaperGiftService.hidePending(principal, giftId)
+        return CustomResponse.noContent()
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @DeleteMapping("/v1/rolling-papers/me")
     override fun withdrawExternalMember(
         @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,

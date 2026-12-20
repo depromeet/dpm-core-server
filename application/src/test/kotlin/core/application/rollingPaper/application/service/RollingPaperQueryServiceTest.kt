@@ -654,10 +654,13 @@ class RollingPaperQueryServiceTest {
                 .filter {
                     it.status == RollingPaperGiftStatus.SENT &&
                         it.senderId.value == senderParticipantId &&
-                        it.cohortId.value == cohortId
+                        it.cohortId.value == cohortId &&
+                        it.hiddenAt == null
                 }.sortedWith(compareByDescending<RollingPaperGift> { it.createdAt }.thenByDescending { requireNotNull(it.id).value })
 
         override fun save(gift: RollingPaperGift): RollingPaperGift = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByIdForUpdate(giftId: Long): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
 
         override fun findBySenderIdAndRequestKey(
             senderParticipantId: Long,
