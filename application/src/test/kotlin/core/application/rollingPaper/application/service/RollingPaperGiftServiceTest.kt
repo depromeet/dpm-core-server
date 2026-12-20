@@ -351,6 +351,108 @@ class RollingPaperGiftServiceTest {
             }
     }
 
+    // --- 보낸 목록에서 대기 중 롤페 지우기(숨기기) ---
+
+    @Test
+    fun `대기 중 롤페를 지우면 hidden_at 이 찍히고 pending 목록에서 빠진다`() {
+        val f = fixture(now = open)
+        val token = f.seedSentGift()
+        val giftId = f.giftId(token)
+
+        f.service.hidePending(external(senderExternalId), giftId)
+
+        assertThat(requireNotNull(f.gifts.findByToken(token)).hiddenAt).isEqualTo(open)
+        assertThat(f.gifts.findSentByParticipant(senderParticipantId, cohort)).isEmpty()
+    }
+
+    @Test
+    fun `이미 지운 롤페를 다시 지워도 204 이고 hidden_at 이 그대로다(멱등)`() {
+        val f = fixture(now = open)
+        val token = f.seedSentGift()
+        val giftId = f.giftId(token)
+        f.service.hidePending(external(senderExternalId), giftId)
+        val firstHiddenAt = requireNotNull(f.gifts.findByToken(token)).hiddenAt
+
+        f.clock.now = closed // 재호출 시각을 바꿔도
+        f.service.hidePending(external(senderExternalId), giftId)
+
+        assertThat(requireNotNull(f.gifts.findByToken(token)).hiddenAt).isEqualTo(firstHiddenAt)
+    }
+
+    @Test
+    fun `남의 giftId 를 지우려 하면 404-06 이다`() {
+        val f = fixture(now = open)
+        f.members.seedMember(memberId = 2)
+        val giftId = f.giftId(f.seedSentGift())
+
+        assertThatThrownBy { f.service.hidePending(member(2), giftId) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode()).isEqualTo(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+            }
+        assertThat(requireNotNull(f.gifts.findByToken("a1b2c3d4e5f6g7h8")).hiddenAt).isNull()
+    }
+
+    @Test
+    fun `없는 giftId 를 지우면 404-06 이다`() {
+        val f = fixture(now = open)
+
+        assertThatThrownBy { f.service.hidePending(external(senderExternalId), 9999) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode()).isEqualTo(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+            }
+    }
+
+    @Test
+    fun `참여자 행이 없는 사용자가 지우면 404-06 이다`() {
+        val f = fixture(now = open)
+        val giftId = f.giftId(f.seedSentGift())
+
+        assertThatThrownBy { f.service.hidePending(member(99), giftId) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode()).isEqualTo(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+            }
+    }
+
+    @Test
+    fun `이미 친구가 받은 롤페는 지울 수 없다 409-04`() {
+        val f = fixture(now = open)
+        val other = f.members.seedMember(memberId = 2)
+        val paper = f.papers.seed(receiverId = requireNotNull(other.id))
+        val token = f.seedClaimedGift(linkedRollingPaperId = requireNotNull(paper.id))
+        val giftId = f.giftId(token)
+
+        assertThatThrownBy { f.service.hidePending(external(senderExternalId), giftId) }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode()).isEqualTo(RollingPaperExceptionCode.GIFT_ALREADY_CLAIMED)
+            }
+    }
+
+    @Test
+    fun `DRAFT 도 지울 수 있다`() {
+        val f = fixture(now = open)
+        val token = f.seedSentGift(status = RollingPaperGiftStatus.DRAFT)
+        val giftId = f.giftId(token)
+
+        f.service.hidePending(external(senderExternalId), giftId)
+
+        assertThat(requireNotNull(f.gifts.findByToken(token)).hiddenAt).isEqualTo(open)
+    }
+
+    @Test
+    fun `숨긴 롤페도 미리보기는 CLAIMABLE 이고 받으면 롤페로 연결된다`() {
+        val f = fixture(now = open)
+        val token = f.seedSentGift()
+        f.service.hidePending(external(senderExternalId), f.giftId(token))
+
+        assertThat(f.service.preview(null, token).state).isEqualTo(RollingPaperGiftPreviewStatus.CLAIMABLE)
+
+        val rollingPaperId = f.service.claim(member(2), token)
+        val gift = requireNotNull(f.gifts.findByToken(token))
+        assertThat(gift.status).isEqualTo(RollingPaperGiftStatus.CLAIMED)
+        assertThat(gift.rollingPaperId?.value).isEqualTo(rollingPaperId)
+        assertThat(f.papers.findByIdOrNull(rollingPaperId)).isNotNull()
+    }
+
     // --- 헬퍼 ---
 
     private fun member(id: Long): RollingPaperPrincipal = RollingPaperPrincipal.Member(MemberId(id))
@@ -370,7 +472,11 @@ class RollingPaperGiftServiceTest {
         val gifts: FakeGiftPort,
         val papers: FakeRollingPaperPort,
         val publisher: CapturingPublisher,
+        val clock: MutableClock,
     ) {
+        /** 저장된 gift 의 id. hidePending 은 giftId(Long)로 호출하므로 token 으로 역조회해 쓴다. */
+        fun giftId(token: String): Long = requireNotNull(requireNotNull(gifts.findByToken(token)).id).value
+
         /** 외부인(senderParticipantId)이 보낸 gift 한 건을 저장하고 token 을 돌려준다. */
         fun seedSentGift(
             status: RollingPaperGiftStatus = RollingPaperGiftStatus.SENT,
@@ -443,6 +549,7 @@ class RollingPaperGiftServiceTest {
         val gifts = FakeGiftPort(failSaveWithIntegrity)
         val papers = FakeRollingPaperPort()
         val publisher = CapturingPublisher()
+        val clock = MutableClock(now)
         val assembler = RollingPaperParticipantAssembler(members, FakeMemberQuery(), externals, FakeRecipientPort())
         val service =
             RollingPaperGiftService(
@@ -458,9 +565,9 @@ class RollingPaperGiftServiceTest {
                         OffsetDateTime.ofInstant(end, ZoneOffset.UTC),
                     ),
                 eventPublisher = publisher,
-                clock = MutableClock(now),
+                clock = clock,
             )
-        return Fixture(service, members, gifts, papers, publisher)
+        return Fixture(service, members, gifts, papers, publisher, clock)
     }
 
     private class CapturingPublisher : ApplicationEventPublisher {
@@ -576,10 +683,19 @@ class RollingPaperGiftServiceTest {
 
         override fun findByTokenForUpdate(token: String): RollingPaperGift? = findByToken(token)
 
+        override fun findByIdForUpdate(giftId: Long): RollingPaperGift? = store.firstOrNull { it.id?.value == giftId }
+
         override fun findSentByParticipant(
             senderParticipantId: Long,
             cohortId: Long,
-        ): List<RollingPaperGift> = throw NotImplementedError("이 테스트 경로 미사용")
+        ): List<RollingPaperGift> =
+            store
+                .filter {
+                    it.senderId.value == senderParticipantId &&
+                        it.cohortId.value == cohortId &&
+                        it.status == RollingPaperGiftStatus.SENT &&
+                        it.hiddenAt == null
+                }.sortedWith(compareByDescending<RollingPaperGift> { it.createdAt }.thenByDescending { it.id?.value })
 
         override fun findClaimedRollingPaperIdsIn(rollingPaperIds: Set<Long>): Set<Long> = store.mapNotNull { it.rollingPaperId?.value }.filter { it in rollingPaperIds }.toSet()
     }

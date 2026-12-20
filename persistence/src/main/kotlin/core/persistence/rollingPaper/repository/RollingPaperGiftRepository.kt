@@ -36,12 +36,17 @@ class RollingPaperGiftRepository(
             token,
         )?.toDomain()
 
+    override fun findByIdForUpdate(giftId: Long): RollingPaperGift? =
+        rollingPaperGiftJpaRepository.findLockedById(
+            giftId,
+        )?.toDomain()
+
     override fun findSentByParticipant(
         senderParticipantId: Long,
         cohortId: Long,
     ): List<RollingPaperGift> =
         rollingPaperGiftJpaRepository
-            .findBySenderIdAndCohortIdAndStatusOrderByCreatedAtDescIdDesc(
+            .findBySenderIdAndCohortIdAndStatusAndHiddenAtIsNullOrderByCreatedAtDescIdDesc(
                 senderParticipantId,
                 cohortId,
                 RollingPaperGiftStatus.SENT.name,

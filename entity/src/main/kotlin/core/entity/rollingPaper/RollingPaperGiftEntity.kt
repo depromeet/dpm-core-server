@@ -68,6 +68,8 @@ class RollingPaperGiftEntity(
     val createdAt: Instant? = null,
     @Column(name = "updated_at", nullable = true)
     val updatedAt: Instant? = null,
+    @Column(name = "hidden_at", nullable = true)
+    val hiddenAt: Instant? = null,
 ) {
     fun toDomain(): RollingPaperGift =
         RollingPaperGift(
@@ -86,6 +88,7 @@ class RollingPaperGiftEntity(
             claimedAt = this.claimedAt,
             createdAt = this.createdAt,
             updatedAt = this.updatedAt,
+            hiddenAt = this.hiddenAt,
         )
 
     companion object {
@@ -110,6 +113,7 @@ class RollingPaperGiftEntity(
                 claimedAt = domainModel.claimedAt,
                 createdAt = domainModel.createdAt,
                 updatedAt = domainModel.updatedAt,
+                hiddenAt = domainModel.hiddenAt,
             )
     }
 }

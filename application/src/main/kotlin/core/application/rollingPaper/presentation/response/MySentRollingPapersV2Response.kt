@@ -9,7 +9,7 @@ import java.time.Instant
 data class MySentRollingPapersV2Response(
     @field:Schema(description = "받는 사람에게 전달된 보낸 롤페. 작성 시각 최신순")
     val rollingPapers: List<MySentRollingPaperItem>,
-    @field:Schema(description = "작성 화면에서 '완료'로 공유를 확인했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순")
+    @field:Schema(description = "작성 화면에서 '완료'로 공유를 확인했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순. 목록에서 지운 롤페는 제외")
     val pendingRollingPapers: List<PendingRollingPaperItem>,
 )
 

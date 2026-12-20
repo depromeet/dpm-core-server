@@ -206,6 +206,32 @@ class RollingPaperGiftService(
         return savedId.value
     }
 
+    /**
+     * 보낸 목록에서 대기 중 롤페 지우기(숨기기, 메서드 전체 트랜잭션). 롤페·링크는 그대로 두고 목록에서만 뺀다.
+     * 보낸 본인만 호출할 수 있다. 내 참여자 없음·없는 giftId·남의 giftId 는 모두 404-06, 이미 친구가 받음(CLAIMED)이면 409-04.
+     * 기간 검사는 하지 않는다. 이미 숨긴 gift 는 그대로 204(멱등, 변화 없으면 저장도 하지 않음).
+     *
+     * gift 를 받기([claim])와 같은 비관적 쓰기 잠금으로 읽어 커밋까지 유지한다. 숨기기와 받기가 겹쳐도
+     * 받기가 먼저면 숨기기가 CLAIMED 를 보고 409-04 로 막히고, 숨기기가 먼저면 받기는 hidden_at 과 무관하게 진행된다.
+     */
+    @Transactional
+    fun hidePending(
+        principal: RollingPaperPrincipal,
+        giftId: Long,
+    ) {
+        val myParticipant =
+            currentMemberResolver.find(principal)
+                ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        val gift =
+            rollingPaperGiftPersistencePort.findByIdForUpdate(giftId)
+                ?: throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        if (gift.senderId != myParticipant.id) throw BusinessException(RollingPaperExceptionCode.GIFT_NOT_FOUND)
+        if (gift.status == RollingPaperGiftStatus.CLAIMED) {
+            throw BusinessException(RollingPaperExceptionCode.GIFT_ALREADY_CLAIMED)
+        }
+        if (gift.hide(clock.instant())) rollingPaperGiftPersistencePort.save(gift)
+    }
+
     private fun resolvePreviewState(
         gift: RollingPaperGift,
         me: RollingPaperMember?,

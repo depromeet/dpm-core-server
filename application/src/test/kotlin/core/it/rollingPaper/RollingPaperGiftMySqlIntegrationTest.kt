@@ -110,6 +110,33 @@ class RollingPaperGiftMySqlIntegrationTest {
         assertThat(giftPort.findByToken("z".repeat(16))).isNull()
     }
 
+    @Test
+    fun `hide 로 찍은 hidden_at 이 저장되고 다시 읽힌다`() {
+        val saved = giftPort.save(gift(sender = 1, token = "a".repeat(16), requestKey = "k1", status = RollingPaperGiftStatus.SENT))
+        val loaded = requireNotNull(giftPort.findByToken("a".repeat(16)))
+        assertThat(loaded.hiddenAt).isNull()
+
+        loaded.hide(T2)
+        giftPort.save(loaded)
+
+        val reloaded = requireNotNull(giftPort.findByToken("a".repeat(16)))
+        assertThat(reloaded.id).isEqualTo(saved.id)
+        assertThat(reloaded.hiddenAt).isEqualTo(T2)
+        assertThat(reloaded.status).isEqualTo(RollingPaperGiftStatus.SENT) // 상태·링크는 그대로
+    }
+
+    @Test
+    fun `findSentByParticipant 는 숨긴(hidden_at) gift 를 제외한다`() {
+        giftPort.save(gift(sender = 1, token = "a".repeat(16), requestKey = "k1", status = RollingPaperGiftStatus.SENT, createdAt = T1))
+        giftPort.save(gift(sender = 1, token = "b".repeat(16), requestKey = "k2", status = RollingPaperGiftStatus.SENT, createdAt = T2))
+        // b 를 숨긴다
+        requireNotNull(giftPort.findByToken("b".repeat(16))).also { it.hide(T3) }.let { giftPort.save(it) }
+
+        val result = giftPort.findSentByParticipant(senderParticipantId = 1, cohortId = cohort)
+
+        assertThat(result.map { it.token }).containsExactly("a".repeat(16)) // 숨긴 b 제외
+    }
+
     private fun count(): Int = requireNotNull(jdbc.queryForObject("select count(*) from rolling_paper_gifts", Int::class.java))
 
     private fun gift(

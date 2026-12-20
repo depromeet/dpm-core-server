@@ -14,13 +14,17 @@ interface RollingPaperGiftJpaRepository : JpaRepository<RollingPaperGiftEntity, 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     fun findLockedByToken(token: String): RollingPaperGiftEntity?
 
+    /** 보낸 목록에서 지우기(숨기기)용 비관적 쓰기 잠금 단건 조회(SELECT ... FOR UPDATE). 호출 측 트랜잭션 안에서만 의미가 있다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    fun findLockedById(id: Long): RollingPaperGiftEntity?
+
     fun findBySenderIdAndRequestKey(
         senderId: Long,
         requestKey: String,
     ): RollingPaperGiftEntity?
 
-    /** 보낸 탭(대기 중): SENT gift 를 작성 시각 내림차순(동시각이면 id 내림차순)으로. */
-    fun findBySenderIdAndCohortIdAndStatusOrderByCreatedAtDescIdDesc(
+    /** 보낸 탭(대기 중): SENT·안 숨긴(hidden_at IS NULL) gift 를 작성 시각 내림차순(동시각이면 id 내림차순)으로. */
+    fun findBySenderIdAndCohortIdAndStatusAndHiddenAtIsNullOrderByCreatedAtDescIdDesc(
         senderId: Long,
         cohortId: Long,
         status: String,
