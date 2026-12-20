@@ -9,13 +9,15 @@ import java.time.Instant
 data class MySentRollingPapersV2Response(
     @field:Schema(description = "받는 사람에게 전달된 보낸 롤페. 작성 시각 최신순")
     val rollingPapers: List<MySentRollingPaperItem>,
-    @field:Schema(description = "작성 화면에서 '완료'로 공유를 확인했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순. 목록에서 지운 롤페는 제외")
+    @field:Schema(description = "확정했지만 아직 아무도 받지 않은 롤페. 작성 시각 최신순. 목록에서 지운 롤페는 제외")
     val pendingRollingPapers: List<PendingRollingPaperItem>,
 )
 
 @Schema(description = "대기 중(아직 안 받아간) 롤페")
 data class PendingRollingPaperItem(
     val giftId: Long,
+    @field:Schema(description = "링크의 token. '링크 다시 공유하기'에서 같은 링크를 다시 만들 때 쓴다(본인 보낸 목록에만 포함)")
+    val token: String,
     @field:Schema(description = "보낸 사람이 입력한 받는 사람 이름. 받으면 이 목록에서 빠지고 rollingPapers 에 받은 사람 가입 이름으로 나타난다")
     val recipientName: String,
     val content: String,
