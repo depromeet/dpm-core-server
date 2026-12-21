@@ -144,6 +144,10 @@ image:
     # auth-mode=config-file 일 때만 쓴다 (로컬 개발)
     config-file-path: ${OCI_CONFIG_FILE:}
     config-profile: ${OCI_CONFIG_PROFILE:DEFAULT}
+ncloud:
+  api-key-id: ${NCLOUD_API_KEY_ID:}
+  api-key: ${NCLOUD_API_KEY:}
+
 cors:
   allowed-origins:
     # Frontend origins
