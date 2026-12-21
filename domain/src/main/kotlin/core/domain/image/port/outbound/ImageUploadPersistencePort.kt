@@ -32,6 +32,7 @@ interface ImageUploadPersistencePort {
         uploadId: String,
         token: String,
         etag: String,
+        contentSha256: String,
         leaseUntil: Instant,
     ): Boolean
 

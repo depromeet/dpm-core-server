@@ -17,6 +17,12 @@ enum class AttendanceExceptionCode(
     ABSENCE_REASON_IMAGE_ALREADY_ATTACHED(HttpStatus.CONFLICT, "ATTENDANCE-409-02", "이미 다른 결석 사유서에 첨부된 이미지입니다"),
     ABSENCE_REASON_REVIEW_CONFLICT(HttpStatus.CONFLICT, "ATTENDANCE-409-03", "검토가 완료된 결석 사유서입니다"),
     INVALID_ABSENCE_REASON_CORRECTION(HttpStatus.BAD_REQUEST, "ATTENDANCE-400-06", "심사 정정에 필요한 출석 상태를 확인해주세요"),
+    ABSENCE_REASON_EVIDENCE_REQUIRED(HttpStatus.BAD_REQUEST, "ATTENDANCE-400-07", "증빙 이미지를 한 장 이상 첨부해주세요"),
+    DUPLICATE_ABSENCE_REASON_IMAGE_CONTENT(
+        HttpStatus.BAD_REQUEST,
+        "ATTENDANCE-400-08",
+        "같은 내용의 이미지를 중복해서 첨부할 수 없습니다",
+    ),
     APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT(
         HttpStatus.CONFLICT,
         "ATTENDANCE-409-04",

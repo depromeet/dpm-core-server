@@ -106,13 +106,10 @@ class AbsenceReasonImageMySqlIntegrationTest {
     @MockitoBean lateinit var memberAccessService: MemberAccessService
 
     @Test
-    fun `생략은 기존 첨부 유지, 빈 목록은 해제, 값은 순서대로 교체하며 같은 이미지로 순서만 바꿀 수 있다`() {
+    fun `생략은 기존 첨부 유지, 값은 순서대로 교체하며 같은 이미지로 순서만 바꿀 수 있다`() {
         val member = newMember()
         val session = newSession()
         val (a, b) = List(2) { newImage(member) }
-
-        submit(session, member, "사유", imageIds = null)
-        assertThat(myImageIds(session, member)).isEmpty()
 
         submit(session, member, "사유", listOf(a, b))
         assertThat(myImageIds(session, member)).containsExactly(a.value, b.value)
@@ -124,9 +121,109 @@ class AbsenceReasonImageMySqlIntegrationTest {
         update(session, member, "순서 변경", listOf(b, a))
         assertThat(myImageIds(session, member)).containsExactly(b.value, a.value)
 
-        update(session, member, "해제", emptyList())
+        update(session, member, "한 장만", listOf(a))
+        assertThat(myImageIds(session, member)).containsExactly(a.value)
+        assertThat(queryService.getMyAbsenceReason(session.id!!, member)!!.contents).isEqualTo("한 장만")
+    }
+
+    @Test
+    fun `증빙 없이 저장되는 제출과 수정은 400-07 이고 기존 기록을 바꾸지 않는다`() {
+        val member = newMember()
+        val session = newSession()
+
+        listOf<() -> Unit>(
+            { submit(session, member, "증빙 없음", null) },
+            { submit(session, member, "증빙 없음", emptyList()) },
+        ).forEach { action -> assertThatThrownBy { action() }.matches { it.hasCode(AttendanceExceptionCode.ABSENCE_REASON_EVIDENCE_REQUIRED) } }
+        assertThat(reasonCount(member)).isZero()
+
+        val image = newImage(member)
+        submit(session, member, "원래 사유", listOf(image))
+        review(session, member, false)
+        val version = reviewVersion(session, member)
+
+        listOf<() -> Unit>(
+            { update(session, member, "모두 제거", emptyList()) },
+            { submit(session, member, "모두 제거", emptyList()) },
+        ).forEach { action -> assertThatThrownBy { action() }.matches { it.hasCode(AttendanceExceptionCode.ABSENCE_REASON_EVIDENCE_REQUIRED) } }
+        assertThat(reasonStatus(session, member)).isEqualTo("REJECTED")
+        assertThat(reviewVersion(session, member)).isEqualTo(version)
+        assertThat(myImageIds(session, member)).containsExactly(image.value)
+        assertThat(events.submissions.filter { it.memberId == member }).hasSize(1)
+    }
+
+    @Test
+    fun `증빙 필수화 전 사유서는 조회와 심사가 되고 수정하려면 증빙을 붙여야 한다`() {
+        val member = newMember()
+        val session = newSession()
+        attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = AttendanceStatus.ABSENT))
+        insertLegacyReason(session, member, "예전 사유", "REJECTED")
+
+        assertThat(queryService.getSessionAbsenceReasons(session.id!!).reasons.single { it.memberId == member.value }.imageIds).isEmpty()
         assertThat(myImageIds(session, member)).isEmpty()
-        assertThat(queryService.getMyAbsenceReason(session.id!!, member)!!.contents).isEqualTo("해제")
+        assertThatThrownBy { update(session, member, "보완", null) }
+            .matches { it.hasCode(AttendanceExceptionCode.ABSENCE_REASON_EVIDENCE_REQUIRED) }
+        assertThatThrownBy { submit(session, member, "재제출", null) }
+            .matches { it.hasCode(AttendanceExceptionCode.ABSENCE_REASON_EVIDENCE_REQUIRED) }
+        assertThat(reasonStatus(session, member)).isEqualTo("REJECTED")
+
+        val image = newImage(member)
+        update(session, member, "보완", listOf(image))
+        assertThat(myImageIds(session, member)).containsExactly(image.value)
+
+        val pendingLegacy = newMember()
+        attendancePort.save(Attendance(sessionId = session.id!!, memberId = pendingLegacy, status = AttendanceStatus.ABSENT))
+        insertLegacyReason(session, pendingLegacy, "예전 대기 사유", "PENDING")
+        review(session, pendingLegacy, true)
+        assertThat(attendanceStatus(session, pendingLegacy)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+    }
+
+    @Test
+    fun `같은 사유서에 내용이 같은 이미지를 다른 id 로 붙이면 400-08 이고 해시를 모르는 이미지는 비교하지 않는다`() {
+        val member = newMember()
+        val session = newSession()
+        val hash = "a".repeat(64)
+        val (same1, same2) = List(2) { newImage(member, contentSha256 = hash) }
+        val other = newImage(member, contentSha256 = "b".repeat(64))
+        val (legacy1, legacy2) = List(2) { newImage(member) }
+
+        assertThatThrownBy { submit(session, member, "중복", listOf(same1, other, same2)) }
+            .matches { it.hasCode(AttendanceExceptionCode.DUPLICATE_ABSENCE_REASON_IMAGE_CONTENT) }
+        assertThat(reasonCount(member)).isZero()
+
+        submit(session, member, "해시 다름", listOf(same1, other, legacy1, legacy2))
+        assertThat(myImageIds(session, member)).containsExactly(same1.value, other.value, legacy1.value, legacy2.value)
+        assertThatThrownBy { update(session, member, "중복 추가", listOf(same1, same2)) }
+            .matches { it.hasCode(AttendanceExceptionCode.DUPLICATE_ABSENCE_REASON_IMAGE_CONTENT) }
+        assertThat(myImageIds(session, member)).containsExactly(same1.value, other.value, legacy1.value, legacy2.value)
+
+        // 같은 내용이라도 기존 첨부를 빼고 새 id 로 바꾸는 것은 중복이 아니며, 다른 신청에는 같은 내용을 붙일 수 있다
+        update(session, member, "교체", listOf(same2))
+        assertThat(myImageIds(session, member)).containsExactly(same2.value)
+        submitWithEvidence(newSession(), member, "다른 신청", contentSha256 = hash)
+    }
+
+    @Test
+    fun `검토 대기 사유서에 같은 내용과 첨부를 다시 보내면 기록, 알림, 심사 버전이 바뀌지 않는다`() {
+        val member = newMember()
+        val session = newSession()
+        val image = newImage(member)
+        submit(session, member, "사유", listOf(image))
+        val version = reviewVersion(session, member)
+
+        submit(session, member, "사유", listOf(image))
+        submit(session, member, "사유", null)
+        update(session, member, "사유", listOf(image))
+        val retries = runConcurrently(4) { submit(session, member, "사유", listOf(image)) }
+
+        assertThat(retries).allMatch { it.isSuccess }
+        assertThat(reviewVersion(session, member)).isEqualTo(version)
+        assertThat(reasonCount(member)).isEqualTo(1)
+        assertThat(events.submissions.filter { it.memberId == member }).hasSize(1)
+
+        update(session, member, "내용 변경", null)
+        assertThat(reviewVersion(session, member)).isNotEqualTo(version)
+        assertThat(events.submissions.filter { it.memberId == member }).hasSize(1)
     }
 
     @Test
@@ -158,17 +255,19 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val (first, second) = List(2) { newSession() }
         val image = newImage(member)
         submit(first, member, "첫 사유", listOf(image))
-        submit(second, member, "둘째 사유", emptyList())
+        val secondImage = newImage(member)
+        submit(second, member, "둘째 사유", listOf(secondImage))
 
         // 사유서 내용을 저장한 뒤 첨부 단계에서 거절되므로 내용 변경도 롤백돼야 한다
         assertThatThrownBy { update(second, member, "바뀌면 안 됨", listOf(image)) }
             .isInstanceOf(AbsenceReasonImageAlreadyAttachedException::class.java)
         assertThat(queryService.getMyAbsenceReason(second.id!!, member)!!.contents).isEqualTo("둘째 사유")
-        assertThat(myImageIds(second, member)).isEmpty()
+        // 기존 증빙이 하나도 사라지지 않아야 한다
+        assertThat(myImageIds(second, member)).containsExactly(secondImage.value)
         assertThatThrownBy { submit(newSession(), member, "새 사유", listOf(image)) }
             .isInstanceOf(AbsenceReasonImageAlreadyAttachedException::class.java)
 
-        update(first, member, "해제", emptyList())
+        update(first, member, "다른 증빙으로 교체", listOf(newImage(member)))
         update(second, member, "재사용", listOf(image))
         assertThat(myImageIds(second, member)).containsExactly(image.value)
 
@@ -240,7 +339,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         AttendanceStatus.entries.forEach { status ->
             val member = newMember()
             attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = status))
-            submit(session, member, "사유", null)
+            submitWithEvidence(session, member, "사유")
             assertThat(attendanceStatus(session, member)).isEqualTo(status)
             assertThat(queryService.getMyAbsenceReason(session.id!!, member)!!.status).isEqualTo("PENDING")
             assertThat(queryService.getSessionAbsenceReasons(session.id!!).reasons.single { it.memberId == member.value }.status)
@@ -249,7 +348,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
             assertThat(attendanceStatus(session, member)).isEqualTo(status)
         }
         val noRow = newMember()
-        submit(session, noRow, "사유", null)
+        submitWithEvidence(session, noRow, "사유")
         assertThatThrownBy { review(session, noRow, true) }.isInstanceOf(BusinessException::class.java)
         assertThat(reasonStatus(session, noRow)).isEqualTo("PENDING")
     }
@@ -259,7 +358,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val session = newSession()
         val member = newMember()
         attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = AttendanceStatus.LATE))
-        submit(session, member, "첫 사유", null)
+        submitWithEvidence(session, member, "첫 사유")
         review(session, member, false)
         review(session, member, false)
         assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
@@ -287,7 +386,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val member = newMember()
         val sessionId = requireNotNull(session.id)
         attendancePort.save(Attendance(sessionId = sessionId, memberId = member, status = AttendanceStatus.ABSENT))
-        submit(session, member, "사유", null)
+        submitWithEvidence(session, member, "사유")
         review(session, member, true)
         val previous = reviewVersion(session, member)
         val correction = AbsenceReasonReviewCommand(sessionId, member, false, previous, AttendanceStatus.ABSENT)
@@ -317,7 +416,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         try {
             listOf(openMember, closedMember).forEach { member ->
                 attendancePort.save(Attendance(sessionId = sessionId, memberId = member, status = AttendanceStatus.ABSENT))
-                submit(session, member, "사유", null)
+                submitWithEvidence(session, member, "사유")
                 review(session, member, true)
             }
             val beforeDeadline = session.lateParticipationDeadline().minusSeconds(1)
@@ -366,7 +465,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         listOf(reviewed, other).forEach { member ->
             attendancePort.save(Attendance(sessionId = sessionId, memberId = member, status = AttendanceStatus.PENDING))
         }
-        submit(session, reviewed, "사유", null)
+        submitWithEvidence(session, reviewed, "사유")
         review(session, reviewed, true)
 
         assertThatThrownBy {
@@ -391,7 +490,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val (reviewed, pending) = List(2) { newMember() }
         listOf(reviewed, pending).forEach {
             attendancePort.save(Attendance(sessionId = session.id!!, memberId = it, status = AttendanceStatus.PENDING))
-            submit(session, it, "사유", null)
+            submitWithEvidence(session, it, "사유")
         }
         val results =
             runConcurrently(3) { index ->
@@ -416,7 +515,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val session = newSession()
         val member = newMember()
         attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = AttendanceStatus.ABSENT))
-        submit(session, member, "사유", null)
+        submitWithEvidence(session, member, "사유")
         val results = runConcurrently(2) { index -> review(session, member, index == 0) }
         assertThat(results.count { it.isSuccess }).isEqualTo(1)
         assertThat(results.single { it.isFailure }.exceptionOrNull()).isInstanceOf(BusinessException::class.java)
@@ -434,7 +533,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val session = newSession()
         val member = newMember()
         attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = AttendanceStatus.ABSENT))
-        submit(session, member, "사유", null)
+        submitWithEvidence(session, member, "사유")
         submit(session, member, "사유", null)
         update(session, member, "편집", null)
         review(session, member, false)
@@ -526,7 +625,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
         val a = newImage(withImages, fileName = "진단서.jpg")
         val b = newImage(withImages)
         submit(session, withImages, "첨부", listOf(b, a))
-        submit(session, withoutImages, "첨부 없음", null)
+        insertLegacyReason(session, withoutImages, "증빙 필수화 전 사유", "PENDING")
 
         val items = queryService.getSessionAbsenceReasons(session.id!!).reasons.associateBy { it.memberId }
 
@@ -555,6 +654,32 @@ class AbsenceReasonImageMySqlIntegrationTest {
         contents: String,
         imageIds: List<ImageId>?,
     ) = commandService.submitAbsenceReason(AbsenceReportCreateCommand(session.id!!, memberId, contents, imageIds))
+
+    private fun submitWithEvidence(
+        session: Session,
+        memberId: MemberId,
+        contents: String,
+        contentSha256: String? = null,
+    ) = submit(session, memberId, contents, listOf(newImage(memberId, contentSha256 = contentSha256)))
+
+    private fun Throwable.hasCode(code: AttendanceExceptionCode): Boolean = this is BusinessException && getCode() == code
+
+    /** 증빙 필수화 전에 첨부 없이 저장된 사유서. */
+    private fun insertLegacyReason(
+        session: Session,
+        memberId: MemberId,
+        contents: String,
+        status: String,
+    ) {
+        jdbcTemplate.update(
+            "insert into absence_reasons (session_id, member_id, contents, status, created_at) values (?, ?, ?, ?, ?)",
+            session.id!!.value,
+            memberId.value,
+            contents,
+            status,
+            Timestamp.from(Instant.now()),
+        )
+    }
 
     private fun update(
         session: Session,
@@ -607,6 +732,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
     private fun newImage(
         owner: MemberId,
         fileName: String? = null,
+        contentSha256: String? = null,
     ): ImageId {
         val bytes = UUID.randomUUID().toString().toByteArray()
         // 이미지 행은 업로드 완료로만 만들어지고 entity 모듈은 이 모듈 컴파일 경로에 없으므로 행을 직접 넣는다.
@@ -615,8 +741,8 @@ class AbsenceReasonImageMySqlIntegrationTest {
         jdbcTemplate.update({ connection ->
             connection
                 .prepareStatement(
-                    "insert into images (owner_member_id, object_key, content_type, size_bytes, created_at, original_file_name) " +
-                        "values (?, ?, ?, ?, ?, ?)",
+                    "insert into images (owner_member_id, object_key, content_type, size_bytes, created_at, original_file_name, " +
+                        "content_sha256) values (?, ?, ?, ?, ?, ?, ?)",
                     arrayOf("image_id"),
                 ).apply {
                     setLong(1, owner.value)
@@ -625,6 +751,7 @@ class AbsenceReasonImageMySqlIntegrationTest {
                     setLong(4, bytes.size.toLong())
                     setTimestamp(5, Timestamp.from(Instant.now()))
                     setString(6, fileName)
+                    setString(7, contentSha256)
                 }
         }, keyHolder)
         storage.put(objectKey, bytes)

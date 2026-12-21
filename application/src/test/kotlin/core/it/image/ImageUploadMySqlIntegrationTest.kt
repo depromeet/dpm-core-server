@@ -59,7 +59,7 @@ class ImageUploadMySqlIntegrationTest {
         assertThat(repository.startVerification(upload.id, "b", lease, lease.plusSeconds(120))).isTrue()
 
         // lease 를 잃은 a 는 아무것도 반영하지 못한다.
-        assertThat(repository.markValidated(upload.id, "a", "etag", lease)).isFalse()
+        assertThat(repository.markValidated(upload.id, "a", "etag", HASH, lease)).isFalse()
         assertThat(repository.reject(upload.id, "a", "INVALID_IMAGE")).isFalse()
         assertThat(repository.releaseVerification(upload.id, "a")).isFalse()
         assertThat(repository.findById(upload.id)!!.leaseToken).isEqualTo("b")
@@ -86,6 +86,16 @@ class ImageUploadMySqlIntegrationTest {
         assertThat(completed.status).isEqualTo(ImageUploadStatus.COMPLETED)
         assertThat(completed.imageId).isEqualTo(saved.id)
         assertThat(completed.leaseToken).isNull()
+        // 검증 단계 해시가 세션과 이미지 행에 그대로 남는다.
+        assertThat(completed.contentSha256).isEqualTo(HASH)
+        assertThat(saved.contentSha256).isEqualTo(HASH)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT content_sha256 FROM images WHERE image_id = ?",
+                String::class.java,
+                saved.id!!.value,
+            ),
+        ).isEqualTo(HASH)
 
         // 같은 세션으로 다시 완료해도 상태 조건에 막힌다.
         assertThat(repository.complete(upload.id, "a", image(upload))).isNull()
@@ -155,15 +165,16 @@ class ImageUploadMySqlIntegrationTest {
     private fun copying(createdAt: Instant = now): ImageUpload {
         val upload = save(createdAt)
         check(repository.startVerification(upload.id, "a", createdAt, createdAt.plusSeconds(120)))
-        check(repository.markValidated(upload.id, "a", "etag", createdAt.plusSeconds(120)))
+        check(repository.markValidated(upload.id, "a", "etag", HASH, createdAt.plusSeconds(120)))
         return upload
     }
 
-    private fun image(upload: ImageUpload): Image = Image.create(upload.ownerMemberId, upload.finalKey, upload.contentType, upload.size, now)
+    private fun image(upload: ImageUpload): Image = Image.create(upload.ownerMemberId, upload.finalKey, upload.contentType, upload.size, now, contentSha256 = HASH)
 
     private fun count(table: String): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $table", Int::class.java)!!
 
     companion object {
+        private const val HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         const val URL_ENV = "DPM_IT_MYSQL_URL"
         private const val USERNAME_ENV = "DPM_IT_MYSQL_USERNAME"
         private const val PASSWORD_ENV = "DPM_IT_MYSQL_PASSWORD"
