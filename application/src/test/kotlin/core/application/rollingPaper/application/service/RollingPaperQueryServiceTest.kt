@@ -19,14 +19,18 @@ import core.domain.member.enums.OAuthProvider
 import core.domain.member.port.inbound.MemberQueryUseCase
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.aggregate.RollingPaper
+import core.domain.rollingPaper.aggregate.RollingPaperGift
 import core.domain.rollingPaper.aggregate.RollingPaperMember
 import core.domain.rollingPaper.enums.RollingPaperEventStatus
+import core.domain.rollingPaper.enums.RollingPaperGiftStatus
 import core.domain.rollingPaper.enums.RollingPaperStationery
 import core.domain.rollingPaper.enums.RollingPaperVisibility
+import core.domain.rollingPaper.port.outbound.RollingPaperGiftPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperMemberPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperPersistencePort
 import core.domain.rollingPaper.port.outbound.RollingPaperRecipientPersistencePort
 import core.domain.rollingPaper.port.outbound.query.RollingPaperRecipient
+import core.domain.rollingPaper.vo.RollingPaperGiftId
 import core.domain.rollingPaper.vo.RollingPaperId
 import core.domain.rollingPaper.vo.RollingPaperMemberId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
@@ -61,6 +65,8 @@ class RollingPaperQueryServiceTest {
         newCount: Int = 0,
         memberName: String = "나",
         receivedPapers: List<RollingPaper> = emptyList(),
+        repliedOriginIds: Set<Long> = emptySet(),
+        sentGifts: List<RollingPaperGift> = emptyList(),
         assembleParticipants: List<RollingPaperMember> = emptyList(),
         assembleMembers: List<Member> = emptyList(),
         deeperTeams: Map<Long, Int?> = emptyMap(),
@@ -81,7 +87,9 @@ class RollingPaperQueryServiceTest {
             eventProperties = properties,
             cohortQueryUseCase = FakeCohortQueryUseCase(cohort),
             recipientPersistencePort = recipientPort,
-            rollingPaperPersistencePort = FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers),
+            rollingPaperPersistencePort =
+                FakeWrittenReceiverPort(writtenReceiverIds, receivedCount, sentCount, newCount, receivedPapers, repliedOriginIds),
+            rollingPaperGiftPersistencePort = FakeGiftPort(sentGifts),
             currentMemberResolver = CurrentRollingPaperMemberResolver(memberPort),
             participantAssembler = assembler,
             rollingPaperMemberPersistencePort = memberPort,
@@ -198,6 +206,69 @@ class RollingPaperQueryServiceTest {
 
         assertThat(response.rollingPapers.single { it.rollingPaperId == 601L }.isReply).isFalse()
         assertThat(response.rollingPapers.single { it.rollingPaperId == 602L }.isReply).isTrue()
+    }
+
+    @Test
+    fun `받은 목록 v2 hasReplied 는 내가 답장한 글이면 true 아니면 false 이고 fromGift 는 항상 false 다`() {
+        val papers = listOf(receivedPaper(601, senderParticipant = 501), receivedPaper(602, senderParticipant = 501))
+        val participants = listOf(assembleParticipant(501, 10))
+        val membersForAssemble = listOf(assembleMember(10))
+        val deeperTeams = mapOf(10L to 1)
+
+        // 답장 전: 아무 원본도 답장되지 않음
+        val before =
+            service(receivedPapers = papers, assembleParticipants = participants, assembleMembers = membersForAssemble, deeperTeams = deeperTeams)
+                .getMyReceivedV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(before.rollingPapers).allMatch { !it.hasReplied }
+        assertThat(before.rollingPapers).allMatch { !it.fromGift }
+
+        // 601 에 답장한 뒤: 601 만 true
+        val after =
+            service(
+                receivedPapers = papers,
+                repliedOriginIds = setOf(601),
+                assembleParticipants = participants,
+                assembleMembers = membersForAssemble,
+                deeperTeams = deeperTeams,
+            ).getMyReceivedV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(after.rollingPapers.single { it.rollingPaperId == 601L }.hasReplied).isTrue()
+        assertThat(after.rollingPapers.single { it.rollingPaperId == 602L }.hasReplied).isFalse()
+        assertThat(after.rollingPapers).allMatch { !it.fromGift }
+    }
+
+    @Test
+    fun `보낸 목록 v2 참여자가 없으면 pendingRollingPapers 는 빈 배열이다`() {
+        val response = service(myParticipantExists = false).getMySentV2(RollingPaperPrincipal.Member(MemberId(1)))
+        assertThat(response.rollingPapers).isEmpty()
+        assertThat(response.pendingRollingPapers).isEmpty()
+    }
+
+    @Test
+    fun `보낸 목록 v2 pendingRollingPapers 는 SENT gift 만 작성 시각 내림차순으로 담고 DRAFT·다른 기수는 뺀다`() {
+        val old = sentGift(giftId = 1, name = "민수", createdAt = Instant.parse("2026-12-20T00:00:00Z"))
+        val recent = sentGift(giftId = 2, name = "영희", createdAt = Instant.parse("2026-12-21T00:00:00Z"))
+        val draft = draftGift(giftId = 3, name = "철수")
+        val otherCohort = sentGift(giftId = 4, name = "다른기수", createdAt = Instant.parse("2026-12-22T00:00:00Z"), cohortId = 18)
+
+        val response =
+            service(sentGifts = listOf(old, recent, draft, otherCohort))
+                .getMySentV2(RollingPaperPrincipal.Member(MemberId(1)))
+
+        assertThat(response.pendingRollingPapers.map { it.giftId }).containsExactly(2, 1) // 작성 시각 내림차순, DRAFT·다른 기수 제외
+        assertThat(response.pendingRollingPapers.first().recipientName).isEqualTo("영희")
+    }
+
+    @Test
+    fun `보낸 목록 v2 pendingRollingPapers 항목에 해당 gift 의 token 이 담긴다`() {
+        val gift = sentGift(giftId = 7, name = "영희", createdAt = Instant.parse("2026-12-21T00:00:00Z"))
+
+        val response =
+            service(sentGifts = listOf(gift))
+                .getMySentV2(RollingPaperPrincipal.Member(MemberId(1)))
+
+        val item = response.pendingRollingPapers.single()
+        assertThat(item.giftId).isEqualTo(7)
+        assertThat(item.token).isEqualTo(gift.token) // '링크 다시 공유하기'에서 쓸 링크 값
     }
 
     // --- 04 친구 페이지 ---
@@ -466,6 +537,47 @@ class RollingPaperQueryServiceTest {
             createdAt = Instant.parse("2026-12-22T00:00:00Z"),
         )
 
+    /** 내(참여자 1)가 보낸 SENT gift. 보낸 탭(대기 중) 검증용. */
+    private fun sentGift(
+        giftId: Long,
+        name: String,
+        createdAt: Instant,
+        cohortId: Long = cohort,
+    ): RollingPaperGift =
+        RollingPaperGift(
+            id = RollingPaperGiftId(giftId),
+            cohortId = CohortId(cohortId),
+            senderId = RollingPaperMemberId(1),
+            recipientName = name,
+            stationery = RollingPaperStationery.HOLLY,
+            visibility = RollingPaperVisibility.PUBLIC,
+            content = "내용$giftId",
+            // giftId 별로 구분되는 16자 token
+            token = "tok" + "$giftId".padStart(13, '0'),
+            requestKey = "r$giftId",
+            status = RollingPaperGiftStatus.SENT,
+            sentAt = createdAt,
+            createdAt = createdAt,
+        )
+
+    private fun draftGift(
+        giftId: Long,
+        name: String,
+    ): RollingPaperGift =
+        RollingPaperGift(
+            id = RollingPaperGiftId(giftId),
+            cohortId = CohortId(cohort),
+            senderId = RollingPaperMemberId(1),
+            recipientName = name,
+            stationery = RollingPaperStationery.HOLLY,
+            visibility = RollingPaperVisibility.PUBLIC,
+            content = "내용$giftId",
+            token = "d".repeat(16),
+            requestKey = "r$giftId",
+            status = RollingPaperGiftStatus.DRAFT,
+            createdAt = Instant.parse("2026-12-19T00:00:00Z"),
+        )
+
     private class FakeRecipientPort(
         private val recipients: List<RollingPaperRecipient>,
         private val myTeamNumber: Int?,
@@ -500,8 +612,14 @@ class RollingPaperQueryServiceTest {
         private val sentCount: Int,
         private val newCount: Int,
         private val receivedPapers: List<RollingPaper>,
+        private val repliedOriginIds: Set<Long> = emptySet(),
     ) : RollingPaperPersistencePort {
         override fun findWrittenReceiverMemberIds(senderParticipantId: Long): Set<Long> = writtenReceiverIds
+
+        override fun findRepliedOriginIds(
+            senderParticipantId: Long,
+            originIds: Set<Long>,
+        ): Set<Long> = repliedOriginIds intersect originIds
 
         override fun countReceived(
             receiverParticipantId: Long,
@@ -536,6 +654,43 @@ class RollingPaperQueryServiceTest {
         ): Boolean = throw NotImplementedError("조회 경로 미사용")
 
         override fun findByIdOrNull(id: Long): RollingPaper? = throw NotImplementedError("조회 경로 미사용")
+    }
+
+    /** 보낸 탭(대기 중)용 gift 조회 fake. 주어진 gift 중 SENT·요청 참여자·요청 기수만 작성 시각 내림차순으로 돌려준다. */
+    private class FakeGiftPort(
+        private val gifts: List<RollingPaperGift>,
+    ) : RollingPaperGiftPersistencePort {
+        override fun findSentByParticipant(
+            senderParticipantId: Long,
+            cohortId: Long,
+        ): List<RollingPaperGift> =
+            gifts
+                .filter {
+                    it.status == RollingPaperGiftStatus.SENT &&
+                        it.senderId.value == senderParticipantId &&
+                        it.cohortId.value == cohortId &&
+                        it.hiddenAt == null
+                }.sortedWith(compareByDescending<RollingPaperGift> { it.createdAt }.thenByDescending { requireNotNull(it.id).value })
+
+        override fun save(gift: RollingPaperGift): RollingPaperGift = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByIdForUpdate(giftId: Long): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findBySenderIdAndRequestKey(
+            senderParticipantId: Long,
+            requestKey: String,
+        ): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByToken(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findByTokenForUpdate(token: String): RollingPaperGift? = throw NotImplementedError("조회 경로 미사용")
+
+        override fun findClaimedRollingPaperIdsIn(rollingPaperIds: Set<Long>): Set<Long> =
+            gifts
+                .filter { it.status == RollingPaperGiftStatus.CLAIMED }
+                .mapNotNull { it.rollingPaperId?.value }
+                .filter { it in rollingPaperIds }
+                .toSet()
     }
 
     /** 내 참여자([exists])와 조립용 상대 참여자([participants])를 돌려주는 조회용 fake. */

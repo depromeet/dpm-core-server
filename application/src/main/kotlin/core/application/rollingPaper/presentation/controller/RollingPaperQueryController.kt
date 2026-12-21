@@ -1,13 +1,17 @@
 package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
+import core.application.rollingPaper.application.service.RollingPaperGiftService
 import core.application.rollingPaper.application.service.RollingPaperQueryService
 import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
 import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipalOrNull
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperGiftPreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
@@ -25,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class RollingPaperQueryController(
     private val rollingPaperQueryService: RollingPaperQueryService,
+    private val rollingPaperGiftService: RollingPaperGiftService,
 ) : RollingPaperQueryApi {
     // 이벤트 기간·상태는 외부인 비로그인 홈(이벤트 메인)이 토큰 없이 쓴다 → permitAll(@PreAuthorize 없음, 회원 정보 없음).
     @GetMapping("/v1/rolling-papers/event")
@@ -84,4 +89,30 @@ class RollingPaperQueryController(
         @CurrentRollingPaperPrincipalOrNull principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperInvitePreviewResponse> =
         CustomResponse.ok(rollingPaperQueryService.getInvitePreview(slug, principal))
+
+    // 미리보기는 비로그인으로도 열린다 → @PreAuthorize 없음. 로그인 토큰이 유효하지 않으면 JWT 필터가 401.
+    @GetMapping("/v1/rolling-papers/gifts/{token}")
+    override fun getGiftPreview(
+        @PathVariable(name = "token") token: String,
+        @CurrentRollingPaperPrincipalOrNull principal: RollingPaperPrincipal?,
+    ): CustomResponse<RollingPaperGiftPreviewResponse> =
+        CustomResponse.ok(
+            rollingPaperGiftService.preview(principal, token),
+        )
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/v2/rolling-papers/me/sent")
+    override fun getMySentV2(
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<MySentRollingPapersV2Response> =
+        CustomResponse.ok(
+            rollingPaperQueryService.getMySentV2(principal),
+        )
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/v2/rolling-papers/me/received")
+    override fun getMyReceivedV2(
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<MyReceivedRollingPapersV2Response> =
+        CustomResponse.ok(rollingPaperQueryService.getMyReceivedV2(principal))
 }

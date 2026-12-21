@@ -20,14 +20,12 @@ class SocialBadgeQueryServiceTest {
     }
 
     @Test
-    fun `소셜뱃지를 enum 선언 순서로 정렬해서 반환한다`() {
-        // enum 선언 순서: GITHUB, LINKEDIN, BEHANCE, BLOG, NOTION
-        // 역순으로 삽입
+    fun `소셜뱃지를 저장된 순서대로 반환한다`() {
         port.replaceAll(
             memberId,
             listOf(
                 SocialBadge.create(memberId, SocialBadgeType.NOTION, "https://notion.so/x"),
-                SocialBadge.create(memberId, SocialBadgeType.BLOG, "https://blog.example.com"),
+                SocialBadge.create(memberId, SocialBadgeType.INSTAGRAM, "https://instagram.com/x"),
                 SocialBadge.create(memberId, SocialBadgeType.GITHUB, "https://github.com/x"),
             ),
         )
@@ -35,7 +33,26 @@ class SocialBadgeQueryServiceTest {
         val result = service.getMySocialBadges(memberId)
 
         assertThat(result.badges.map { it.type })
-            .containsExactly(SocialBadgeType.GITHUB, SocialBadgeType.BLOG, SocialBadgeType.NOTION)
+            .containsExactly(SocialBadgeType.NOTION, SocialBadgeType.INSTAGRAM, SocialBadgeType.GITHUB)
+    }
+
+    @Test
+    fun `GENERAL 타입은 여러 개여도 모두 저장 순서대로 반환된다`() {
+        port.replaceAll(
+            memberId,
+            listOf(
+                SocialBadge.create(memberId, SocialBadgeType.GENERAL, "https://a.example.com"),
+                SocialBadge.create(memberId, SocialBadgeType.GITHUB, "https://github.com/x"),
+                SocialBadge.create(memberId, SocialBadgeType.GENERAL, "https://b.example.com"),
+            ),
+        )
+
+        val result = service.getMySocialBadges(memberId)
+
+        assertThat(result.badges.map { it.type })
+            .containsExactly(SocialBadgeType.GENERAL, SocialBadgeType.GITHUB, SocialBadgeType.GENERAL)
+        assertThat(result.badges.map { it.url })
+            .containsExactly("https://a.example.com", "https://github.com/x", "https://b.example.com")
     }
 
     @Test

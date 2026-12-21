@@ -2,15 +2,19 @@ package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MyReceivedRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.MyRollingPaperResponse
 import core.application.rollingPaper.presentation.response.MySentRollingPapersResponse
+import core.application.rollingPaper.presentation.response.MySentRollingPapersV2Response
 import core.application.rollingPaper.presentation.response.RollingPaperEventResponse
+import core.application.rollingPaper.presentation.response.RollingPaperGiftPreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInvitePreviewResponse
 import core.application.rollingPaper.presentation.response.RollingPaperPageResponse
 import core.application.rollingPaper.presentation.response.RollingPaperRecipientsResponse
 import core.domain.member.vo.MemberId
 import core.domain.rollingPaper.vo.RollingPaperPrincipal
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.tags.Tag
@@ -128,4 +132,46 @@ interface RollingPaperQueryApi {
         slug: String,
         principal: RollingPaperPrincipal?,
     ): CustomResponse<RollingPaperInvitePreviewResponse>
+
+    @Operation(
+        summary = "롤페와 함께 초대장 — 미리보기 (비로그인 허용)",
+        description =
+            "링크를 열면 처음 보는 화면. 로그인 없이 호출할 수 있고 내용은 주지 않는다(보낸 사람 실명·상태만). " +
+                "로그인 토큰이 유효하지 않으면 401. state 로 받는 사람·보낸 사람 화면을 분기한다. " +
+                "token 형식 오류·없는 링크·다른 기수·보낸 사람 탈퇴·삭제는 모두 404-06.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
+            ApiResponse(responseCode = "404", description = "ROLLING_PAPER-404-06 유효하지 않은 롤링페이퍼 링크"),
+        ],
+    )
+    fun getGiftPreview(
+        @Parameter(description = "링크의 token(소문자+숫자 16자)") token: String,
+        principal: RollingPaperPrincipal?,
+    ): CustomResponse<RollingPaperGiftPreviewResponse>
+
+    @Operation(
+        summary = "내가 보낸 롤링페이퍼 목록 v2",
+        description =
+            "v1 보낸 목록(rollingPapers)에 더해, 공유 완료했지만 아직 아무도 받지 않은 롤페(pendingRollingPapers)를 함께 준다. 외부인도 허용.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(보낸 글·대기 중 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMySentV2(principal: RollingPaperPrincipal): CustomResponse<MySentRollingPapersV2Response>
+
+    @Operation(
+        summary = "내가 받은 롤링페이퍼 목록 v2",
+        description =
+            "v1 받은 목록에 더해 fromGift(링크로 받은 롤페인지)·hasReplied(내가 이 롤페에 답장한 적 있는지)를 준다. 외부인도 허용.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "조회 성공(받은 글 없으면 빈 목록)", useReturnTypeSchema = true),
+        ],
+    )
+    fun getMyReceivedV2(principal: RollingPaperPrincipal): CustomResponse<MyReceivedRollingPapersV2Response>
 }

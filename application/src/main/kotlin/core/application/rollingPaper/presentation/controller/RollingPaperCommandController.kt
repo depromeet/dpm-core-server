@@ -2,12 +2,15 @@ package core.application.rollingPaper.presentation.controller
 
 import core.application.common.exception.CustomResponse
 import core.application.rollingPaper.application.service.RollingPaperCommandService
+import core.application.rollingPaper.application.service.RollingPaperGiftService
 import core.application.rollingPaper.application.service.RollingPaperInviteService
 import core.application.rollingPaper.application.service.RollingPaperReportService
 import core.application.rollingPaper.application.service.RollingPaperSessionService
 import core.application.rollingPaper.presentation.annotation.CurrentRollingPaperPrincipal
+import core.application.rollingPaper.presentation.request.RollingPaperGiftCreateRequest
 import core.application.rollingPaper.presentation.request.RollingPaperReportRequest
 import core.application.rollingPaper.presentation.request.RollingPaperWriteRequest
+import core.application.rollingPaper.presentation.response.RollingPaperGiftResponse
 import core.application.rollingPaper.presentation.response.RollingPaperInviteResponse
 import core.application.rollingPaper.presentation.response.RollingPaperWriteResponse
 import core.application.security.annotation.CurrentMemberId
@@ -35,6 +38,7 @@ class RollingPaperCommandController(
     private val rollingPaperInviteService: RollingPaperInviteService,
     private val rollingPaperReportService: RollingPaperReportService,
     private val rollingPaperSessionService: RollingPaperSessionService,
+    private val rollingPaperGiftService: RollingPaperGiftService,
 ) : RollingPaperCommandApi {
     @PreAuthorize("hasAuthority('read:member')")
     @PostMapping("/v1/members/{memberId}/rolling-papers")
@@ -118,6 +122,51 @@ class RollingPaperCommandController(
         @RequestBody request: RollingPaperReportRequest,
     ): CustomResponse<Void> {
         rollingPaperReportService.report(principal, rollingPaperId.value, request.reason, request.detail)
+        return CustomResponse.noContent()
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/v1/rolling-papers/gifts")
+    override fun createGift(
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+        @Valid @RequestBody request: RollingPaperGiftCreateRequest,
+    ): CustomResponse<RollingPaperGiftResponse> =
+        CustomResponse.created(
+            rollingPaperGiftService.create(
+                principal = principal,
+                recipientName = request.recipientName,
+                content = request.content,
+                stationery = request.stationery,
+                visibility = request.visibility,
+                requestKey = request.requestKey,
+            ),
+        )
+
+    @PreAuthorize("isAuthenticated()")
+    @PatchMapping("/v1/rolling-papers/gifts/{token}/confirm")
+    override fun confirmGift(
+        @PathVariable(name = "token") token: String,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<Void> {
+        rollingPaperGiftService.confirm(principal, token)
+        return CustomResponse.noContent()
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/v1/rolling-papers/gifts/{token}/claim")
+    override fun claimGift(
+        @PathVariable(name = "token") token: String,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<RollingPaperWriteResponse> =
+        CustomResponse.created(RollingPaperWriteResponse(rollingPaperGiftService.claim(principal, token)))
+
+    @PreAuthorize("isAuthenticated()")
+    @DeleteMapping("/v1/rolling-papers/me/sent/pending/{giftId}")
+    override fun hidePendingGift(
+        @PathVariable(name = "giftId") giftId: Long,
+        @CurrentRollingPaperPrincipal principal: RollingPaperPrincipal,
+    ): CustomResponse<Void> {
+        rollingPaperGiftService.hidePending(principal, giftId)
         return CustomResponse.noContent()
     }
 

@@ -308,13 +308,8 @@ class RollingPaperCommandService(
         }
     }
 
-    private fun validateContent(content: String) {
-        if (content.isBlank()) throw BusinessException(RollingPaperExceptionCode.CONTENT_REQUIRED)
-        // VARCHAR(200) 은 코드포인트 기준이라 UTF-16 길이가 아니라 코드 포인트로 센다(이모지 대응).
-        if (content.codePointCount(0, content.length) > RollingPaper.MAX_CONTENT_LENGTH) {
-            throw BusinessException(RollingPaperExceptionCode.CONTENT_TOO_LONG)
-        }
-    }
+    // 내용 검증은 초대장(#832)과 공유하도록 RollingPaperContentPolicy 로 옮겼다(규칙 동일).
+    private fun validateContent(content: String) = RollingPaperContentPolicy.validate(content)
 
     private sealed interface ReceiverSpec {
         /** 이미 존재하는 받는 참여자(초대링크 주인·답장 원본 보낸이). */
