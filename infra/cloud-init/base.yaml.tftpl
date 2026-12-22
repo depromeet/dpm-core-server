@@ -90,6 +90,80 @@ write_files:
                      '"$request_method $uri $server_protocol" $status $body_bytes_sent '
                      '"-" "$http_user_agent" rt=$request_time urt=$upstream_response_time';
 
+  # ---- nginx: real IP 복원 (Cloudflare 프록시 뒤) ----
+  # dev 는 Cloudflare 프록시(Flexible) 뒤라 $remote_addr 가 Cloudflare 엣지 IP 로 찍힌다.
+  # → 아래 대역에서 온 요청에 한해 CF-Connecting-IP 헤더의 실제 클라이언트 IP 로 복원한다.
+  #   복원된 IP 는 access.log($remote_addr)와 rate limit($binary_remote_addr)에 모두 반영된다.
+  # prod 는 직접 연결이라 출발지가 이 대역에 없어 CF-Connecting-IP 를 무시 → 영향 없음.
+  # 대역 밖 IP 가 CF-Connecting-IP 를 위조해도 신뢰하지 않으므로 per_ip 스푸핑 불가.
+  # 출처: https://www.cloudflare.com/ips-v4/ , https://www.cloudflare.com/ips-v6/ (확인: 2026-12-22)
+  - path: /etc/nginx/conf.d/dpm-realip.conf
+    permissions: "0644"
+    content: |
+      # Cloudflare IPv4
+      set_real_ip_from 173.245.48.0/20;
+      set_real_ip_from 103.21.244.0/22;
+      set_real_ip_from 103.22.200.0/22;
+      set_real_ip_from 103.31.4.0/22;
+      set_real_ip_from 141.101.64.0/18;
+      set_real_ip_from 108.162.192.0/18;
+      set_real_ip_from 190.93.240.0/20;
+      set_real_ip_from 188.114.96.0/20;
+      set_real_ip_from 197.234.240.0/22;
+      set_real_ip_from 198.41.128.0/17;
+      set_real_ip_from 162.158.0.0/15;
+      set_real_ip_from 104.16.0.0/13;
+      set_real_ip_from 104.24.0.0/14;
+      set_real_ip_from 172.64.0.0/13;
+      set_real_ip_from 131.0.72.0/22;
+      # Cloudflare IPv6
+      set_real_ip_from 2400:cb00::/32;
+      set_real_ip_from 2606:4700::/32;
+      set_real_ip_from 2803:f800::/32;
+      set_real_ip_from 2405:b500::/32;
+      set_real_ip_from 2405:8100::/32;
+      set_real_ip_from 2a06:98c0::/29;
+      set_real_ip_from 2c0f:f248::/32;
+
+      real_ip_header CF-Connecting-IP;
+
+  # ---- nginx: rate limit (IP + 토큰, 초/분/시 3단) ----
+  # IP 기준·토큰 기준 각각 초당/분당/시간당 한도를 동시에 건다. 하나라도 넘으면 429.
+  # 근거(prod access.log 12/17~22, 로그인 사용자): 정상 IP당 초당 최대 8건·분당 최대 16건,
+  #   사람당 시간당 최대 667건. 스캐너는 초당 248건·분당 1,089건 → 초당 한도만으론 분당
+  #   1,089건 같은 지속 요청을 못 막아 분·시 한도를 더한다. 시간당은 정상 최대(667)의 약 3배인 2000.
+  # nginx limit_req 는 고정 윈도우가 아니라 누수버킷(rate+burst)이라 분·시를 정확히 못 맞춘다.
+  #   한 창(window) 허용량 ≈ rate×창 + burst 로 근사한다:
+  #     초당 50   → 50r/s
+  #     분당 300  → 300r/m (=5r/s)
+  #     시간당 2000 → 2000/60 ≈ 33r/m   (한도 걸리면 완전 차단이 아니라 약 1.8초에 1건씩만 통과)
+  #   burst 는 정상 최대(초당 8건)보다 넉넉한 50. 시간당 단만 분당 한도(300)보다 큰 400 으로 둬,
+  #   1분 단위 묶음은 분당 단이 먼저 걸리고 시간당 단은 1분을 넘는 지속에서만 추가로 묶는다.
+  #   (시간당 burst 가 작으면 낮은 rate 때문에 분당 단을 가려버린다.) 순간 폭주는 초·분단(burst 50)에서
+  #   먼저 걸린다. 근사 결과: 분당 ≈ 350, 시간당 ≈ 2400.
+  # 키: IP=$binary_remote_addr, 토큰=$auth_key.
+  #   앱(JwtAuthenticationFilter.getAccessToken)과 동일하게 Authorization 이 "Bearer "로 시작할
+  #   때만 헤더를 토큰 키로, 아니면(없음·Basic 등) accessToken 쿠키. Basic 등으로 per_token 우회 불가.
+  #   헤더·쿠키 둘 다 없으면 $auth_key 가 빈 문자열이라 per_token_* 은 집계 안 되고 per_ip_* 만 적용.
+  - path: /etc/nginx/conf.d/dpm-ratelimit.conf
+    permissions: "0644"
+    content: |
+      map $http_authorization $auth_key {
+          "~^Bearer "  $http_authorization;
+          default      $cookie_accessToken;
+      }
+
+      # zone 크기: IP 키는 작아 1m(약 16k IP), 토큰 키는 커서 시간당만 10m. 합 23m.
+      limit_req_zone $binary_remote_addr zone=per_ip_s:1m rate=50r/s;
+      limit_req_zone $binary_remote_addr zone=per_ip_m:1m rate=300r/m;
+      limit_req_zone $binary_remote_addr zone=per_ip_h:1m rate=33r/m;
+      limit_req_zone $auth_key zone=per_token_s:5m rate=50r/s;
+      limit_req_zone $auth_key zone=per_token_m:5m rate=300r/m;
+      limit_req_zone $auth_key zone=per_token_h:10m rate=33r/m;
+
+      limit_req_status 429;
+      limit_req_log_level warn;
+
   # ---- nginx: HTTP 단계 (인증서 발급 전) ----
   - path: /etc/nginx/sites-available/dpm-http
     permissions: "0644"
@@ -102,6 +176,12 @@ write_files:
           client_max_body_size 20m;
 
           location / {
+              limit_req zone=per_ip_s burst=50 nodelay;
+              limit_req zone=per_ip_m burst=50 nodelay;
+              limit_req zone=per_ip_h burst=400 nodelay;
+              limit_req zone=per_token_s burst=50 nodelay;
+              limit_req zone=per_token_m burst=50 nodelay;
+              limit_req zone=per_token_h burst=400 nodelay;
               proxy_pass http://127.0.0.1:8080;
               proxy_set_header Host $host;
               proxy_set_header X-Real-IP $remote_addr;
@@ -147,6 +227,12 @@ write_files:
           ssl_session_cache shared:SSL:5m;
 
           location / {
+              limit_req zone=per_ip_s burst=50 nodelay;
+              limit_req zone=per_ip_m burst=50 nodelay;
+              limit_req zone=per_ip_h burst=400 nodelay;
+              limit_req zone=per_token_s burst=50 nodelay;
+              limit_req zone=per_token_m burst=50 nodelay;
+              limit_req zone=per_token_h burst=400 nodelay;
               proxy_pass http://127.0.0.1:8080;
               proxy_set_header Host $host;
               proxy_set_header X-Real-IP $remote_addr;
