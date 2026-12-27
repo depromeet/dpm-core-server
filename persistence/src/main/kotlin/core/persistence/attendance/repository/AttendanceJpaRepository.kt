@@ -9,7 +9,8 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
-    fun findBySessionIdAndMemberIdAndDeletedAtIsNull(
+    /** 살아 있는 기록이 둘 이상이면 명단·집계와 같이 가장 최근 기록(attendance_id 최대)을 고른다. */
+    fun findFirstBySessionIdAndMemberIdAndDeletedAtIsNullOrderByIdDesc(
         sessionId: Long,
         memberId: Long,
     ): AttendanceEntity?

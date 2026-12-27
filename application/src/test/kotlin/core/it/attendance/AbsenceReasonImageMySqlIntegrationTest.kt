@@ -680,6 +680,47 @@ class AbsenceReasonImageMySqlIntegrationTest {
     }
 
     @Test
+    fun `살아 있는 출석 기록이 둘이어도 가장 최근 기록으로 승인·정정하고 다른 주차 후보를 돌려준다`() {
+        val member = newRealMember()
+        val (w1, w2, w3) = cohortSessions(3)
+        // 심사하는 주차(w1)와 재심사 후보 주차(w3) 모두 기록이 둘. 최근 기록은 결석이다.
+        listOf(w1, w3).forEach {
+            attendancePort.save(Attendance(sessionId = it.id!!, memberId = member, status = AttendanceStatus.PENDING))
+        }
+        listOf(w1, w2, w3).forEach {
+            absent(it, member)
+            submitWithEvidence(it, member, BUSINESS_TRIP)
+        }
+
+        assertThat(listOf(w1, w2, w3).map { approve(it, member).reviewOutcome }).containsExactly(
+            AbsenceReasonReviewOutcome.LATE_ALLOWANCE,
+            AbsenceReasonReviewOutcome.LATE_ALLOWANCE,
+            AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT,
+        )
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.LATE)
+
+        val reversed =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(
+                    w1.id!!,
+                    member,
+                    false,
+                    reviewVersion(w1, member),
+                    finalAttendanceStatus = AttendanceStatus.ABSENT,
+                ),
+            )
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.ABSENT)
+        assertThat(reversed.reReviewCandidates.map { it.sessionId to it.attendanceStatus })
+            .containsExactly(w3.id!!.value to AttendanceStatus.ABSENT.name)
+        assertThat(item(w3, member).reReviewAvailable).isTrue()
+
+        // 삭제된 세션은 심사할 수 없으므로 재심사 가능으로 표시하지 않는다.
+        jdbcTemplate.update("update sessions set deleted_at = ? where session_id = ?", Timestamp.from(Instant.now()), w3.id!!.value)
+        assertThat(item(w3, member).reReviewAvailable).isFalse()
+        assertThat(item(w3, member).approvalPreview).isEmpty()
+    }
+
+    @Test
     fun `새 사유는 정해진 선택지만 받고 기존 자유 입력은 원문 그대로일 때만 유지한다`() {
         val member = newMember()
         val session = newSession()
@@ -806,6 +847,39 @@ class AbsenceReasonImageMySqlIntegrationTest {
         assertThat(item(w1, member).reviewOutcome).isNull()
         assertThat(item(w1, member).approvalPreview).isEmpty()
         assertThat(item(w1, member).lateAllowance).isEqualTo(LateAllowanceUsage(0, 2))
+
+        // 새 규정을 적용하려면 반려로 정정한 뒤 다시 승인한다.
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(w1.id!!, member, false, reviewVersion(w1, member), finalAttendanceStatus = AttendanceStatus.ABSENT),
+        )
+        val reApproved = commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member)))
+        assertThat(reApproved.changed).isTrue()
+        assertThat(reApproved.reviewOutcome).isEqualTo(AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.LATE)
+        assertThat(item(w1, member).lateAllowance).isEqualTo(LateAllowanceUsage(1, 2))
+    }
+
+    @Test
+    fun `승인 상태가 아닌 사유서에 남은 승인 결과는 읽지 않고 다시 승인하면 새로 정한다`() {
+        val member = newRealMember()
+        val w1 = cohortSessions(1).single()
+        absent(w1, member)
+        // 구버전 앱이 반려하면서 승인 결과·시각을 지우지 않은 행
+        insertLegacyReason(w1, member, CODING_TEST, "REJECTED")
+        jdbcTemplate.update(
+            "update absence_reasons set review_outcome = 'EXCUSED', approved_at = ? where session_id = ? and member_id = ?",
+            Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")),
+            w1.id!!.value,
+            member.value,
+        )
+
+        assertThat(item(w1, member).reviewOutcome).isNull()
+        assertThat(item(w1, member).approvedAt).isNull()
+
+        val approved = commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(w1.id!!, member, true, reviewVersion(w1, member)))
+        assertThat(approved.reviewOutcome).isEqualTo(AbsenceReasonReviewOutcome.LATE_ALLOWANCE)
+        assertThat(attendanceStatus(w1, member)).isEqualTo(AttendanceStatus.LATE)
+        assertThat(approvedAt(w1, member)).isNotEqualTo(Instant.parse("2026-01-01T00:00:00Z"))
     }
 
     @Test

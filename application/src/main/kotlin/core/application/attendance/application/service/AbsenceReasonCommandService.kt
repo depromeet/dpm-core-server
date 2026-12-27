@@ -244,7 +244,7 @@ class AbsenceReasonCommandService(
         }
         // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
         val currentAttendance =
-            attendancePersistencePort.findAttendanceBy(session.id!!.value, command.memberId.value)?.status
+            attendancePersistencePort.findAttendanceBy(command.sessionId.value, command.memberId.value)?.status
         if (wasApproved &&
             absenceReason.reasonType == type &&
             absenceReason.reviewOutcome == outcome &&

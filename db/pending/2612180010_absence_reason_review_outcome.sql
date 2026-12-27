@@ -16,12 +16,14 @@
 --       - 롤백 기간에 구버전 앱으로 승인한 건은 구 규정(인정결석)으로 처리된다. 처음 승인한 건은 review_outcome 이 NULL
 --         (규정 도입 전 승인과 같은 취급)이고, 새 앱 승인 뒤 구버전 앱에서 반려·재승인한 건은 예전 review_outcome·approved_at 이
 --         남아 새 규정 승인처럼 보일 수 있다. 재배포 전 ROLLBACK CHECK [4] 로 롤백 기간의 승인을 모두 찾아 운영진이 확인한다.
---         review_outcome 이 NULL 인 건은 재승인해도 바뀌지 않으므로 반려로 정정 후 다시 승인하고, 값이 남은 건은 재심사로 다시 계산한다.
+--         새 규정을 적용할 건은 모두 반려로 정정한 뒤 다시 승인한다. 재심사만 하면 NULL 인 건은 바뀌지 않고,
+--         값이 남은 건은 롤백 전 approved_at 이 유지돼 승인 순서가 틀어진다.
 --       - 구버전 앱은 반려·재제출 때 review_outcome·approved_at 을 지우지 않는다. 새 앱은 승인 상태가 아닌 행의 두 값을
 --         읽지 않으므로 동작에는 영향이 없고, ROLLBACK CHECK [3] 으로 건수만 확인한다.
 --       - 새 앱이 지각 인정(LATE_ALLOWANCE)으로 승인한 건을 구버전 앱에서 반려 후 재승인하거나 인정결석으로 바꾸면
 --         review_outcome 은 LATE_ALLOWANCE 인데 출석은 EXCUSED_ABSENT 가 될 수 있다.
---         재배포 전 아래 ROLLBACK CHECK [1] 로 확인하고, 해당 건은 운영진이 사유서 심사(재심사)로 정정한다(일괄 UPDATE 하지 않음).
+--         재배포 전 아래 ROLLBACK CHECK [1] 로 확인하고, 출석만 어긋난 건은 운영진이 재심사로 맞추고
+--         구버전 앱에서 다시 승인된 건은 [4] 절차를 따른다(일괄 UPDATE 하지 않음).
 --       - 구버전 앱은 사유서 내용을 바꿀 때 reason_type 을 지우지 않는다. 롤백 기간에 내용이 자유 입력으로 바뀌면
 --         예전 유형이 남아 재배포 후 그 유형으로 승인될 수 있다(선택지 문구로 바뀐 건은 문구의 유형이 우선이라 영향 없음).
 --         재배포 전 ROLLBACK CHECK [2] 로 롤백 기간에 바뀐 자유 입력 건을 찾아 운영진이 유형을 확인한다.
@@ -155,8 +157,8 @@ FROM absence_reasons;
 -- [3] 승인 상태가 아닌데 승인 결과가 남은 건(구버전 앱의 반려·재제출). 새 앱은 읽지 않으므로 정정 불필요, 건수만 확인한다.
 -- SELECT COUNT(*) FROM absence_reasons WHERE status <> 'APPROVED' AND (review_outcome IS NOT NULL OR approved_at IS NOT NULL);
 --
--- [4] 롤백 기간에 구버전 앱으로 승인된 건(구 규정 적용). review_outcome 이 NULL 이면 반려로 정정 후 다시 승인하고,
---     값이 남아 있으면(예전 승인 결과가 되살아난 건) 재심사로 다시 계산한다.
+-- [4] 롤백 기간에 구버전 앱으로 승인된 건(구 규정 적용). 새 규정을 적용할 건은 반려로 정정한 뒤 다시 승인한다
+--     (review_outcome·approved_at 이 남은 건도 같다. 재심사만 하면 롤백 전 승인 시각이 유지된다).
 -- SELECT r.absence_reason_id, r.session_id, r.member_id, r.contents, r.review_outcome, r.approved_at, r.updated_at
 -- FROM absence_reasons r
 -- JOIN sessions s ON s.session_id = r.session_id AND s.deleted_at IS NULL

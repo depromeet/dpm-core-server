@@ -60,7 +60,7 @@ class AttendanceRepository(
         memberId: Long,
     ): Attendance? =
         attendanceJpaRepository
-            .findBySessionIdAndMemberIdAndDeletedAtIsNull(
+            .findFirstBySessionIdAndMemberIdAndDeletedAtIsNullOrderByIdDesc(
                 sessionId,
                 memberId,
             )?.toDomain()

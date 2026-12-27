@@ -112,9 +112,11 @@ class AbsenceReasonQueryService(
                         reviewOutcome = reason.reviewOutcome,
                         approvedAt = instantToLocalDateTime(reason.approvedAt),
                         lateAllowance = LateAllowanceUsage(used = used, limit = limit),
-                        // 규정 도입 전 승인은 재승인해도 바뀌지 않으므로 미리보기를 주지 않는다.
+                        // 규정 도입 전 승인은 재승인해도 바뀌지 않고, 삭제된 세션(기수를 찾지 못함)은 심사할 수 없어 미리보기를 주지 않는다.
                         approvalPreview =
-                            if (reason.status == AbsenceReasonStatus.APPROVED && reason.reviewOutcome == null) {
+                            if (cohortId == null ||
+                                (reason.status == AbsenceReasonStatus.APPROVED && reason.reviewOutcome == null)
+                            ) {
                                 emptyList()
                             } else {
                                 types.map { type ->
@@ -124,7 +126,8 @@ class AbsenceReasonQueryService(
                             },
                         requiresReasonType = reason.effectiveReasonType == null,
                         reReviewAvailable =
-                            reason.status == AbsenceReasonStatus.APPROVED &&
+                            cohortId != null &&
+                                reason.status == AbsenceReasonStatus.APPROVED &&
                                 reason.reviewOutcome == AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT &&
                                 used < limit,
                     )

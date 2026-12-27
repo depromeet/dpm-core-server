@@ -87,7 +87,8 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         memberId: Long,
     ): Attendance? =
         rows.values
-            .firstOrNull { it.sessionId == sessionId && it.memberId == memberId && it.deletedAt == null }
+            .filter { it.sessionId == sessionId && it.memberId == memberId && it.deletedAt == null }
+            .maxByOrNull { it.id }
             ?.toDomain()
 
     @Synchronized
