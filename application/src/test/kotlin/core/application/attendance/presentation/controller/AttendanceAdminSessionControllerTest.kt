@@ -193,18 +193,12 @@ class AttendanceAdminSessionControllerTest {
         }
         verifyNoInteractions(commandService)
 
-        val result =
-            mockMvc
-                .perform(patchJson("/v2/sessions/3/attendances/7", """{"attendanceStatus":"EARLY_LEAVE","correction":null}"""))
-                .andReturn()
-        if (result.response.status == 200) {
-            verify(commandService).updateAttendanceStatus(
-                AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.EARLY_LEAVE, correction = false),
-            )
-        } else {
-            org.assertj.core.api.Assertions.assertThat(result.response.status).isEqualTo(400)
-            verifyNoInteractions(commandService)
-        }
+        mockMvc
+            .perform(patchJson("/v2/sessions/3/attendances/7", """{"attendanceStatus":"EARLY_LEAVE","correction":null}"""))
+            .andExpect(status().isOk)
+        verify(commandService).updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(SessionId(3), MemberId(7), AttendanceStatus.EARLY_LEAVE, correction = false),
+        )
     }
 
     @Test
