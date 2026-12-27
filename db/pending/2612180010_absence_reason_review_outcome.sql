@@ -13,8 +13,10 @@
 -- 검증: 파일 하단 VERIFY 섹션
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포. NULL 허용 컬럼·인덱스 추가라 구버전 앱도 그대로 동작한다.
 --       롤백 시 앱만 되돌리면 된다. 구버전 앱은 세 컬럼을 읽지도 지우지도 않는다.
---       - 롤백 기간에 구버전 앱으로 처음 승인한 건은 review_outcome 이 NULL(규정 도입 전 승인과 같은 취급)로 남는다.
---         재배포 후 재승인해도 바뀌지 않으므로, 새 규정을 적용할 건은 ROLLBACK CHECK [4] 로 찾아 반려로 정정 후 다시 승인한다.
+--       - 롤백 기간에 구버전 앱으로 승인한 건은 구 규정(인정결석)으로 처리된다. 처음 승인한 건은 review_outcome 이 NULL
+--         (규정 도입 전 승인과 같은 취급)이고, 새 앱 승인 뒤 구버전 앱에서 반려·재승인한 건은 예전 review_outcome·approved_at 이
+--         남아 새 규정 승인처럼 보일 수 있다. 재배포 전 ROLLBACK CHECK [4] 로 롤백 기간의 승인을 모두 찾아 운영진이 확인한다.
+--         review_outcome 이 NULL 인 건은 재승인해도 바뀌지 않으므로 반려로 정정 후 다시 승인하고, 값이 남은 건은 재심사로 다시 계산한다.
 --       - 구버전 앱은 반려·재제출 때 review_outcome·approved_at 을 지우지 않는다. 새 앱은 승인 상태가 아닌 행의 두 값을
 --         읽지 않으므로 동작에는 영향이 없고, ROLLBACK CHECK [3] 으로 건수만 확인한다.
 --       - 새 앱이 지각 인정(LATE_ALLOWANCE)으로 승인한 건을 구버전 앱에서 반려 후 재승인하거나 인정결석으로 바꾸면
@@ -153,10 +155,12 @@ FROM absence_reasons;
 -- [3] 승인 상태가 아닌데 승인 결과가 남은 건(구버전 앱의 반려·재제출). 새 앱은 읽지 않으므로 정정 불필요, 건수만 확인한다.
 -- SELECT COUNT(*) FROM absence_reasons WHERE status <> 'APPROVED' AND (review_outcome IS NOT NULL OR approved_at IS NOT NULL);
 --
--- [4] 롤백 기간에 구버전 앱으로 승인돼 규정이 적용되지 않은 건. 새 규정을 적용할 건은 반려로 정정 후 다시 승인한다.
--- SELECT r.absence_reason_id, r.session_id, r.member_id, r.contents, r.updated_at
+-- [4] 롤백 기간에 구버전 앱으로 승인된 건(구 규정 적용). review_outcome 이 NULL 이면 반려로 정정 후 다시 승인하고,
+--     값이 남아 있으면(예전 승인 결과가 되살아난 건) 재심사로 다시 계산한다.
+-- SELECT r.absence_reason_id, r.session_id, r.member_id, r.contents, r.review_outcome, r.approved_at, r.updated_at
 -- FROM absence_reasons r
--- WHERE r.status = 'APPROVED' AND r.review_outcome IS NULL AND r.updated_at >= @rollback_started_at;
+-- JOIN sessions s ON s.session_id = r.session_id AND s.deleted_at IS NULL
+-- WHERE r.status = 'APPROVED' AND r.updated_at >= @rollback_started_at;
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 앱을 이전 버전으로 되돌린 뒤에만 실행한다.
