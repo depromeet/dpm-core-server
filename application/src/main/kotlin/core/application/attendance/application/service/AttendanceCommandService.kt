@@ -115,13 +115,15 @@ class AttendanceCommandService(
         throw CheckedAttendanceException()
     }
 
-    /** 운영진 변경. 출석 인증 시각(attendedAt)은 지운다. */
+    /** 운영진 변경. 출석 인증 시각(attendedAt)은 지우고, 조퇴가 포함된 상태로 바꿀 때만 남긴다. */
     @TrackMemberBadges
     fun updateAttendanceStatus(command: AttendanceStatusUpdateCommand) {
         sessionPersistencePort.findSessionByIdForUpdate(command.sessionId.value)
             ?: throw SessionNotFoundException()
 
-        ensureCompatibleWithApprovedReason(command.sessionId, listOf(command.memberId.value), command.attendanceStatus)
+        val memberIds = listOf(command.memberId.value)
+        ensureCompatibleWithApprovedReason(command.sessionId, memberIds, command.attendanceStatus)
+        if (!command.correction) ensureKeepsLateAndEarlyLeave(command.sessionId, memberIds, command.attendanceStatus)
         setAttendanceStatus(command.sessionId, command.memberId, command.attendanceStatus, clock.instant())
     }
 
@@ -131,6 +133,7 @@ class AttendanceCommandService(
         sessionId: SessionId,
         attendanceStatus: AttendanceStatus,
         memberIds: List<MemberId>,
+        correction: Boolean = false,
     ) {
         sessionPersistencePort.findSessionByIdForUpdate(sessionId.value)
             ?: throw SessionNotFoundException()
@@ -139,6 +142,7 @@ class AttendanceCommandService(
         if (targetMemberIds.isEmpty()) return
 
         ensureCompatibleWithApprovedReason(sessionId, targetMemberIds, attendanceStatus)
+        if (!correction) ensureKeepsLateAndEarlyLeave(sessionId, targetMemberIds, attendanceStatus)
         val existingCount = attendancePersistencePort.countActiveAttendances(sessionId.value, targetMemberIds)
         if (existingCount != targetMemberIds.size) throw AttendanceNotFoundException()
 
@@ -152,6 +156,7 @@ class AttendanceCommandService(
 
     /**
      * 세션 쓰기 잠금 아래에서 검사한다. 대상 중 승인된 사유서가 반영한 출석과 다른 상태로 바꾸는 요청이 있으면 전체를 거절한다.
+     * 지각 인정으로 승인된 세션에 조퇴를 더한 지각+조퇴는 지각을 지키므로 허용한다.
      * 승인 결과가 없는 규정 도입 전 승인은 인정결석으로 본다. 정정은 사유서 심사에서 출석과 함께 한다.
      */
     private fun ensureCompatibleWithApprovedReason(
@@ -161,9 +166,27 @@ class AttendanceCommandService(
     ) {
         val conflicts =
             absenceReasonPersistencePort.findApproved(sessionId.value, memberIds).any { reason ->
-                (reason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT) != status
+                !(reason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT).acceptsAsApproved(status)
             }
         if (conflicts) throw BusinessException(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT)
+    }
+
+    /**
+     * 세션 쓰기 잠금 아래에서 검사한다. 지각 기록에 조퇴만, 조퇴 기록에 지각만 덮어쓰면 기존 기록이 사라지므로 전체를 거절한다.
+     * 둘이 함께 있으면 LATE_AND_EARLY_LEAVE 로 합치고, 잘못 입력한 기록은 정정 요청(correction)으로 바꾼다.
+     */
+    private fun ensureKeepsLateAndEarlyLeave(
+        sessionId: SessionId,
+        memberIds: List<Long>,
+        status: AttendanceStatus,
+    ) {
+        if (status != AttendanceStatus.LATE && status != AttendanceStatus.EARLY_LEAVE) return
+        val drops =
+            attendancePersistencePort
+                .findLatestStatuses(sessionId.value, memberIds)
+                .values
+                .any { it.dropsLateOrEarlyLeaveBy(status) }
+        if (drops) throw BusinessException(AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED)
     }
 
     /**

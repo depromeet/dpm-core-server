@@ -110,7 +110,7 @@ class AttendanceQueryServiceTest {
         val higherInactive = fixture.cohorts.save(Cohort(value = "19")).id!!
         fixture.attendances.memberAttendances[cohortId.value] =
             listOf(
-                memberRow(id = 3, teamNumber = 1, summary = summary(total = 10, offlineAbsent = 2)),
+                memberRow(id = 3, teamNumber = 1, summary = summary(total = 10, offlineAbsent = 3)),
                 memberRow(id = 1, teamNumber = 2, summary = summary(total = 10)),
                 // 출석 기록이 없어도 집계 0 으로 온다. 팀 없음은 0 으로 마지막
                 memberRow(id = 2, teamNumber = 0, summary = summary(total = 10)),

@@ -17,7 +17,7 @@ data class AbsenceReasonReviewRequest(
     val expectedReviewVersion: String? = null,
     @field:Schema(
         description = "승인에서 반려로 정정할 때 지정할 출석 상태. PENDING은 코드 인증 재개를 요청",
-        allowableValues = ["ABSENT", "PRESENT", "LATE", "PENDING"],
+        allowableValues = ["ABSENT", "PRESENT", "LATE", "PENDING", "EARLY_LEAVE", "LATE_AND_EARLY_LEAVE"],
     )
     val finalAttendanceStatus: AttendanceStatus? = null,
 )

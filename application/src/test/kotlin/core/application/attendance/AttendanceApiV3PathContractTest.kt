@@ -43,6 +43,8 @@ class AttendanceApiV3PathContractTest {
                 "POST /v1/sessions/{sessionId}/attendances hasAuthority('create:attendance')",
                 "PATCH /v1/sessions/{sessionId}/attendances/{memberId} hasAuthority('update:attendance')",
                 "PATCH /v1/sessions/{sessionId}/attendances/bulk hasAuthority('update:attendance')",
+                "PATCH /v2/sessions/{sessionId}/attendances/{memberId} hasAuthority('update:attendance')",
+                "PATCH /v2/sessions/{sessionId}/attendances/bulk hasAuthority('update:attendance')",
                 "POST /v3/sessions/{sessionId}/absence-reasons hasAuthority('create:attendance')",
                 "PATCH /v3/sessions/{sessionId}/absence-reasons hasAuthority('create:attendance')",
                 "DELETE /v2/sessions/{sessionId}/absence-reasons hasAuthority('create:attendance')",

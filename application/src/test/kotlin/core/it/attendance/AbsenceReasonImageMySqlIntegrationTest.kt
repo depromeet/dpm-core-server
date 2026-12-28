@@ -657,6 +657,209 @@ class AbsenceReasonImageMySqlIntegrationTest {
         }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
             .hasMessage("이미 승인된 사유서가 있어요. 사유서 심사에서 출석을 정정해 주세요.")
         assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+        // 조퇴만 남기면 승인한 지각이 사라지므로 정정이어도 사유서 심사에서 바꾼다.
+        assertThatThrownBy {
+            attendanceCommand.updateAttendanceStatus(
+                AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.EARLY_LEAVE, correction = true),
+            )
+        }.matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+        // 승인된 지각에 실제 조퇴를 더하면 지각을 지키므로 지각+조퇴로 기록할 수 있다.
+        attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.LATE_AND_EARLY_LEAVE))
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        // 같은 결정을 다시 보내도 조퇴를 지운 지각으로 되돌리지 않는다.
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(session.id!!, member, true, reviewVersion(session, member)),
+        )
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        // 조퇴를 잘못 입력했으면 정정으로 승인 결과(지각)만 남긴다.
+        attendanceCommand.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.LATE, correction = true),
+        )
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
+    fun `조퇴가 기록된 세션은 지각 인정 유형으로 승인할 수 없고 아무것도 바꾸지 않는다`() {
+        val member = newRealMember()
+        val (earlyLeave, lateAndEarly) = cohortSessions(2)
+        val recorded = mapOf(earlyLeave to AttendanceStatus.EARLY_LEAVE, lateAndEarly to AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        recorded.forEach { (session, status) ->
+            absent(session, member)
+            correctAttendance(session, member, status)
+            submitWithEvidence(session, member, BUSINESS_TRIP)
+        }
+
+        recorded.forEach { (session, status) ->
+            assertThat(item(session, member).approvalPreview).isEmpty()
+            // 조퇴가 기록되기 전에 본 예상 결과를 보내도 같은 이유로 거절한다.
+            listOf(null, AttendanceStatus.LATE).forEach { expected ->
+                assertThatThrownBy { approve(session, member, expected) }
+                    .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+            }
+            assertThat(attendanceStatus(session, member)).isEqualTo(status)
+            assertThat(item(session, member).status).isEqualTo("PENDING")
+            assertThat(item(session, member).lateAllowance).isEqualTo(LateAllowanceUsage(0, 2))
+        }
+
+        // 반려는 조퇴 기록을 그대로 두고, 잘못 입력한 조퇴는 정정하면 승인할 수 있다.
+        commandService.reviewAbsenceReason(AbsenceReasonReviewCommand(lateAndEarly.id!!, member, false))
+        assertThat(attendanceStatus(lateAndEarly, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        correctAttendance(earlyLeave, member, AttendanceStatus.ABSENT)
+        val preview = item(earlyLeave, member).approvalPreview.single()
+        assertThat(preview.attendanceStatus).isEqualTo(AttendanceStatus.LATE)
+        approve(earlyLeave, member, preview.attendanceStatus)
+        assertThat(attendanceStatus(earlyLeave, member)).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
+    fun `지각 인정 한도를 다 쓴 회원도 조퇴 기록을 결석으로 바꾸는 승인은 막는다`() {
+        val member = newRealMember()
+        val (w1, w2, w3) = cohortSessions(3)
+        listOf(w1, w2, w3).forEach {
+            absent(it, member)
+            submitWithEvidence(it, member, BUSINESS_TRIP)
+        }
+        listOf(w1, w2).forEach { approve(it, member) }
+        correctAttendance(w3, member, AttendanceStatus.EARLY_LEAVE)
+
+        assertThat(item(w3, member).approvalPreview).isEmpty()
+        assertThatThrownBy { approve(w3, member) }
+            .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+        assertThat(attendanceStatus(w3, member)).isEqualTo(AttendanceStatus.EARLY_LEAVE)
+    }
+
+    @Test
+    fun `출석 기록이 둘이면 가장 최근 기록의 조퇴 여부로 승인과 덮어쓰기를 막는다`() {
+        val member = newRealMember()
+        val (oldEarlyLeave, latestEarlyLeave, latestLate) = cohortSessions(3)
+        record(oldEarlyLeave, member, AttendanceStatus.EARLY_LEAVE, AttendanceStatus.ABSENT)
+        record(latestEarlyLeave, member, AttendanceStatus.ABSENT, AttendanceStatus.EARLY_LEAVE)
+        record(latestLate, member, AttendanceStatus.PRESENT, AttendanceStatus.LATE)
+        listOf(oldEarlyLeave, latestEarlyLeave).forEach { submitWithEvidence(it, member, BUSINESS_TRIP) }
+
+        assertThat(item(latestEarlyLeave, member).approvalPreview).isEmpty()
+        assertThatThrownBy { approve(latestEarlyLeave, member) }
+            .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+        assertThat(item(oldEarlyLeave, member).approvalPreview.single().attendanceStatus).isEqualTo(AttendanceStatus.LATE)
+        approve(oldEarlyLeave, member, AttendanceStatus.LATE)
+        assertThat(attendanceStatus(oldEarlyLeave, member)).isEqualTo(AttendanceStatus.LATE)
+        assertThatThrownBy {
+            attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(latestLate.id!!, member, AttendanceStatus.EARLY_LEAVE))
+        }.matches { it.hasCode(AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED) }
+    }
+
+    @Test
+    fun `지각 인정 승인과 조퇴 기록이 동시에 와도 하나만 반영된다`() {
+        repeat(3) {
+            val member = newRealMember()
+            val session = cohortSessions(1).single()
+            absent(session, member)
+            submitWithEvidence(session, member, BUSINESS_TRIP)
+
+            val (approval, earlyLeave) =
+                runConcurrently<Any>(2) { index ->
+                    if (index == 0) approve(session, member) else correctAttendance(session, member, AttendanceStatus.EARLY_LEAVE)
+                }
+
+            assertThat(listOf(approval, earlyLeave).count { it.isSuccess }).isEqualTo(1)
+            if (approval.isSuccess) {
+                assertThat(earlyLeave.exceptionOrNull()!!)
+                    .matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
+                assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+            } else {
+                assertThat(approval.exceptionOrNull()!!)
+                    .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+                assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.EARLY_LEAVE)
+                assertThat(reasonStatus(session, member)).isEqualTo("PENDING")
+            }
+        }
+    }
+
+    @Test
+    fun `전에 정한 유형을 조퇴 때문에 쓸 수 없는 자유 입력 사유서는 유형을 다시 골라야 한다`() {
+        val member = newRealMember()
+        val session = cohortSessions(1).single()
+        absent(session, member)
+        insertLegacyReason(session, member, "예전 자유 사유", "PENDING")
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(session.id!!, member, true, reasonType = AbsenceReasonType.CODING_TEST_JOB),
+        )
+        assertThat(item(session, member).requiresReasonType).isFalse()
+
+        // 승인을 취소하며 조퇴로 정정하면 유형은 남지만 그 유형으로는 승인할 수 없다.
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(
+                session.id!!,
+                member,
+                false,
+                reviewVersion(session, member),
+                finalAttendanceStatus = AttendanceStatus.EARLY_LEAVE,
+            ),
+        )
+        val rejected = item(session, member)
+        assertThat(rejected.reasonType).isEqualTo(AbsenceReasonType.CODING_TEST_JOB)
+        assertThat(rejected.requiresReasonType).isTrue()
+    }
+
+    @Test
+    fun `조퇴가 기록된 자유 입력 사유서는 출석 인정 유형만 고를 수 있다`() {
+        val member = newRealMember()
+        val session = cohortSessions(1).single()
+        absent(session, member)
+        correctAttendance(session, member, AttendanceStatus.EARLY_LEAVE)
+        insertLegacyReason(session, member, "예전 자유 사유", "PENDING")
+
+        assertThat(item(session, member).approvalPreview.map { it.reasonType }).containsExactly(
+            AbsenceReasonType.FAMILY_WEDDING,
+            AbsenceReasonType.FAMILY_FUNERAL,
+            AbsenceReasonType.MARRIAGE_MEETING,
+        )
+        assertThatThrownBy {
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(session.id!!, member, true, reasonType = AbsenceReasonType.CODING_TEST_JOB),
+            )
+        }.matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(session.id!!, member, true, reasonType = AbsenceReasonType.FAMILY_FUNERAL),
+        )
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+    }
+
+    @Test
+    fun `지각 인정으로 승인된 뒤 조퇴가 더해진 사유서는 지각+조퇴를 유지한 채 유형을 다시 정할 수 있다`() {
+        val member = newRealMember()
+        val session = cohortSessions(1).single()
+        absent(session, member)
+        insertLegacyReason(session, member, "예전 자유 사유", "PENDING")
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(session.id!!, member, true, reasonType = AbsenceReasonType.CODING_TEST_JOB),
+        )
+        attendanceCommand.updateAttendanceStatus(
+            AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.LATE_AND_EARLY_LEAVE),
+        )
+
+        fun reReview(expected: AttendanceStatus) =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(
+                    session.id!!,
+                    member,
+                    true,
+                    reviewVersion(session, member),
+                    reasonType = AbsenceReasonType.BUSINESS_TRIP,
+                    expectedAttendanceStatus = expected,
+                ),
+            )
+        // 조퇴가 더해지기 전에 본 결과로는 바꾸지 않는다.
+        assertThatThrownBy { reReview(AttendanceStatus.LATE) }
+            .matches { it.hasCode(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED) }
+
+        val preview = item(session, member).approvalPreview.single { it.reasonType == AbsenceReasonType.BUSINESS_TRIP }
+        assertThat(preview.attendanceStatus).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        assertThat(reReview(preview.attendanceStatus).reasonType).isEqualTo(AbsenceReasonType.BUSINESS_TRIP)
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE_AND_EARLY_LEAVE)
+        assertThat(item(session, member).lateAllowance).isEqualTo(LateAllowanceUsage(1, 2))
     }
 
     @Test
@@ -1234,6 +1437,12 @@ class AbsenceReasonImageMySqlIntegrationTest {
         member: MemberId,
         vararg statuses: AttendanceStatus,
     ) = statuses.forEach { attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = it)) }
+
+    private fun correctAttendance(
+        session: Session,
+        member: MemberId,
+        status: AttendanceStatus,
+    ) = attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(session.id!!, member, status, correction = true))
 
     private fun approvedAt(
         session: Session,

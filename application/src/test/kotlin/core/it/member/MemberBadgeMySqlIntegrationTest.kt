@@ -45,6 +45,7 @@ import core.persistence.member.repository.team.MemberTeamRepository
 import core.persistence.refreshToken.repository.RefreshTokenRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -88,6 +89,19 @@ import java.util.concurrent.TimeUnit
     MemberDeletionService::class, MemberApprovalService::class, MemberManagementCommandService::class, BadgeFixtureWriter::class,
 )
 class MemberBadgeMySqlIntegrationTest {
+    @Autowired lateinit var clock: core.application.support.MutableClock
+
+    /** 수료 판정은 출석 인증이 시작된 세션만 센다. 테스트 세션(2026-11)이 모두 시작된 시점으로 옮긴다. */
+    private fun afterTestSessionsStarted() {
+        clock.now = Instant.parse("2027-06-01T00:00:00Z")
+    }
+
+    /** 같은 Spring 컨텍스트를 쓰는 다른 테스트가 기본 시각(2026-10-01)을 그대로 보게 되돌린다. */
+    @AfterEach
+    fun restoreClock() {
+        clock.now = Instant.parse("2026-10-01T03:00:00Z")
+    }
+
     @Autowired lateinit var cohortCommands: core.application.cohort.application.service.CohortCommandService
 
     @Autowired lateinit var cohortQueries: core.application.cohort.application.service.CohortQueryService
@@ -228,6 +242,7 @@ class MemberBadgeMySqlIntegrationTest {
     @ParameterizedTest
     @CsvSource("single", "bulk", "purge")
     fun `출석 수정과 영구 삭제가 겹쳐도 배지 잠금 역전 없이 모두 커밋한다`(operation: String) {
+        afterTestSessionsStarted()
         jdbc.update("update members set status = 'ACTIVE'")
         grantCurrentCohortDeeperRoles()
         MemberActivityFixtures.seed(jdbc)
@@ -498,6 +513,7 @@ class MemberBadgeMySqlIntegrationTest {
 
     @Test
     fun `세션 생성 출석 생성과 출석 변경 세션 삭제가 수료 카드에 함께 반영된다`() {
+        afterTestSessionsStarted()
         jdbc.update("update members set status = 'ACTIVE'")
         grantCurrentCohortDeeperRoles()
         MemberActivityFixtures.seed(jdbc)
@@ -522,6 +538,7 @@ class MemberBadgeMySqlIntegrationTest {
 
     @Test
     fun `출석률 분모 변경만으로 수료 위험이나 NEW가 생기지 않는다`() {
+        afterTestSessionsStarted()
         jdbc.update("update members set status = 'ACTIVE'")
         grantCurrentCohortDeeperRoles()
         MemberActivityFixtures.seed(jdbc)
@@ -541,6 +558,7 @@ class MemberBadgeMySqlIntegrationTest {
 
     @Test
     fun `자동 마감과 늦게 처리된 마감 전 인증도 NEW 전이를 저장한다`() {
+        afterTestSessionsStarted()
         jdbc.update("update members set status = 'ACTIVE'")
         grantCurrentCohortDeeperRoles()
         MemberActivityFixtures.seed(jdbc)

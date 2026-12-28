@@ -30,6 +30,8 @@ import core.domain.session.vo.SessionId
 import java.time.Instant
 
 object AttendanceMapper {
+    private val EARLY_LEAVE_STATUS_NAMES = AttendanceStatus.EARLY_LEAVE_STATUSES.map { it.name }.toSet()
+
     private const val ONLINE_PLACE = "온라인"
 
     fun toAttendanceResponse(
@@ -41,7 +43,7 @@ object AttendanceMapper {
             attendedAt = instantToLocalDateTime(attendedAt),
         )
 
-    /** 운영진이 바꾼 기록(updatedAt 있음)은 attendedAt 을 null 로 준다. 운영진 변경이 인증 시각을 지우기 전의 기록도 같다. */
+    /** 운영진이 바꾼 기록(updatedAt 있음)은 attendedAt 을 null 로 준다(조퇴·지각+조퇴 제외). 운영진 변경이 인증 시각을 지우기 전의 기록도 같다. */
     fun toSessionRosterResponse(
         members: List<SessionRosterQueryModel>,
         myTeamNumber: Int?,
@@ -57,7 +59,10 @@ object AttendanceMapper {
                         isAdmin = member.isAdmin,
                         part = member.part,
                         attendanceStatus = member.attendanceStatus,
-                        attendedAt = if (isManuallyUpdated) null else instantToLocalDateTime(member.attendedAt),
+                        attendedAt =
+                            member.attendedAt
+                                .takeIf { !isManuallyUpdated || member.attendanceStatus in EARLY_LEAVE_STATUS_NAMES }
+                                ?.let { instantToLocalDateTime(it) },
                         isManuallyUpdated = isManuallyUpdated,
                         absenceReason = member.absenceReason,
                     )
@@ -150,6 +155,8 @@ object AttendanceMapper {
                     lateCount = memberAttendanceModel.summary.lateCount,
                     excusedAbsentCount = memberAttendanceModel.summary.excusedAbsentCount,
                     absentCount = memberAttendanceModel.summary.absentCount,
+                    earlyLeaveCount = memberAttendanceModel.summary.earlyLeaveCount,
+                    lateAndEarlyLeaveCount = memberAttendanceModel.summary.lateAndEarlyLeaveCount,
                 ),
             sessions =
                 sessionAttendancesModel.map { session ->

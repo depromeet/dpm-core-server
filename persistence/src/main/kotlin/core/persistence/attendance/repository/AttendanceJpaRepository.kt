@@ -39,13 +39,17 @@ interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
 
     /**
      * 운영진 변경. 운영진이 정한 상태라 출석 인증 시각과 자동 결석 표지를 지운다.
+     * 조퇴가 포함된 상태와 상태가 그대로인 재전송은 인증 시각을 남긴다(이후 조퇴를 합칠 때 쓴다).
+     * attendedAt 은 바뀌기 전 status 와 비교해야 하므로 status 보다 먼저 대입한다(MySQL 은 SET 을 왼쪽부터 적용).
      * 마감 뒤 참여 기록은 [keepLateParticipation] 일 때만 남긴다.
      */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         "update AttendanceEntity a " +
-            "set a.status = :status, a.attendedAt = null, " +
+            "set a.attendedAt = case when :status in ('EARLY_LEAVE', 'LATE_AND_EARLY_LEAVE') or a.status = :status " +
+            "then a.attendedAt else null end, " +
+            "a.status = :status, " +
             "a.lateParticipatedAt = case when :keepLateParticipation = true then a.lateParticipatedAt else null end, " +
             "a.updatedAt = :updatedAt, a.autoAbsentAt = null " +
             "where a.sessionId = :sessionId " +

@@ -145,7 +145,8 @@ FROM absence_reasons;
 -- WHERE r.status = 'APPROVED'
 --   AND r.review_outcome IS NOT NULL
 --   AND a.status <> CASE r.review_outcome
---       WHEN 'EXCUSED' THEN 'EXCUSED_ABSENT' WHEN 'LATE_ALLOWANCE' THEN 'LATE' ELSE 'ABSENT' END;
+--       WHEN 'EXCUSED' THEN 'EXCUSED_ABSENT' WHEN 'LATE_ALLOWANCE' THEN 'LATE' ELSE 'ABSENT' END
+--   AND NOT (r.review_outcome = 'LATE_ALLOWANCE' AND a.status = 'LATE_AND_EARLY_LEAVE'); -- 지각 인정 + 조퇴(#827)
 -- 기대값: 0행
 --
 -- [2] 롤백 기간(@rollback_started_at 이후, UTC)에 자유 입력으로 바뀌었는데 예전 유형이 남은 건. 운영진이 유형을 확인한다.
