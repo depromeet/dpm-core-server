@@ -65,16 +65,19 @@ class AbsenceReason(
         get() = status == AbsenceReasonStatus.APPROVED && reviewOutcome == AbsenceReasonReviewOutcome.LATE_ALLOWANCE
 
     /**
-     * 출석이 [current]인 세션을 [type] 유형으로 승인할 수 있는지. 이미 참여한 기록을 지각 인정으로 승인하면
+     * 출석이 [current]인 세션을 [type] 유형으로 승인할 수 있는지. 출석을 알 수 없으면(null) 승인할 수 없다. 이미 참여한 기록을 지각 인정으로 승인하면
      * 출석 결과가 나빠지거나 지각 인정 한도만 쓰므로 막는다. 이미 지각 인정으로 승인된 사유서는 다시 심사할 수 있다.
      */
     fun canApproveAs(
         type: AbsenceReasonType,
         current: AttendanceStatus?,
     ): Boolean =
-        type.category != AbsenceReasonType.Category.LATE_ALLOWANCE ||
-            usesLateAllowance ||
-            current?.participated != true
+        current != null &&
+            (
+                type.category != AbsenceReasonType.Category.LATE_ALLOWANCE ||
+                    usesLateAllowance ||
+                    !current.participated
+            )
 
     /** 조회 시점 이후 다시 승인·반려·재제출된 사유서에는 예전 요청을 적용하지 않는다. */
     val reviewVersion: String

@@ -68,9 +68,10 @@ class AbsenceReasonTypeRuleTest {
         "BUSINESS_TRIP, ABSENT, true",
         "BUSINESS_TRIP, EXCUSED_ABSENT, true",
         "BUSINESS_TRIP, PENDING, true",
-        "BUSINESS_TRIP, , true",
+        "BUSINESS_TRIP, , false",
+        "FAMILY_WEDDING, , false",
     )
-    fun `이미 참여한 세션은 지각 인정 유형으로만 승인할 수 없다`(
+    fun `이미 참여한 세션은 지각 인정 유형으로 승인할 수 없고 출석을 알 수 없으면 어떤 유형도 승인할 수 없다`(
         type: AbsenceReasonType,
         current: AttendanceStatus?,
         approvable: Boolean,

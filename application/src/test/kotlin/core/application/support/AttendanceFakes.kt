@@ -169,13 +169,14 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         memberIds: List<Long>,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean,
     ): Int {
         val targets =
             rows.values.filter { it.sessionId == sessionId && it.memberId in memberIds && it.deletedAt == null }
         targets.forEach {
+            if (!keepLateParticipation) it.lateParticipatedAt = null
             it.status = status
             it.attendedAt = null
-            it.lateParticipatedAt = null
             it.updatedAt = updatedAt
             it.autoAbsentAt = null
         }

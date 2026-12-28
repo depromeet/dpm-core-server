@@ -523,11 +523,18 @@ class AttendanceRepository(
         memberIds: List<Long>,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean,
     ): Int {
         if (memberIds.isEmpty()) return 0
         // 단일 UPDATE 라 행 잠금은 (session_id, member_id) 인덱스 순서로 잡힌다. 자동 결석 UPDATE 와 같은 순서다.
         val sortedMemberIds = memberIds.distinct().sorted()
-        return attendanceJpaRepository.updateStatusByAdmin(sessionId, sortedMemberIds, status.name, updatedAt)
+        return attendanceJpaRepository.updateStatusByAdmin(
+            sessionId,
+            sortedMemberIds,
+            status.name,
+            updatedAt,
+            keepLateParticipation,
+        )
     }
 
     override fun countActiveAttendances(

@@ -56,7 +56,7 @@ data class ReReviewCandidate(
     val reasonType: AbsenceReasonType?,
     @field:Schema(description = "현재 승인 결과 (LIMIT_EXCEEDED_ABSENT)")
     val reviewOutcome: AbsenceReasonReviewOutcome?,
-    @field:Schema(description = "현재 출석 상태", example = "ABSENT")
+    @field:Schema(description = "현재 출석 상태. 기록이 없거나 지금 쓰지 않는 상태면 null 이고 재심사할 수 없다", example = "ABSENT")
     val attendanceStatus: String?,
     @field:Schema(description = "승인 완료 시각 (KST)")
     val approvedAt: LocalDateTime?,

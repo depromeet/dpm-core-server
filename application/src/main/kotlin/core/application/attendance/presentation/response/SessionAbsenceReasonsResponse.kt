@@ -38,6 +38,7 @@ data class SessionAbsenceReasonItem(
                 "(운영진이 이미 정한 유형은 reasonType). " +
                 "승인 요청의 reasonType·expectedAttendanceStatus 에 그대로 쓴다. " +
                 "규정 도입 전에 승인된 사유서(reviewOutcome 없음)는 재승인해도 바뀌지 않고, 삭제된 세션은 심사할 수 없어 비어 있다. " +
+                "출석 기록이 없거나 지금 쓰지 않는 상태면 승인할 수 없어 비어 있다. " +
                 "이미 참여한 기록(PRESENT, LATE)이 있는 세션은 " +
                 "지각 인정 유형으로 승인할 수 없어(ATTENDANCE-409-09) 그 유형을 뺀다. " +
                 "PENDING·REJECTED 인 선택지 사유서면 비어 있고 자유 입력 사유서면 출석 인정 유형만 남는다",
@@ -49,7 +50,7 @@ data class SessionAbsenceReasonItem(
                 "전에 정한 유형을 출석 기록 때문에 쓸 수 없을 때도 true. 승인할 수 있는 유형이 없으면(approvalPreview 가 비면) false",
     )
     val requiresReasonType: Boolean,
-    @field:Schema(description = "한도 초과 결석이고 지금 지각 인정 한도가 비어 재심사하면 지각이 되는지")
+    @field:Schema(description = "한도 초과 결석이고 지금 지각 인정 한도가 비어 재심사하면 지각이 되는지. 출석 기록 때문에 승인할 수 없으면 false")
     val reReviewAvailable: Boolean,
 )
 

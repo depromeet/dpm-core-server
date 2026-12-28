@@ -144,7 +144,8 @@ class AbsenceReasonQueryService(
                             cohortId != null &&
                                 reason.status == AbsenceReasonStatus.APPROVED &&
                                 reason.reviewOutcome == AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT &&
-                                used < limit,
+                                used < limit &&
+                                reason.reasonType?.let { reason.canApproveAs(it, currentAttendance) } == true,
                     )
                 }
 

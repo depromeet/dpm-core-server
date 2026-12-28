@@ -6,6 +6,7 @@ import core.application.attendance.application.exception.AbsenceReasonRequiredEx
 import core.application.attendance.application.exception.AbsenceReasonReviewConflictException
 import core.application.attendance.application.exception.AbsenceReasonTooLongException
 import core.application.attendance.application.exception.AttendanceExceptionCode
+import core.application.attendance.application.exception.AttendanceNotFoundException
 import core.application.attendance.application.exception.InvalidAbsenceReasonImageException
 import core.application.attendance.presentation.response.AbsenceReasonReviewResponse
 import core.application.attendance.presentation.response.LateAllowanceUsage
@@ -239,8 +240,8 @@ class AbsenceReasonCommandService(
         val used = lateAllowanceUsed(cohortId, absenceReason, excludeSelf = true)
         val outcome = AbsenceReasonReviewOutcome.of(type, used)
         // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
-        val currentAttendance =
-            attendancePersistencePort.findAttendanceBy(command.sessionId.value, command.memberId.value)?.status
+        val currentAttendance = latestAttendanceStatus(command.sessionId, command.memberId)
+        if (currentAttendance == null) throw unknownAttendance(command.sessionId, command.memberId)
         if (!absenceReason.canApproveAs(type, currentAttendance)) {
             throw BusinessException(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE)
         }
@@ -342,16 +343,29 @@ class AbsenceReasonCommandService(
                 contents = reason.contents,
                 reasonType = reason.reasonType,
                 reviewOutcome = reason.reviewOutcome,
-                attendanceStatus =
-                    attendancePersistencePort
-                        .findAttendanceBy(reason.sessionId.value, memberId.value)
-                        ?.status
-                        ?.name,
+                attendanceStatus = latestAttendanceStatus(reason.sessionId, memberId)?.name,
                 approvedAt = instantToLocalDateTime(reason.approvedAt),
                 reviewVersion = reason.reviewVersion,
             )
         }
     }
+
+    /** 목록의 승인 미리보기와 같은 기준. 기록이 없거나 지금 쓰지 않는 상태면 null 이다. */
+    private fun latestAttendanceStatus(
+        sessionId: SessionId,
+        memberId: MemberId,
+    ): AttendanceStatus? =
+        attendancePersistencePort.findLatestStatuses(sessionId.value, listOf(memberId.value))[memberId.value]
+
+    private fun unknownAttendance(
+        sessionId: SessionId,
+        memberId: MemberId,
+    ): BusinessException =
+        if (attendancePersistencePort.countActiveAttendances(sessionId.value, listOf(memberId.value)) == 0) {
+            AttendanceNotFoundException()
+        } else {
+            BusinessException(AttendanceExceptionCode.ATTENDANCE_STATUS_UNSUPPORTED)
+        }
 
     private fun AbsenceReason.ensureEditable() {
         if (status == AbsenceReasonStatus.APPROVED) throw AbsenceReasonReviewConflictException()

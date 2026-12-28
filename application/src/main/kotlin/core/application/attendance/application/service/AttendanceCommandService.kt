@@ -166,7 +166,10 @@ class AttendanceCommandService(
         if (conflicts) throw BusinessException(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT)
     }
 
-    /** 심사 서비스가 세션 쓰기 잠금을 잡은 상태에서 사유서와 함께 변경한다. */
+    /**
+     * 심사 서비스가 세션 쓰기 잠금을 잡은 상태에서 사유서와 함께 변경한다.
+     * 마감 뒤 참여 기록은 인증을 다시 열 때만 지운다. 결석으로 승인하거나 승인을 취소해도 세션 피드백을 계속 쓸 수 있게 한다.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     fun updateAttendanceAfterReview(
         session: Session,
@@ -178,7 +181,13 @@ class AttendanceCommandService(
         if (reopen && !session.canReopenAttendanceAt(now)) {
             throw BusinessException(AttendanceExceptionCode.ATTENDANCE_REOPEN_CLOSED)
         }
-        setAttendanceStatus(requireNotNull(session.id), memberId, status, now.takeUnless { reopen })
+        setAttendanceStatus(
+            requireNotNull(session.id),
+            memberId,
+            status,
+            now.takeUnless { reopen },
+            keepLateParticipation = !reopen,
+        )
     }
 
     /** 기존 출석 행을 갱신한다. [updatedAt]이 null이면 수동 확정을 풀어 코드 인증을 다시 허용한다. */
@@ -187,6 +196,7 @@ class AttendanceCommandService(
         memberId: MemberId,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean = false,
     ) {
         val updated =
             attendancePersistencePort.updateStatusByAdmin(
@@ -194,6 +204,7 @@ class AttendanceCommandService(
                 memberIds = listOf(memberId.value),
                 status = status,
                 updatedAt = updatedAt,
+                keepLateParticipation = keepLateParticipation,
             )
         if (updated == 0) throw AttendanceNotFoundException()
     }

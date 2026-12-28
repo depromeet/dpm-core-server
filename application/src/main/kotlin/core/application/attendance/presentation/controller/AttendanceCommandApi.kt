@@ -381,7 +381,7 @@ interface AttendanceCommandApi {
                 "승인에서 반려로 정정할 때는 finalAttendanceStatus를 지정합니다. " +
                 "활성 기수이고 지각 인정 마감이 19시 이내인 세션에 한해 PENDING을 선택해 디퍼의 인증을 다시 열 수 있습니다. " +
                 "선택 가능 시간은 세션 당일 출석 인증 시작부터 19시 전까지입니다. " +
-                "반려에서 승인으로 정정하면 사유 유형에 따른 결과로 바뀝니다. 지각 인정 유형은 현재 출석이 결석이나 미인증일 때만 승인할 수 있습니다.",
+                "반려에서 승인으로 정정하면 사유 유형에 따른 결과로 바뀝니다. 지각 인정 유형은 이미 참여한 기록이 아닐 때만 승인할 수 있습니다.",
         requestBody =
             RequestBody(
                 description =
@@ -475,7 +475,8 @@ interface AttendanceCommandApi {
                 description =
                     "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
                         "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜, " +
-                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인",
+                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인, " +
+                        "ATTENDANCE-409-10 지금 쓰지 않는 출석 상태가 남은 기록(출석 정정 후 승인)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -518,7 +519,8 @@ interface AttendanceCommandApi {
                 description =
                     "ATTENDANCE-409-03 버전 없이 반려된 사유서 승인 또는 승인된 사유서 반려, " +
                         "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
-                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인",
+                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인, " +
+                        "ATTENDANCE-409-10 지금 쓰지 않는 출석 상태가 남은 기록(출석 정정 후 승인)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

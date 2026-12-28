@@ -90,12 +90,16 @@ interface AttendancePersistencePort {
         attendedAt: Instant,
     ): Boolean
 
-    /** 상태와 수동 수정 표지를 저장한다. 명시적으로 재인증을 여는 경우에는 updatedAt을 null로 지정한다. */
+    /**
+     * 상태와 수동 수정 표지를 저장한다. 명시적으로 재인증을 여는 경우에는 updatedAt을 null로 지정한다.
+     * [keepLateParticipation] 이면 마감 뒤 참여 기록(lateParticipatedAt)을 남긴다. 이 기록은 결석일 때만 참여로 본다.
+     */
     fun updateStatusByAdmin(
         sessionId: Long,
         memberIds: List<Long>,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean = false,
     ): Int
 
     /** 지정한 멤버들 중 삭제되지 않은 출석 행이 있는 멤버 수 */
