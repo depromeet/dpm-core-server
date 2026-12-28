@@ -39,7 +39,7 @@ data class SessionAbsenceReasonItem(
                 "승인 요청의 reasonType·expectedAttendanceStatus 에 그대로 쓴다. " +
                 "규정 도입 전에 승인된 사유서(reviewOutcome 없음)는 재승인해도 바뀌지 않고, 삭제된 세션은 심사할 수 없어 비어 있다. " +
                 "출석 기록이 없거나 지금 쓰지 않는 상태면 승인할 수 없어 비어 있다. " +
-                "이미 참여한 기록(PRESENT, LATE)이 있는 세션은 " +
+                "이미 참여한 기록(PRESENT, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE)이 있는 세션은 " +
                 "지각 인정 유형으로 승인할 수 없어(ATTENDANCE-409-09) 그 유형을 뺀다. " +
                 "PENDING·REJECTED 인 선택지 사유서면 비어 있고 자유 입력 사유서면 출석 인정 유형만 남는다",
     )
@@ -62,6 +62,10 @@ data class ApprovalPreview(
     val label: String,
     @field:Schema(description = "승인 결과")
     val reviewOutcome: AbsenceReasonReviewOutcome,
-    @field:Schema(description = "승인 후 출석 상태", example = "LATE")
+    @field:Schema(
+        description = "승인 후 출석 상태. 지각 인정으로 승인된 뒤 조퇴가 더해진 사유서를 재심사하면 LATE_AND_EARLY_LEAVE",
+        example = "LATE",
+        allowableValues = ["EXCUSED_ABSENT", "LATE", "ABSENT", "LATE_AND_EARLY_LEAVE"],
+    )
     val attendanceStatus: AttendanceStatus,
 )

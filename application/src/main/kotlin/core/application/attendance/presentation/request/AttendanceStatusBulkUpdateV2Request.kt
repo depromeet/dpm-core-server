@@ -1,5 +1,7 @@
 package core.application.attendance.presentation.request
 
+import com.fasterxml.jackson.annotation.JsonSetter
+import com.fasterxml.jackson.annotation.Nulls
 import core.domain.attendance.enums.AttendanceStatus
 import core.domain.member.vo.MemberId
 import io.swagger.v3.oas.annotations.media.Schema
@@ -10,6 +12,7 @@ data class AttendanceStatusBulkUpdateV2Request(
     @field:Schema(description = "바꿀 출석 상태", example = "EARLY_LEAVE")
     val attendanceStatus: AttendanceStatus,
     @field:NotEmpty
+    @param:JsonSetter(contentNulls = Nulls.FAIL)
     val memberIds: List<Long>,
     @field:Schema(
         description = "잘못 입력한 기록을 고치는 요청이면 true. false(기본)면 대상 중 하나라도 기존 지각·조퇴가 사라지면 전체를 거절합니다.",

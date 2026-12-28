@@ -65,6 +65,11 @@ class AbsenceReasonTypeRuleTest {
         "BUSINESS_TRIP, LATE, false",
         "FAMILY_WEDDING, PRESENT, true",
         "FAMILY_FUNERAL, LATE, true",
+        "BUSINESS_TRIP, EARLY_LEAVE, false",
+        "CODING_TEST_JOB, EARLY_LEAVE, false",
+        "BUSINESS_TRIP, LATE_AND_EARLY_LEAVE, false",
+        "FAMILY_WEDDING, EARLY_LEAVE, true",
+        "FAMILY_FUNERAL, LATE_AND_EARLY_LEAVE, true",
         "BUSINESS_TRIP, ABSENT, true",
         "BUSINESS_TRIP, EXCUSED_ABSENT, true",
         "BUSINESS_TRIP, PENDING, true",
@@ -85,10 +90,11 @@ class AbsenceReasonTypeRuleTest {
     }
 
     @Test
-    fun `이미 지각 인정으로 승인된 사유서는 지각인 채로 다시 심사할 수 있다`() {
+    fun `이미 지각 인정으로 승인된 사유서는 지각이거나 조퇴가 더해져도 다시 심사할 수 있다`() {
         val reason = reason("회사 출장·워크숍")
         reason.approve(AbsenceReasonType.BUSINESS_TRIP, AbsenceReasonReviewOutcome.LATE_ALLOWANCE, Instant.EPOCH)
         assertThat(reason.canApproveAs(AbsenceReasonType.BUSINESS_TRIP, AttendanceStatus.LATE)).isTrue()
+        assertThat(reason.canApproveAs(AbsenceReasonType.BUSINESS_TRIP, AttendanceStatus.LATE_AND_EARLY_LEAVE)).isTrue()
     }
 
     @Test

@@ -181,15 +181,11 @@ class AttendanceCommandService(
         status: AttendanceStatus,
     ) {
         if (status != AttendanceStatus.LATE && status != AttendanceStatus.EARLY_LEAVE) return
-        val targets = memberIds.toSet()
-        // 조회·집계처럼 회원별로 살아 있는 가장 최근 기록(attendance_id 최대)만 본다.
         val drops =
             attendancePersistencePort
-                .findAllBySessionId(sessionId.value)
-                .filter { it.memberId.value in targets }
-                .groupBy { it.memberId }
+                .findLatestStatuses(sessionId.value, memberIds)
                 .values
-                .any { rows -> rows.maxBy { it.id?.value ?: Long.MIN_VALUE }.status.dropsLateOrEarlyLeaveBy(status) }
+                .any { it.dropsLateOrEarlyLeaveBy(status) }
         if (drops) throw BusinessException(AttendanceExceptionCode.LATE_AND_EARLY_LEAVE_REQUIRED)
     }
 

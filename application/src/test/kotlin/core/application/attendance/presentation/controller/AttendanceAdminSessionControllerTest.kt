@@ -184,13 +184,16 @@ class AttendanceAdminSessionControllerTest {
     }
 
     @Test
-    fun `일괄 수정은 빈 대상이면 v1·v2 모두 400 이고 correction 이 null 이면 정정으로 처리하지 않는다`() {
+    fun `일괄 수정은 빈 대상이면 v1·v2 모두, null 대상이 섞이면 v2 에서 400 이고 correction 이 null 이면 정정으로 처리하지 않는다`() {
         loginAs(1L, "update:attendance")
         listOf("v1", "v2").forEach { version ->
             mockMvc
                 .perform(patchJson("/$version/sessions/3/attendances/bulk", """{"attendanceStatus":"EARLY_LEAVE","memberIds":[]}"""))
                 .andExpect(status().isBadRequest)
         }
+        mockMvc
+            .perform(patchJson("/v2/sessions/3/attendances/bulk", """{"attendanceStatus":"EARLY_LEAVE","memberIds":[1,null]}"""))
+            .andExpect(status().isBadRequest)
         verifyNoInteractions(commandService)
 
         mockMvc

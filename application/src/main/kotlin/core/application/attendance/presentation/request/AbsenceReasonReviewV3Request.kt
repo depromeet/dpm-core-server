@@ -41,9 +41,9 @@ data class AbsenceReasonReviewV3Request(
     @field:Schema(
         description =
             "승인할 때 화면에 보여준 예상 출석 상태(approvalPreview 의 attendanceStatus). " +
-                "다른 주차 심사로 결과가 달라졌으면 ATTENDANCE-409-07 로 거절한다. 생략하면 확인하지 않는다. " +
+                "다른 주차 심사나 출석 기록 변경으로 결과가 달라졌으면 ATTENDANCE-409-07 로 거절한다. 생략하면 확인하지 않는다. " +
                 "승인으로 나올 수 없는 상태(PENDING, PRESENT 등)는 ATTENDANCE-400-06",
-        allowableValues = ["EXCUSED_ABSENT", "LATE", "ABSENT"],
+        allowableValues = ["EXCUSED_ABSENT", "LATE", "ABSENT", "LATE_AND_EARLY_LEAVE"],
     )
     val expectedAttendanceStatus: AttendanceStatus? = null,
 )

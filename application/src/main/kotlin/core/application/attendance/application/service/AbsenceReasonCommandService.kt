@@ -219,7 +219,10 @@ class AbsenceReasonCommandService(
         command: AbsenceReasonReviewCommand,
     ): AbsenceReasonReviewResponse {
         val cohortId = session.cohortId.value
-        if (command.expectedAttendanceStatus.let { it != null && it !in APPROVAL_ATTENDANCE_STATUSES }) {
+        if (command.expectedAttendanceStatus.let {
+                it != null && it !in AbsenceReasonReviewOutcome.APPROVED_ATTENDANCE_STATUSES
+            }
+        ) {
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
         val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
@@ -245,12 +248,12 @@ class AbsenceReasonCommandService(
         if (!absenceReason.canApproveAs(type, currentAttendance)) {
             throw BusinessException(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE)
         }
+        // 미리보기와 같은 규칙이라 안내한 결과와 저장 결과가 같다.
+        val approvedAttendance = outcome.attendanceStatusOver(currentAttendance)
         val expected = command.expectedAttendanceStatus
-        if (expected != null && expected != outcome.attendanceStatus) {
+        if (expected != null && expected != approvedAttendance) {
             throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED)
         }
-        // 지각 인정에 이미 기록된 조퇴가 있으면 지각+조퇴로 합쳐 조퇴 기록을 지킨다.
-        val approvedAttendance = outcome.attendanceStatus.keepingEarlyLeaveOf(currentAttendance)
         if (wasApproved &&
             absenceReason.reasonType == type &&
             absenceReason.reviewOutcome == outcome &&
@@ -519,10 +522,6 @@ class AbsenceReasonCommandService(
     }
 
     companion object {
-        /** 승인으로 나올 수 있는 출석 상태. expectedAttendanceStatus 에 다른 값이 오면 요청 오류다. */
-        private val APPROVAL_ATTENDANCE_STATUSES =
-            AbsenceReasonReviewOutcome.entries.map { it.attendanceStatus }.toSet()
-
         /** absence_reasons.contents 컬럼 길이 */
         const val MAX_CONTENTS_LENGTH = 50
     }

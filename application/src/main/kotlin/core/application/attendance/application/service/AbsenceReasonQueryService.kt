@@ -117,7 +117,12 @@ class AbsenceReasonQueryService(
                             // 승인할 수 없는 유형은 미리보기에서 뺀다.
                             types.filter { reason.canApproveAs(it, currentAttendance) }.map { type ->
                                 val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
-                                ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
+                                ApprovalPreview(
+                                    type,
+                                    type.label,
+                                    outcome,
+                                    outcome.attendanceStatusOver(currentAttendance),
+                                )
                             }
                         }
                     SessionAbsenceReasonItem(

@@ -484,8 +484,8 @@ interface AttendanceCommandApi {
                 "불참한 회원에게 새 규정을 적용하려면 finalAttendanceStatus=ABSENT 로 반려한 뒤 새 reviewVersion 으로 승인합니다. " +
                 "실제로 참여한 회원은 그 출석 상태로 반려하고 다시 승인하지 않습니다. " +
                 "expectedAttendanceStatus 는 선택 값이지만 화면에 보여준 결과(approvalPreview)를 넣어 보내야 " +
-                "다른 운영진의 같은 회원 다른 주차 심사로 결과가 바뀐 경우를 막습니다(ATTENDANCE-409-07). " +
-                "이미 참여한 기록(PRESENT, LATE)이 있는 세션은 " +
+                "같은 회원의 다른 주차 심사나 이 세션의 출석 기록 변경으로 결과가 바뀐 경우를 막습니다(ATTENDANCE-409-07). " +
+                "이미 참여한 기록(PRESENT, LATE, EARLY_LEAVE, LATE_AND_EARLY_LEAVE)이 있는 세션은 " +
                 "코딩 테스트·취업 활동과 회사 출장·워크숍으로 승인할 수 없습니다(ATTENDANCE-409-09). " +
                 "반려하거나, 출석 기록이 잘못됐으면 먼저 정정하세요. 출석 인정 유형은 승인할 수 있습니다. " +
                 "지각 인정 승인을 반려로 정정해 한도가 비면 응답 reReviewCandidates 에 한도 초과 결석 사유서를 승인 순서로 돌려줍니다. " +
@@ -586,7 +586,7 @@ interface AttendanceCommandApi {
                 responseCode = "409",
                 description =
                     "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
-                        "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜, " +
+                        "ATTENDANCE-409-07 다른 주차 심사나 출석 기록 변경으로 예상 출석 결과(expectedAttendanceStatus)가 바뀜, " +
                         "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인, " +
                         "ATTENDANCE-409-10 지금 쓰지 않는 출석 상태가 남은 기록(출석 정정 후 승인)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
@@ -677,5 +677,5 @@ private const val V1_LATE_AND_EARLY_LEAVE_CONFLICT_DESCRIPTION =
 private const val APPROVED_REASON_CONFLICT_DESCRIPTION =
     "ATTENDANCE-409-04 승인된 사유서가 반영한 출석(인정결석·지각·한도 초과 결석)과 다른 상태로 바꾸려 함. " +
         "같은 상태로의 갱신과, 지각 인정으로 승인된 세션에 조퇴를 더한 LATE_AND_EARLY_LEAVE 는 허용합니다. " +
-        "조퇴가 기록된 세션을 지각 인정으로 승인하면 출석은 LATE_AND_EARLY_LEAVE 가 됩니다. 운영진 화면은 응답 메시지를 그대로 보여주고 " +
+        "운영진 화면은 응답 메시지를 그대로 보여주고 " +
         "해당 세션의 사유서 심사 화면으로 안내하세요. 정정은 사유서 심사(승인 취소 시 finalAttendanceStatus)에서 합니다."

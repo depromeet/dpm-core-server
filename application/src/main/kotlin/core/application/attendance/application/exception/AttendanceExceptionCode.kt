@@ -48,7 +48,7 @@ enum class AttendanceExceptionCode(
     ABSENCE_REASON_EXPECTED_RESULT_CHANGED(
         HttpStatus.CONFLICT,
         "ATTENDANCE-409-07",
-        "다른 주차 심사로 예상 출석 결과가 바뀌었어요. 사유서를 다시 조회해 결과를 확인해주세요",
+        "확인한 뒤 예상 출석 결과가 바뀌었어요. 사유서를 다시 조회해 결과를 확인해주세요",
     ),
     LATE_AND_EARLY_LEAVE_REQUIRED(
         HttpStatus.CONFLICT,
@@ -58,7 +58,7 @@ enum class AttendanceExceptionCode(
     LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE(
         HttpStatus.CONFLICT,
         "ATTENDANCE-409-09",
-        "이미 출석이나 지각으로 기록된 세션은 지각 인정 사유로 승인할 수 없어요. 반려하거나, 출석 기록이 잘못됐다면 먼저 정정해주세요",
+        "이미 출석·지각·조퇴로 기록된 세션은 지각 인정 사유로 승인할 수 없어요. 반려하거나, 출석 기록이 잘못됐다면 먼저 정정해주세요",
     ),
     ATTENDANCE_STATUS_UNSUPPORTED(
         HttpStatus.CONFLICT,
