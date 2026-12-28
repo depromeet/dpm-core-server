@@ -1,0 +1,20 @@
+package core.application.coffeeChat.setting.presentation.response
+
+import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import io.swagger.v3.oas.annotations.media.Schema
+
+@Schema(description = "본인 커피챗 설정")
+data class CoffeeChatSettingResponse(
+    @field:Schema(description = "커피챗을 열어 두었는지. 설정을 저장한 적이 없으면 false")
+    val isOpen: Boolean,
+    @field:Schema(description = "가능한 시간 줄 목록. 저장한 순서대로 반환된다")
+    val availableTimes: List<CoffeeChatAvailableTimeResponse>,
+) {
+    companion object {
+        fun from(setting: CoffeeChatSetting): CoffeeChatSettingResponse =
+            CoffeeChatSettingResponse(
+                isOpen = setting.isOpen,
+                availableTimes = setting.availableTimes.map(CoffeeChatAvailableTimeResponse::from),
+            )
+    }
+}

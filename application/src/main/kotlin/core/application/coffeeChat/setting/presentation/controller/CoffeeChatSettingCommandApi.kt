@@ -1,0 +1,86 @@
+package core.application.coffeeChat.setting.presentation.controller
+
+import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimesReplaceRequest
+import core.application.coffeeChat.setting.presentation.request.CoffeeChatOpenUpdateRequest
+import core.application.coffeeChat.setting.presentation.response.CoffeeChatAvailableTimesReplaceResponse
+import core.application.coffeeChat.setting.presentation.response.CoffeeChatSettingResponse
+import core.application.common.exception.CustomResponse
+import core.domain.member.vo.MemberId
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.tags.Tag
+
+@Tag(name = "Coffee Chat Setting Command", description = "본인 커피챗 설정 변경 API")
+interface CoffeeChatSettingCommandApi {
+    @Operation(
+        summary = "본인 커피챗 열어두기 변경",
+        description =
+            "커피챗 열어두기 값을 바로 저장한다. " +
+                "가능한 시간이 한 줄도 없으면 열 수 없고 409(COFFEE_CHAT_SETTING-409-01) 를 반환한다. " +
+                "닫으면 새 탐색·신청 대상에서 빠지며, 이미 진행 중인 신청과 확정된 일정은 그대로 유지된다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "변경 성공", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description = "isOpen 누락 또는 형식 오류",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "401",
+                description = "인증 필요",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "가능한 시간이 없어 열 수 없음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun changeOpen(
+        memberId: MemberId,
+        request: CoffeeChatOpenUpdateRequest,
+    ): CustomResponse<CoffeeChatSettingResponse>
+
+    @Operation(
+        summary = "본인 커피챗 가능한 시간 전체 교체",
+        description =
+            "요청 바디의 availableTimes 목록으로 기존 가능한 시간을 완전히 덮어쓴다. " +
+                "시각은 KST 기준 HH:mm 이며 30분 단위만 받는다. 구간은 시작 시각을 포함하고 끝 시각을 포함하지 않으므로 " +
+                "14:00 에 끝나는 줄과 14:00 에 시작하는 줄은 겹치지 않는다. " +
+                "같은 요일에서 시간이 겹치는 줄이 있으면 400 을 반환한다. " +
+                "isOpen 을 true 로 함께 보내면 가능한 시간 저장과 열기를 한 번에 처리한다. " +
+                "빈 목록을 보내면 가능한 시간을 전부 지우고 커피챗도 함께 닫는다. " +
+                "열려 있던 커피챗이 이렇게 닫히면 응답의 autoClosed 가 true 다. " +
+                "빈 목록과 isOpen true 를 함께 보내면 409(COFFEE_CHAT_SETTING-409-01) 를 반환하고 아무것도 저장하지 않는다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "교체 성공", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description = "시각 형식 오류, 30분 단위 아님, 요일 없음·중복, 끝 시각이 시작 시각보다 늦지 않음, 같은 요일 시간 겹침, 메모 255자 초과",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "401",
+                description = "인증 필요",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description = "가능한 시간 없이 열기를 요청함",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun replaceAvailableTimes(
+        memberId: MemberId,
+        request: CoffeeChatAvailableTimesReplaceRequest,
+    ): CustomResponse<CoffeeChatAvailableTimesReplaceResponse>
+}

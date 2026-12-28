@@ -1,0 +1,368 @@
+package core.application.coffeeChat.setting.presentation.controller
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
+import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
+import core.application.common.configuration.OperationIdCustomizer
+import core.application.common.configuration.SwaggerConfig
+import core.application.common.configuration.SwaggerConvertersConfig
+import core.application.common.exception.GlobalExceptionHandler
+import core.application.security.resolver.CurrentMemberIdArgumentResolver
+import core.application.support.CoffeeChatSettingTestFixture
+import core.domain.member.vo.MemberId
+import jakarta.servlet.Filter
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springdoc.core.configuration.SpringDocConfiguration
+import org.springdoc.core.configuration.SpringDocJacksonKotlinModuleConfiguration
+import org.springdoc.core.properties.SpringDocConfigProperties
+import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.core.annotation.AnnotatedElementUtils
+import org.springframework.http.MediaType
+import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
+import org.springframework.security.config.annotation.web.builders.HttpSecurity
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
+import org.springframework.security.core.context.SecurityContextImpl
+import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
+import org.springframework.test.context.web.WebAppConfiguration
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.context.WebApplicationContext
+import org.springframework.web.method.support.HandlerMethodArgumentResolver
+import org.springframework.web.servlet.config.annotation.EnableWebMvc
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+
+/**
+ * 커피챗 설정 API 의 경로·권한·JSON 필드 이름·오류 코드·OpenAPI 스펙이 의도와 다르게 바뀌는 것을 막는다.
+ * 저장소만 Fake 이고 컨트롤러와 서비스는 실제 구현을 쓴다.
+ */
+@SpringJUnitConfig(CoffeeChatSettingContractControllerTest.Config::class)
+@WebAppConfiguration
+@TestPropertySource(
+    properties = [
+        // 운영 설정과 동일하게 맞춰서 OpenAPI 스펙 회귀를 테스트에서 잡는다.
+        "springdoc.default-produces-media-type=application/json",
+        "springdoc.api-docs.version=openapi_3_0",
+    ],
+)
+class CoffeeChatSettingContractControllerTest {
+    @Autowired lateinit var context: WebApplicationContext
+
+    @Autowired lateinit var mapper: ObjectMapper
+
+    @Autowired lateinit var fixture: CoffeeChatSettingTestFixture
+
+    private lateinit var mvc: MockMvc
+
+    @BeforeEach
+    fun setup() {
+        fixture.reset()
+        fixture.addMember(1L)
+        fixture.addMember(2L)
+        mvc =
+            MockMvcBuilders.webAppContextSetup(context)
+                .addFilters<DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java))
+                .build()
+    }
+
+    @Test
+    fun `커피챗 설정 API 경로와 권한은 고정이다`() {
+        assertThat(
+            endpoints(
+                CoffeeChatSettingQueryController::class.java,
+                CoffeeChatSettingCommandController::class.java,
+            ),
+        ).containsExactlyInAnyOrder(
+            "GET /v1/coffee-chats/me/setting isAuthenticated()",
+            "PATCH /v1/coffee-chats/me/setting/open isAuthenticated()",
+            "PUT /v1/coffee-chats/me/setting/available-times isAuthenticated()",
+        )
+    }
+
+    @Test
+    fun `로그인하지 않으면 어떤 설정 API 도 쓸 수 없다`() {
+        listOf(
+            get(SETTING),
+            json(patch(OPEN), """{"isOpen":false}"""),
+            json(put(AVAILABLE_TIMES), """{"availableTimes":[]}"""),
+        ).forEach { request ->
+            assertThat(mvc.perform(request).andReturn().response.status).isIn(401, 403)
+        }
+        assertThat(fixture.events).isEmpty()
+    }
+
+    @Test
+    fun `설정이 없는 회원의 첫 조회는 닫힘과 빈 목록이다`() {
+        mvc.perform(authenticated(get(SETTING)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+            .andExpect(jsonPath("$.data.availableTimes").isEmpty)
+            .andExpect(jsonPath("$.data.open").doesNotExist())
+    }
+
+    @Test
+    fun `가능한 시간 등록과 열기를 함께 저장하고 조회 응답에서 한 줄 단위로 복원한다`() {
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), FIRST_SAVE_BODY)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(true))
+            .andExpect(jsonPath("$.data.autoClosed").value(false))
+            .andExpect(jsonPath("$.data.availableTimes.length()").value(2))
+
+        mvc.perform(authenticated(get(SETTING)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(true))
+            .andExpect(jsonPath("$.data.availableTimes[0].daysOfWeek[0]").value("MONDAY"))
+            .andExpect(jsonPath("$.data.availableTimes[0].daysOfWeek[1]").value("WEDNESDAY"))
+            .andExpect(jsonPath("$.data.availableTimes[0].startTime").value("19:00"))
+            .andExpect(jsonPath("$.data.availableTimes[0].endTime").value("21:30"))
+            .andExpect(jsonPath("$.data.availableTimes[0].memo").value("강남역 근처면 좋아요"))
+            .andExpect(jsonPath("$.data.availableTimes[1].daysOfWeek[0]").value("SATURDAY"))
+            .andExpect(jsonPath("$.data.availableTimes[1].memo").doesNotExist())
+    }
+
+    @Test
+    fun `가능한 시간이 없으면 열기 요청은 409 이고 등록한 뒤에는 열고 닫을 수 있다`() {
+        mvc.perform(authenticated(json(patch(OPEN), """{"isOpen":true}""")))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("COFFEE_CHAT_SETTING-409-01"))
+
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE]}""")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+        mvc.perform(authenticated(json(patch(OPEN), """{"isOpen":true}""")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(true))
+            .andExpect(jsonPath("$.data.availableTimes.length()").value(1))
+        mvc.perform(authenticated(json(patch(OPEN), """{"isOpen":false}""")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+    }
+
+    @Test
+    fun `마지막 가능한 시간을 지우면 자동으로 닫힌 사실이 응답에 드러난다`() {
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":true}""")))
+            .andExpect(status().isOk)
+
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[]}""")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+            .andExpect(jsonPath("$.data.autoClosed").value(true))
+            .andExpect(jsonPath("$.data.availableTimes").isEmpty)
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[],"isOpen":true}""")))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("COFFEE_CHAT_SETTING-409-01"))
+    }
+
+    @Test
+    fun `가능한 시간 입력 오류는 종류별 오류 코드로 응답한다`() {
+        mapOf(
+            """{"daysOfWeek":["MONDAY"],"startTime":"7시","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-01",
+            """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"24:00"}""" to "COFFEE_CHAT_SETTING-400-01",
+            """{"daysOfWeek":["MONDAY"],"startTime":"19:10","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-02",
+            """{"daysOfWeek":[],"startTime":"19:00","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-03",
+            """{"daysOfWeek":["MONDAY","MONDAY"],"startTime":"19:00","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-04",
+            """{"daysOfWeek":["MONDAY"],"startTime":"21:00","endTime":"19:00"}""" to "COFFEE_CHAT_SETTING-400-05",
+            """$MONDAY_LINE,{"daysOfWeek":["SUNDAY","MONDAY"],"startTime":"20:30","endTime":"22:00"}""" to "COFFEE_CHAT_SETTING-400-06",
+            """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"21:00","memo":"${"가".repeat(256)}"}""" to "COFFEE_CHAT_SETTING-400-07",
+        ).forEach { (lines, code) ->
+            mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$lines]}""")))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value(code))
+        }
+        mvc.perform(authenticated(get(SETTING))).andExpect(jsonPath("$.data.availableTimes").isEmpty)
+    }
+
+    @Test
+    fun `필수 값이 없거나 형식이 틀린 요청은 400 이다`() {
+        listOf("""{}""", """{"isOpen":null}""", """{"isOpen":"열기"}""").forEach { body ->
+            val response = mvc.perform(authenticated(json(patch(OPEN), body))).andReturn().response
+            assertThat(response.status).describedAs(body).isEqualTo(400)
+        }
+        listOf(
+            """{}""",
+            """{"availableTimes":null}""",
+            """{"availableTimes":[null]}""",
+            """{"availableTimes":[{"startTime":"19:00","endTime":"21:00"}]}""",
+            """{"availableTimes":[{"daysOfWeek":["MONDAY"],"endTime":"21:00"}]}""",
+            """{"availableTimes":[{"daysOfWeek":["MONDAY"],"startTime":"19:00"}]}""",
+            """{"availableTimes":[{"daysOfWeek":["FUNDAY"],"startTime":"19:00","endTime":"21:00"}]}""",
+            """{"availableTimes":[{"daysOfWeek":[null],"startTime":"19:00","endTime":"21:00"}]}""",
+        ).forEach { body ->
+            val response = mvc.perform(authenticated(json(put(AVAILABLE_TIMES), body))).andReturn().response
+            assertThat(response.status).describedAs(body).isEqualTo(400)
+            assertThat(mapper.readTree(response.contentAsString)["code"].asText()).describedAs(body).isEqualTo("GLOBAL-400-01")
+        }
+        assertThat(fixture.events.filter { it.startsWith("save") }).isEmpty()
+    }
+
+    @Test
+    fun `요청에 다른 회원 ID 가 있어도 로그인한 본인의 설정만 바뀐다`() {
+        mvc.perform(
+            authenticated(
+                json(put(AVAILABLE_TIMES), """{"memberId":2,"availableTimes":[$MONDAY_LINE],"isOpen":true}"""),
+                actorMemberId = 1,
+            ),
+        ).andExpect(status().isOk)
+
+        mvc.perform(authenticated(get(SETTING), actorMemberId = 2))
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+            .andExpect(jsonPath("$.data.availableTimes").isEmpty)
+        assertThat(fixture.settings.stored(MemberId(2L))).isNull()
+        assertThat(fixture.settings.stored(MemberId(1L))!!.isOpen).isTrue()
+    }
+
+    @Test
+    fun `OpenAPI 스펙에 경로와 필드 이름 요일 enum 이 그대로 드러난다`() {
+        val document = mapper.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk).andReturn().response.contentAsString)
+        val paths = document["paths"]
+        val operations =
+            mapOf(
+                SETTING to "get",
+                OPEN to "patch",
+                AVAILABLE_TIMES to "put",
+            ).mapValues { (path, method) -> paths[path][method] }
+
+        operations.values.forEach { operation ->
+            assertThat(operation["operationId"].asText()).doesNotContainPattern("-[A-Za-z0-9_]+$")
+            assertThat(operation.path("parameters").isMissingNode).isTrue()
+            operation["responses"].fieldNames().forEach { status ->
+                val schema = operation["responses"][status]["content"]["application/json"]["schema"]
+                assertThat(schema.isEmpty).describedAs("$status 응답 schema").isFalse()
+            }
+        }
+        assertThat(ref(operations.getValue(SETTING), "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatSettingResponse")
+        assertThat(ref(operations.getValue(OPEN), "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatSettingResponse")
+        assertThat(ref(operations.getValue(AVAILABLE_TIMES), "200"))
+            .isEqualTo("#/components/schemas/CustomResponseCoffeeChatAvailableTimesReplaceResponse")
+        listOf("400", "401", "409").forEach { status ->
+            assertThat(ref(operations.getValue(AVAILABLE_TIMES), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
+        }
+
+        val schemas = document["components"]["schemas"]
+        assertThat(schemas["CoffeeChatSettingResponse"]["properties"].fieldNames().asSequence().toList())
+            .containsExactlyInAnyOrder("isOpen", "availableTimes")
+        assertThat(schemas["CoffeeChatAvailableTimesReplaceResponse"]["properties"].fieldNames().asSequence().toList())
+            .containsExactlyInAnyOrder("isOpen", "autoClosed", "availableTimes")
+        assertThat(schemas["CoffeeChatOpenUpdateRequest"]["properties"].fieldNames().asSequence().toList())
+            .containsExactly("isOpen")
+        assertThat(schemas["CoffeeChatAvailableTimesReplaceRequest"]["properties"].fieldNames().asSequence().toList())
+            .containsExactlyInAnyOrder("availableTimes", "isOpen")
+        listOf("CoffeeChatAvailableTimeRequest", "CoffeeChatAvailableTimeResponse").forEach { name ->
+            val properties = schemas[name]["properties"]
+            assertThat(properties.fieldNames().asSequence().toList())
+                .containsExactlyInAnyOrder("daysOfWeek", "startTime", "endTime", "memo")
+            assertThat(properties["daysOfWeek"]["items"]["enum"].map { it.asText() })
+                .containsExactly("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+            assertThat(properties["startTime"]["type"].asText()).isEqualTo("string")
+        }
+    }
+
+    private fun ref(
+        operation: com.fasterxml.jackson.databind.JsonNode,
+        status: String,
+    ): String = operation["responses"][status]["content"]["application/json"]["schema"]["\$ref"].asText()
+
+    private fun endpoints(vararg controllers: Class<*>): Set<String> =
+        controllers
+            .flatMap { controller ->
+                controller.declaredMethods
+                    .filterNot { it.isSynthetic || it.isBridge }
+                    .mapNotNull { method ->
+                        val mapping =
+                            AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping::class.java)
+                                ?: return@mapNotNull null
+                        val authority =
+                            AnnotatedElementUtils
+                                .findMergedAnnotation(method, PreAuthorize::class.java)
+                                ?.value
+                                ?: "permitAll"
+                        "${mapping.method.single()} ${mapping.path.firstOrNull().orEmpty()} $authority"
+                    }
+            }.toSet()
+
+    private fun json(
+        request: MockHttpServletRequestBuilder,
+        body: String,
+    ): MockHttpServletRequestBuilder = request.contentType(MediaType.APPLICATION_JSON).content(body)
+
+    private fun authenticated(
+        request: MockHttpServletRequestBuilder,
+        actorMemberId: Long = 1,
+    ): MockHttpServletRequestBuilder =
+        request.requestAttr(
+            RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
+            SecurityContextImpl(UsernamePasswordAuthenticationToken(actorMemberId.toString(), null, emptyList())),
+        )
+
+    @Configuration
+    @EnableWebMvc
+    @EnableWebSecurity
+    @EnableMethodSecurity(proxyTargetClass = true)
+    @Import(
+        CoffeeChatSettingQueryController::class,
+        CoffeeChatSettingCommandController::class,
+        GlobalExceptionHandler::class,
+        SwaggerConfig::class,
+        SwaggerConvertersConfig::class,
+        OperationIdCustomizer::class,
+        SpringDocConfiguration::class,
+        SpringDocConfigProperties::class,
+        SpringDocWebMvcConfiguration::class,
+        // 운영에서는 자동 설정으로 켜진다. 없으면 Kotlin 의 isOpen 이 스펙에서만 open 으로 바뀌어 실제 JSON 과 어긋난다.
+        // SpringDocConfiguration 이 먼저 등록돼 있어야 조건을 통과하므로 그 뒤에 둔다.
+        SpringDocJacksonKotlinModuleConfiguration::class,
+    )
+    @ImportAutoConfiguration(JacksonAutoConfiguration::class)
+    class Config : WebMvcConfigurer {
+        @Bean fun fixture(): CoffeeChatSettingTestFixture = CoffeeChatSettingTestFixture()
+
+        @Bean
+        fun commandService(fixture: CoffeeChatSettingTestFixture): CoffeeChatSettingCommandService = fixture.commandService
+
+        @Bean
+        fun queryService(fixture: CoffeeChatSettingTestFixture): CoffeeChatSettingQueryService = fixture.queryService
+
+        override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
+            resolvers.add(CurrentMemberIdArgumentResolver())
+        }
+
+        @Bean
+        fun security(http: HttpSecurity): SecurityFilterChain =
+            http.csrf { it.disable() }
+                .securityContext { it.securityContextRepository(RequestAttributeSecurityContextRepository()) }
+                .authorizeHttpRequests { it.anyRequest().permitAll() }
+                .build()
+    }
+
+    private companion object {
+        const val SETTING = "/v1/coffee-chats/me/setting"
+        const val OPEN = "/v1/coffee-chats/me/setting/open"
+        const val AVAILABLE_TIMES = "/v1/coffee-chats/me/setting/available-times"
+        const val MONDAY_LINE = """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"21:00"}"""
+        const val FIRST_SAVE_BODY =
+            """{"availableTimes":[""" +
+                """{"daysOfWeek":["WEDNESDAY","MONDAY"],"startTime":"19:00","endTime":"21:30","memo":"강남역 근처면 좋아요"},""" +
+                """{"daysOfWeek":["SATURDAY"],"startTime":"10:00","endTime":"12:00"}],"isOpen":true}"""
+    }
+}

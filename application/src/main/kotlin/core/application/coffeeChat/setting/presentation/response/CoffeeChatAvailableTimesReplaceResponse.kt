@@ -1,0 +1,23 @@
+package core.application.coffeeChat.setting.presentation.response
+
+import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import io.swagger.v3.oas.annotations.media.Schema
+
+@Schema(description = "커피챗 가능한 시간 교체 결과")
+data class CoffeeChatAvailableTimesReplaceResponse(
+    @field:Schema(description = "교체한 뒤의 열어두기 값")
+    val isOpen: Boolean,
+    @field:Schema(description = "열려 있던 커피챗이 가능한 시간을 전부 지워서 함께 닫혔으면 true")
+    val autoClosed: Boolean,
+    @field:Schema(description = "저장된 가능한 시간 줄 목록")
+    val availableTimes: List<CoffeeChatAvailableTimeResponse>,
+) {
+    companion object {
+        fun from(replacement: CoffeeChatSetting.AvailableTimesReplacement): CoffeeChatAvailableTimesReplaceResponse =
+            CoffeeChatAvailableTimesReplaceResponse(
+                isOpen = replacement.setting.isOpen,
+                autoClosed = replacement.autoClosed,
+                availableTimes = replacement.setting.availableTimes.map(CoffeeChatAvailableTimeResponse::from),
+            )
+    }
+}
