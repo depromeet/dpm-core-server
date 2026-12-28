@@ -230,7 +230,7 @@ interface AttendanceCommandApi {
                                 """,
                             ),
                             ExampleObject(
-                                name = "이미지 없이(기존 클라이언트, 기존 첨부 유지)",
+                                name = "반려된 사유서 재제출(기존 첨부 유지, 첨부가 없으면 400)",
                                 value = """
                                     {
                                         "contents": "아파서 병원다녀옴"
@@ -287,11 +287,10 @@ interface AttendanceCommandApi {
                                 """,
                             ),
                             ExampleObject(
-                                name = "첨부 모두 해제",
+                                name = "내용만 수정(기존 첨부 유지)",
                                 value = """
                                     {
-                                        "contents": "갑자기 일이 생겨 불참",
-                                        "imageIds": []
+                                        "contents": "갑자기 일이 생겨 불참"
                                     }
                                 """,
                             ),
@@ -422,8 +421,11 @@ interface AttendanceCommandApi {
 
 private const val ABSENCE_REASON_IMAGE_FLOW =
     "POST /v3/images/uploads → 업로드 → POST /v3/images/uploads/{uploadId}/complete 200 으로 받은 imageId 들을 " +
-        "imageIds 에 표시 순서로 담습니다(규칙은 imageIds 스키마). 내용과 첨부는 함께 저장됩니다."
+        "imageIds 에 표시 순서로 담습니다(규칙은 imageIds 스키마). 내용과 첨부는 함께 저장되며 증빙이 한 장 이상 남아야 합니다. " +
+        "검토 대기 사유서에 같은 내용·같은 첨부를 다시 보내면 아무것도 바꾸지 않고 200 을 돌려줍니다(알림·심사 버전 유지)."
 
 private const val ABSENCE_REASON_400_DESCRIPTION =
     "ATTENDANCE-400-02 사유 없음, ATTENDANCE-400-03 50자 초과, " +
-        "ATTENDANCE-400-04 없거나 본인 것이 아닌 이미지/잘못된 id, ATTENDANCE-400-05 이미지 중복"
+        "ATTENDANCE-400-04 없거나 본인 것이 아닌 이미지/잘못된 id, ATTENDANCE-400-05 같은 이미지 id 중복, " +
+        "ATTENDANCE-400-07 증빙 없음(새 사유서 imageIds 생략, [] 요청, 첨부 없는 사유서의 생략), " +
+        "ATTENDANCE-400-08 내용이 같은 이미지 중복"

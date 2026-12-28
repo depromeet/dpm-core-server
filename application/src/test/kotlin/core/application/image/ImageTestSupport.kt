@@ -115,10 +115,16 @@ class FakeImageUploadPersistencePort(
         uploadId: String,
         token: String,
         etag: String,
+        contentSha256: String,
         leaseUntil: Instant,
     ): Boolean =
         update(uploadId, { it.status == ImageUploadStatus.VERIFYING && it.leaseToken == token }) {
-            it.copyWith(status = ImageUploadStatus.COPYING, etag = etag, leaseUntil = leaseUntil)
+            it.copyWith(
+                status = ImageUploadStatus.COPYING,
+                etag = etag,
+                contentSha256 = contentSha256,
+                leaseUntil = leaseUntil,
+            )
         }
 
     override fun reject(
@@ -195,6 +201,7 @@ class FakeImageUploadPersistencePort(
                 size = image.size,
                 originalFileName = image.originalFileName,
                 createdAt = image.createdAt,
+                contentSha256 = image.contentSha256,
             )
         images.images[saved.id!!] = saved
         uploads[uploadId] =
@@ -248,6 +255,7 @@ fun ImageUpload.copyWith(
     leaseToken: String? = this.leaseToken,
     leaseUntil: Instant? = this.leaseUntil,
     etag: String? = this.etag,
+    contentSha256: String? = this.contentSha256,
     workRequestId: String? = this.workRequestId,
     imageId: ImageId? = this.imageId,
     failureCode: String? = this.failureCode,
@@ -266,6 +274,7 @@ fun ImageUpload.copyWith(
         leaseToken = leaseToken,
         leaseUntil = leaseUntil,
         etag = etag,
+        contentSha256 = contentSha256,
         workRequestId = workRequestId,
         imageId = imageId,
         failureCode = failureCode,
