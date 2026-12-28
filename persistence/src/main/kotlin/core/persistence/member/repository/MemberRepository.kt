@@ -673,6 +673,10 @@ class MemberRepository(
         // Badge memberships are reconciled after all business writes by MemberBadgeTransactionTracker.
         dsl.deleteFrom(SOCIAL_BADGES)
             .where(SOCIAL_BADGES.MEMBER_ID.eq(value)).execute()
+        dsl.deleteFrom(DSL.table("coffee_chat_available_times"))
+            .where(DSL.field("member_id", Long::class.java).eq(value)).execute()
+        dsl.deleteFrom(DSL.table("coffee_chat_settings"))
+            .where(DSL.field("member_id", Long::class.java).eq(value)).execute()
         dsl.deleteFrom(DSL.table("session_feedback_push_receipts"))
             .where(DSL.field("member_id", Long::class.java).eq(value)).execute()
 
