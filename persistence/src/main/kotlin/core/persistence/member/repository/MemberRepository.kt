@@ -31,6 +31,8 @@ import org.jooq.dsl.tables.references.ASSIGNMENTS
 import org.jooq.dsl.tables.references.ASSIGNMENT_SUBMISSIONS
 import org.jooq.dsl.tables.references.ATTENDANCES
 import org.jooq.dsl.tables.references.BILLS
+import org.jooq.dsl.tables.references.BUSINESS_CARDS
+import org.jooq.dsl.tables.references.BUSINESS_CARD_INTERESTS
 import org.jooq.dsl.tables.references.COHORTS
 import org.jooq.dsl.tables.references.GATHERINGS
 import org.jooq.dsl.tables.references.GATHERING_MEMBERS
@@ -673,6 +675,15 @@ class MemberRepository(
         // Badge memberships are reconciled after all business writes by MemberBadgeTransactionTracker.
         dsl.deleteFrom(SOCIAL_BADGES)
             .where(SOCIAL_BADGES.MEMBER_ID.eq(value)).execute()
+        dsl.deleteFrom(BUSINESS_CARD_INTERESTS)
+            .where(
+                BUSINESS_CARD_INTERESTS.BUSINESS_CARD_ID.`in`(
+                    DSL.select(BUSINESS_CARDS.BUSINESS_CARD_ID).from(BUSINESS_CARDS)
+                        .where(BUSINESS_CARDS.MEMBER_ID.eq(value)),
+                ),
+            ).execute()
+        dsl.deleteFrom(BUSINESS_CARDS)
+            .where(BUSINESS_CARDS.MEMBER_ID.eq(value)).execute()
         dsl.deleteFrom(DSL.table("session_feedback_push_receipts"))
             .where(DSL.field("member_id", Long::class.java).eq(value)).execute()
 
