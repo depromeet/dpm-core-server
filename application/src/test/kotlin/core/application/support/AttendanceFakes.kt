@@ -87,7 +87,8 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         memberId: Long,
     ): Attendance? =
         rows.values
-            .firstOrNull { it.sessionId == sessionId && it.memberId == memberId && it.deletedAt == null }
+            .filter { it.sessionId == sessionId && it.memberId == memberId && it.deletedAt == null }
+            .maxByOrNull { it.id }
             ?.toDomain()
 
     @Synchronized
@@ -131,6 +132,15 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         rows.values.filter { it.sessionId == sessionId && it.deletedAt == null }.map { it.toDomain() }
 
     @Synchronized
+    override fun findLatestStatuses(
+        sessionId: Long,
+        memberIds: Collection<Long>,
+    ): Map<Long, AttendanceStatus> =
+        memberIds
+            .mapNotNull { memberId -> findAttendanceBy(sessionId, memberId)?.let { memberId to it.status } }
+            .toMap()
+
+    @Synchronized
     override fun recordAttendanceIfAllowed(
         attendanceId: Long,
         status: AttendanceStatus,
@@ -159,13 +169,14 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         memberIds: List<Long>,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean,
     ): Int {
         val targets =
             rows.values.filter { it.sessionId == sessionId && it.memberId in memberIds && it.deletedAt == null }
         targets.forEach {
+            if (!keepLateParticipation) it.lateParticipatedAt = null
             it.status = status
             it.attendedAt = null
-            it.lateParticipatedAt = null
             it.updatedAt = updatedAt
             it.autoAbsentAt = null
         }

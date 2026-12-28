@@ -83,7 +83,17 @@ enum class NotificationMessageType(
     ABSENCE_REASON_APPROVED(
         title = "결석 사유서가 승인됐어요.",
         bodyTemplate = "{week}주차 세션의 출석이 인정결석으로 변경됐어요.",
-        description = "결석 사유서 승인 시 제출자 알림",
+        description = "결석 사유서 승인(출석 인정) 시 제출자 알림",
+    ),
+    ABSENCE_REASON_LATE_APPROVED(
+        title = "결석 사유서가 승인됐어요.",
+        bodyTemplate = "{week}주차 세션의 출석이 지각으로 인정됐어요.",
+        description = "결석 사유서 승인(지각 인정) 시 제출자 알림",
+    ),
+    ABSENCE_REASON_LIMIT_EXCEEDED(
+        title = "결석 사유서가 확인됐어요.",
+        bodyTemplate = "지각 인정 횟수를 모두 사용해 {week}주차 세션은 결석으로 처리됐어요.",
+        description = "결석 사유서 승인(지각 인정 한도 초과로 결석) 시 제출자 알림",
     ),
     ABSENCE_REASON_REJECTED(
         title = "결석 사유서가 반려됐어요.",

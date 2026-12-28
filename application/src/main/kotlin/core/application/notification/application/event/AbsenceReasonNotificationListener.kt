@@ -1,6 +1,7 @@
 package core.application.notification.application.event
 
 import core.application.notification.application.service.AbsenceReasonPushService
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.member.port.outbound.MemberRolePersistencePort
 import core.domain.notification.enums.NotificationMessageType
 import core.domain.notification.event.AbsenceReasonReviewedEvent
@@ -30,10 +31,12 @@ class AbsenceReasonNotificationListener(
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     fun onReviewed(event: AbsenceReasonReviewedEvent) {
         val type =
-            if (event.approved) {
-                NotificationMessageType.ABSENCE_REASON_APPROVED
-            } else {
-                NotificationMessageType.ABSENCE_REASON_REJECTED
+            when (event.outcome) {
+                AbsenceReasonReviewOutcome.EXCUSED -> NotificationMessageType.ABSENCE_REASON_APPROVED
+                AbsenceReasonReviewOutcome.LATE_ALLOWANCE -> NotificationMessageType.ABSENCE_REASON_LATE_APPROVED
+                AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT ->
+                    NotificationMessageType.ABSENCE_REASON_LIMIT_EXCEEDED
+                null -> NotificationMessageType.ABSENCE_REASON_REJECTED
             }
         pushes.send(
             recipients = listOf(event.memberId),

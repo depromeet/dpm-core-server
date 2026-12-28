@@ -60,13 +60,34 @@ class AttendanceRepository(
         memberId: Long,
     ): Attendance? =
         attendanceJpaRepository
-            .findBySessionIdAndMemberIdAndDeletedAtIsNull(
+            .findFirstBySessionIdAndMemberIdAndDeletedAtIsNullOrderByIdDesc(
                 sessionId,
                 memberId,
             )?.toDomain()
 
     override fun findAllBySessionId(sessionId: Long): List<Attendance> =
         attendanceJpaRepository.findAllBySessionIdAndDeletedAtIsNull(sessionId).map { it.toDomain() }
+
+    override fun findLatestStatuses(
+        sessionId: Long,
+        memberIds: Collection<Long>,
+    ): Map<Long, AttendanceStatus> {
+        if (memberIds.isEmpty()) return emptyMap()
+        return dsl
+            .select(ATTENDANCES.MEMBER_ID, ATTENDANCES.STATUS)
+            .from(ATTENDANCES)
+            .where(
+                ATTENDANCES.SESSION_ID.eq(sessionId),
+                ATTENDANCES.MEMBER_ID.`in`(memberIds),
+                isLatestLiveAttendance(),
+            ).fetch()
+            .mapNotNull { row ->
+                val memberId = row[ATTENDANCES.MEMBER_ID] ?: return@mapNotNull null
+                AttendanceStatus.entries
+                    .firstOrNull { it.name == row[ATTENDANCES.STATUS] }
+                    ?.let { memberId to it }
+            }.toMap()
+    }
 
     /** 대상은 [sessionRosterConditions] 로 고르고 팀과 결석 사유서는 스칼라 서브쿼리로 붙여 행이 늘지 않는다. */
     override fun findSessionRoster(
@@ -502,11 +523,18 @@ class AttendanceRepository(
         memberIds: List<Long>,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean,
     ): Int {
         if (memberIds.isEmpty()) return 0
         // 단일 UPDATE 라 행 잠금은 (session_id, member_id) 인덱스 순서로 잡힌다. 자동 결석 UPDATE 와 같은 순서다.
         val sortedMemberIds = memberIds.distinct().sorted()
-        return attendanceJpaRepository.updateStatusByAdmin(sessionId, sortedMemberIds, status.name, updatedAt)
+        return attendanceJpaRepository.updateStatusByAdmin(
+            sessionId,
+            sortedMemberIds,
+            status.name,
+            updatedAt,
+            keepLateParticipation,
+        )
     }
 
     override fun countActiveAttendances(

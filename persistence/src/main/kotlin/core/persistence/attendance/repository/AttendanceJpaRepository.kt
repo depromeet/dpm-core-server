@@ -9,7 +9,8 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
 interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
-    fun findBySessionIdAndMemberIdAndDeletedAtIsNull(
+    /** 살아 있는 기록이 둘 이상이면 명단·집계와 같이 가장 최근 기록(attendance_id 최대)을 고른다. */
+    fun findFirstBySessionIdAndMemberIdAndDeletedAtIsNullOrderByIdDesc(
         sessionId: Long,
         memberId: Long,
     ): AttendanceEntity?
@@ -36,12 +37,16 @@ interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
         @Param("lateParticipatedAt") lateParticipatedAt: Instant?,
     ): Int
 
-    /** 운영진 변경. 운영진이 정한 상태라 출석 인증 시각과 자동 결석 표지를 지운다. */
+    /**
+     * 운영진 변경. 운영진이 정한 상태라 출석 인증 시각과 자동 결석 표지를 지운다.
+     * 마감 뒤 참여 기록은 [keepLateParticipation] 일 때만 남긴다.
+     */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
         "update AttendanceEntity a " +
-            "set a.status = :status, a.attendedAt = null, a.lateParticipatedAt = null, " +
+            "set a.status = :status, a.attendedAt = null, " +
+            "a.lateParticipatedAt = case when :keepLateParticipation = true then a.lateParticipatedAt else null end, " +
             "a.updatedAt = :updatedAt, a.autoAbsentAt = null " +
             "where a.sessionId = :sessionId " +
             "and a.memberId in :memberIds " +
@@ -52,6 +57,7 @@ interface AttendanceJpaRepository : JpaRepository<AttendanceEntity, Long> {
         @Param("memberIds") memberIds: Collection<Long>,
         @Param("status") status: String,
         @Param("updatedAt") updatedAt: Instant?,
+        @Param("keepLateParticipation") keepLateParticipation: Boolean,
     ): Int
 
     @Query(

@@ -13,6 +13,7 @@ import core.persistence.absencereason.repository.AbsenceReasonRepository
 import core.persistence.attendance.repository.AttendanceRepository
 import core.persistence.cohort.repository.CohortRepository
 import core.persistence.image.repository.ImageRepository
+import core.persistence.member.repository.MemberRepository
 import core.persistence.member.repository.role.MemberRoleRepository
 import core.persistence.notification.repository.NotificationRepository
 import core.persistence.session.repository.SessionRepository
@@ -31,6 +32,7 @@ import java.time.Instant
 @EnableJpaRepositories(basePackages = ["core.persistence"])
 @Import(
     MemberRoleRepository::class,
+    MemberRepository::class,
     NotificationRepository::class,
     CommittedAbsenceReasonEvents::class,
     JooqDslConfig::class,

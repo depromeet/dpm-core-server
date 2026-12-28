@@ -1,7 +1,9 @@
 package core.entity.absencereason
 
 import core.domain.absencereason.aggregate.AbsenceReason
+import core.domain.absencereason.enums.AbsenceReasonReviewOutcome
 import core.domain.absencereason.enums.AbsenceReasonStatus
+import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.vo.AbsenceReasonId
 import core.domain.member.vo.MemberId
 import core.domain.session.vo.SessionId
@@ -10,11 +12,15 @@ import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
+import jakarta.persistence.Index
 import jakarta.persistence.Table
 import java.time.Instant
 
 @Entity
-@Table(name = "absence_reasons")
+@Table(
+    name = "absence_reasons",
+    indexes = [Index(name = "idx_absence_reasons_member_status", columnList = "member_id, status")],
+)
 class AbsenceReasonEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -32,9 +38,20 @@ class AbsenceReasonEntity(
     val createdAt: Instant? = null,
     @Column(name = "updated_at", nullable = true)
     val updatedAt: Instant? = null,
+    @Column(name = "reason_type", length = 50)
+    val reasonType: String? = null,
+    @Column(name = "review_outcome", length = 50)
+    val reviewOutcome: String? = null,
+    @Column(name = "approved_at")
+    val approvedAt: Instant? = null,
 ) {
-    fun toDomain(): AbsenceReason =
-        AbsenceReason(
+    /**
+     * 승인 결과·승인 시각은 승인 상태에서만 의미가 있다. 앱 롤백 기간에 구버전 앱이 상태만 바꾼(반려·재제출) 행에
+     * 남은 값은 읽지 않는다.
+     */
+    fun toDomain(): AbsenceReason {
+        val approved = this.status == AbsenceReasonStatus.APPROVED.name
+        return AbsenceReason(
             id = AbsenceReasonId(this.id),
             sessionId = SessionId(this.sessionId),
             memberId = MemberId(this.memberId),
@@ -42,7 +59,11 @@ class AbsenceReasonEntity(
             status = AbsenceReasonStatus.valueOf(this.status),
             createdAt = this.createdAt,
             updatedAt = this.updatedAt,
+            reasonType = this.reasonType?.let(AbsenceReasonType::valueOf),
+            reviewOutcome = this.reviewOutcome?.takeIf { approved }?.let(AbsenceReasonReviewOutcome::valueOf),
+            approvedAt = this.approvedAt?.takeIf { approved },
         )
+    }
 
     companion object {
         fun from(domainModel: AbsenceReason): AbsenceReasonEntity =
@@ -54,6 +75,9 @@ class AbsenceReasonEntity(
                 status = domainModel.status.name,
                 createdAt = domainModel.createdAt,
                 updatedAt = domainModel.updatedAt,
+                reasonType = domainModel.reasonType?.name,
+                reviewOutcome = domainModel.reviewOutcome?.name,
+                approvedAt = domainModel.approvedAt,
             )
     }
 }

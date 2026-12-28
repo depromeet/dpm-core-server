@@ -150,19 +150,26 @@ class AttendanceCommandService(
         )
     }
 
-    /** 세션 쓰기 잠금 아래에서 검사한다. 대상에 승인된 사유서가 있으면 인정결석 외 상태로의 수정 요청 전체를 거절한다. */
+    /**
+     * 세션 쓰기 잠금 아래에서 검사한다. 대상 중 승인된 사유서가 반영한 출석과 다른 상태로 바꾸는 요청이 있으면 전체를 거절한다.
+     * 승인 결과가 없는 규정 도입 전 승인은 인정결석으로 본다. 정정은 사유서 심사에서 출석과 함께 한다.
+     */
     private fun ensureCompatibleWithApprovedReason(
         sessionId: SessionId,
         memberIds: List<Long>,
         status: AttendanceStatus,
     ) {
-        if (status == AttendanceStatus.EXCUSED_ABSENT) return
-        if (absenceReasonPersistencePort.existsApproved(sessionId.value, memberIds)) {
-            throw BusinessException(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT)
-        }
+        val conflicts =
+            absenceReasonPersistencePort.findApproved(sessionId.value, memberIds).any { reason ->
+                (reason.reviewOutcome?.attendanceStatus ?: AttendanceStatus.EXCUSED_ABSENT) != status
+            }
+        if (conflicts) throw BusinessException(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT)
     }
 
-    /** 심사 서비스가 세션 쓰기 잠금을 잡은 상태에서 사유서와 함께 변경한다. */
+    /**
+     * 심사 서비스가 세션 쓰기 잠금을 잡은 상태에서 사유서와 함께 변경한다.
+     * 마감 뒤 참여 기록은 인증을 다시 열 때만 지운다. 결석으로 승인하거나 승인을 취소해도 세션 피드백을 계속 쓸 수 있게 한다.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     fun updateAttendanceAfterReview(
         session: Session,
@@ -174,7 +181,13 @@ class AttendanceCommandService(
         if (reopen && !session.canReopenAttendanceAt(now)) {
             throw BusinessException(AttendanceExceptionCode.ATTENDANCE_REOPEN_CLOSED)
         }
-        setAttendanceStatus(requireNotNull(session.id), memberId, status, now.takeUnless { reopen })
+        setAttendanceStatus(
+            requireNotNull(session.id),
+            memberId,
+            status,
+            now.takeUnless { reopen },
+            keepLateParticipation = !reopen,
+        )
     }
 
     /** 기존 출석 행을 갱신한다. [updatedAt]이 null이면 수동 확정을 풀어 코드 인증을 다시 허용한다. */
@@ -183,6 +196,7 @@ class AttendanceCommandService(
         memberId: MemberId,
         status: AttendanceStatus,
         updatedAt: Instant?,
+        keepLateParticipation: Boolean = false,
     ) {
         val updated =
             attendancePersistencePort.updateStatusByAdmin(
@@ -190,6 +204,7 @@ class AttendanceCommandService(
                 memberIds = listOf(memberId.value),
                 status = status,
                 updatedAt = updatedAt,
+                keepLateParticipation = keepLateParticipation,
             )
         if (updated == 0) throw AttendanceNotFoundException()
     }
