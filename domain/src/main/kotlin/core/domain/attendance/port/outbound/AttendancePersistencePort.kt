@@ -69,6 +69,15 @@ interface AttendancePersistencePort {
 
     fun findAllBySessionId(sessionId: Long): List<Attendance>
 
+    /**
+     * [memberIds] 의 회원별 가장 최근 출석 상태(살아 있는 기록 중 attendance_id 최대).
+     * 기록이 없거나 지금 쓰지 않는 상태 값(예전 조퇴 등)이 남은 회원은 결과에 없다.
+     */
+    fun findLatestStatuses(
+        sessionId: Long,
+        memberIds: Collection<Long>,
+    ): Map<Long, AttendanceStatus>
+
     // 아래 쓰기는 모두 조건부 단일 UPDATE 라 다른 쓰기의 결과를 덮어쓰지 않는다. 호출 측은 세션 행 잠금을 먼저 잡는다.
 
     /**

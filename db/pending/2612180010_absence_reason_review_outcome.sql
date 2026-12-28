@@ -16,9 +16,10 @@
 --       - 롤백 기간에 구버전 앱으로 승인한 건은 구 규정(인정결석)으로 처리된다. 처음 승인한 건은 review_outcome 이 NULL
 --         (규정 도입 전 승인과 같은 취급)이고, 새 앱 승인 뒤 구버전 앱에서 반려·재승인한 건은 예전 review_outcome·approved_at 이
 --         남아 새 규정 승인처럼 보일 수 있다. 재배포 전 ROLLBACK CHECK [4] 로 롤백 기간의 승인을 모두 찾아 운영진이 확인한다.
---         새 규정을 적용할 건은 모두 출석을 결석으로 두고 반려한 뒤 다시 승인한다(출석·지각으로 두면 지각 인정 승인이 막힌다).
---         재심사만 하면 NULL 인 건은 바뀌지 않고,
---         값이 남은 건은 롤백 전 approved_at 이 유지돼 승인 순서가 틀어진다.
+--         불참한 회원은 결석으로 반려(finalAttendanceStatus=ABSENT)한 뒤 다시 승인해 새 규정을 적용한다.
+--         실제로 참여한 회원은 그 출석 상태로 반려하고 다시 승인하지 않는다(다시 승인하면 결과가 나빠진다). 구버전 앱은 승인할 때
+--         기존 출석을 인정결석으로 덮어쓰므로 참여 여부는 운영진이 따로 확인한다.
+--         재심사만 하면 NULL 인 건은 바뀌지 않고, 값이 남은 건은 롤백 전 approved_at 이 유지돼 승인 순서가 틀어진다.
 --       - 구버전 앱은 반려·재제출 때 review_outcome·approved_at 을 지우지 않는다. 새 앱은 승인 상태가 아닌 행의 두 값을
 --         읽지 않으므로 동작에는 영향이 없고, ROLLBACK CHECK [3] 으로 건수만 확인한다.
 --       - 새 앱이 지각 인정(LATE_ALLOWANCE)으로 승인한 건을 구버전 앱에서 반려 후 재승인하거나 인정결석으로 바꾸면
@@ -158,7 +159,7 @@ FROM absence_reasons;
 -- [3] 승인 상태가 아닌데 승인 결과가 남은 건(구버전 앱의 반려·재제출). 새 앱은 읽지 않으므로 정정 불필요, 건수만 확인한다.
 -- SELECT COUNT(*) FROM absence_reasons WHERE status <> 'APPROVED' AND (review_outcome IS NOT NULL OR approved_at IS NOT NULL);
 --
--- [4] 롤백 기간에 구버전 앱으로 승인된 건(구 규정 적용). 새 규정을 적용할 건은 출석을 결석으로 두고 반려한 뒤 다시 승인한다
+-- [4] 롤백 기간에 구버전 앱으로 승인된 건(구 규정 적용). 불참한 회원은 결석으로 반려한 뒤 다시 승인하고, 참여한 회원은 그 출석 상태로 반려만 한다
 --     (review_outcome·approved_at 이 남은 건도 같다. 재심사만 하면 롤백 전 승인 시각이 유지된다).
 -- SELECT r.absence_reason_id, r.session_id, r.member_id, r.contents, r.review_outcome, r.approved_at, r.updated_at
 -- FROM absence_reasons r

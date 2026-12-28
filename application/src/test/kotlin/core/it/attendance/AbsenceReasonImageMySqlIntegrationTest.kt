@@ -764,6 +764,26 @@ class AbsenceReasonImageMySqlIntegrationTest {
     }
 
     @Test
+    fun `지금 쓰지 않는 출석 상태가 남은 세션도 사유서 목록을 조회할 수 있다`() {
+        val submitter = newRealMember()
+        val submitterWithOldStatus = newRealMember()
+        val other = newRealMember()
+        val session = cohortSessions(1).single()
+        listOf(submitter, submitterWithOldStatus, other).forEach { absent(session, it) }
+        listOf(submitter, submitterWithOldStatus).forEach { submitWithEvidence(session, it, BUSINESS_TRIP) }
+        jdbcTemplate.update(
+            "update attendances set status = 'REMOVED_STATUS' where session_id = ? and member_id in (?, ?)",
+            session.id!!.value,
+            submitterWithOldStatus.value,
+            other.value,
+        )
+
+        assertThat(queryService.getSessionAbsenceReasons(session.id!!).reasons.map { it.memberId })
+            .containsExactlyInAnyOrder(submitter.value, submitterWithOldStatus.value)
+        assertThat(item(session, submitter).approvalPreview.single().attendanceStatus).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
     fun `지각 인정 승인과 출석 기록이 동시에 와도 하나만 반영된다`() {
         repeat(3) {
             val member = newRealMember()
@@ -984,8 +1004,14 @@ class AbsenceReasonImageMySqlIntegrationTest {
         assertThat(item(w1, member).reviewOutcome).isNull()
         assertThat(item(w1, member).approvalPreview).isEmpty()
         assertThat(item(w1, member).lateAllowance).isEqualTo(LateAllowanceUsage(0, 2))
+        // 유형을 모르는 자유 입력이어도 승인할 수 있는 유형이 없으면 고르라고 하지 않는다.
+        val freeText = newRealMember()
+        record(w1, freeText, AttendanceStatus.EXCUSED_ABSENT)
+        insertLegacyReason(w1, freeText, "예전 자유 사유", "APPROVED")
+        assertThat(item(w1, freeText).approvalPreview).isEmpty()
+        assertThat(item(w1, freeText).requiresReasonType).isFalse()
 
-        // 새 규정을 적용하려면 반려로 정정한 뒤 다시 승인한다.
+        // 불참한 회원에게 새 규정을 적용하려면 출석을 결석으로 지정해 반려한 뒤 다시 승인한다.
         commandService.reviewAbsenceReason(
             AbsenceReasonReviewCommand(w1.id!!, member, false, reviewVersion(w1, member), finalAttendanceStatus = AttendanceStatus.ABSENT),
         )

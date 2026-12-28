@@ -132,6 +132,15 @@ class FakeAttendancePersistencePort : AttendancePersistencePort {
         rows.values.filter { it.sessionId == sessionId && it.deletedAt == null }.map { it.toDomain() }
 
     @Synchronized
+    override fun findLatestStatuses(
+        sessionId: Long,
+        memberIds: Collection<Long>,
+    ): Map<Long, AttendanceStatus> =
+        memberIds
+            .mapNotNull { memberId -> findAttendanceBy(sessionId, memberId)?.let { memberId to it.status } }
+            .toMap()
+
+    @Synchronized
     override fun recordAttendanceIfAllowed(
         attendanceId: Long,
         status: AttendanceStatus,

@@ -89,7 +89,11 @@ class AbsenceReasonQueryService(
                 }
                 .orEmpty()
         val limit = AbsenceReasonType.LATE_ALLOWANCE_LIMIT
-        val attendances = attendancePersistencePort.findAllBySessionId(sessionId.value).latestByMember()
+        val attendances =
+            attendancePersistencePort.findLatestStatuses(
+                sessionId.value,
+                reasons.map { it.memberId.value },
+            )
 
         val items =
             reasons
@@ -102,7 +106,20 @@ class AbsenceReasonQueryService(
                     // 선택지와 같은 내용이면 유형이 고정되고, 자유 입력은 운영진이 정한 유형이 있어도 다시 고를 수 있다.
                     val labelType = AbsenceReasonType.fromLabel(reason.contents)
                     val types = labelType?.let(::listOf) ?: AbsenceReasonType.entries
-                    val currentAttendance = attendances[reason.memberId]?.status
+                    val currentAttendance = attendances[reason.memberId.value]
+                    // 규정 도입 전 승인은 재승인해도 바뀌지 않고, 삭제된 세션(기수를 찾지 못함)은 심사할 수 없어 미리보기를 주지 않는다.
+                    val approvalPreview =
+                        if (cohortId == null ||
+                            (reason.status == AbsenceReasonStatus.APPROVED && reason.reviewOutcome == null)
+                        ) {
+                            emptyList()
+                        } else {
+                            // 승인할 수 없는 유형은 미리보기에서 뺀다.
+                            types.filter { reason.canApproveAs(it, currentAttendance) }.map { type ->
+                                val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
+                                ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
+                            }
+                        }
                     SessionAbsenceReasonItem(
                         memberId = reason.memberId.value,
                         memberName = memberNames[reason.memberId] ?: "",
@@ -117,22 +134,11 @@ class AbsenceReasonQueryService(
                         reviewOutcome = reason.reviewOutcome,
                         approvedAt = instantToLocalDateTime(reason.approvedAt),
                         lateAllowance = LateAllowanceUsage(used = used, limit = limit),
-                        // 규정 도입 전 승인은 재승인해도 바뀌지 않고, 삭제된 세션(기수를 찾지 못함)은 심사할 수 없어 미리보기를 주지 않는다.
-                        approvalPreview =
-                            if (cohortId == null ||
-                                (reason.status == AbsenceReasonStatus.APPROVED && reason.reviewOutcome == null)
-                            ) {
-                                emptyList()
-                            } else {
-                                // 승인할 수 없는 유형은 미리보기에서 뺀다.
-                                types.filter { reason.canApproveAs(it, currentAttendance) }.map { type ->
-                                    val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
-                                    ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
-                                }
-                            },
+                        approvalPreview = approvalPreview,
                         // 전에 정한 유형으로 승인할 수 없게 됐으면(출석 기록) 다시 골라야 한다.
                         requiresReasonType =
                             labelType == null &&
+                                approvalPreview.isNotEmpty() &&
                                 reason.reasonType?.let { reason.canApproveAs(it, currentAttendance) } != true,
                         reReviewAvailable =
                             cohortId != null &&

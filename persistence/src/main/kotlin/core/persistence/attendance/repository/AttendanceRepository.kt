@@ -68,6 +68,27 @@ class AttendanceRepository(
     override fun findAllBySessionId(sessionId: Long): List<Attendance> =
         attendanceJpaRepository.findAllBySessionIdAndDeletedAtIsNull(sessionId).map { it.toDomain() }
 
+    override fun findLatestStatuses(
+        sessionId: Long,
+        memberIds: Collection<Long>,
+    ): Map<Long, AttendanceStatus> {
+        if (memberIds.isEmpty()) return emptyMap()
+        return dsl
+            .select(ATTENDANCES.MEMBER_ID, ATTENDANCES.STATUS)
+            .from(ATTENDANCES)
+            .where(
+                ATTENDANCES.SESSION_ID.eq(sessionId),
+                ATTENDANCES.MEMBER_ID.`in`(memberIds),
+                isLatestLiveAttendance(),
+            ).fetch()
+            .mapNotNull { row ->
+                val memberId = row[ATTENDANCES.MEMBER_ID] ?: return@mapNotNull null
+                AttendanceStatus.entries
+                    .firstOrNull { it.name == row[ATTENDANCES.STATUS] }
+                    ?.let { memberId to it }
+            }.toMap()
+    }
+
     /** 대상은 [sessionRosterConditions] 로 고르고 팀과 결석 사유서는 스칼라 서브쿼리로 붙여 행이 늘지 않는다. */
     override fun findSessionRoster(
         sessionId: Long,

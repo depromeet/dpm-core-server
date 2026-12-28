@@ -222,7 +222,7 @@ class AbsenceReasonCommandService(
             throw BusinessException(AttendanceExceptionCode.INVALID_ABSENCE_REASON_CORRECTION)
         }
         val wasApproved = absenceReason.status == AbsenceReasonStatus.APPROVED
-        // 규정 도입 전 승인(승인 결과 없음)은 재승인으로 바꾸지 않는다. 새 규정을 적용하려면 반려로 정정한 뒤 다시 승인한다.
+        // 규정 도입 전 승인(승인 결과 없음)은 재승인으로 바꾸지 않는다. 불참한 회원에게 새 규정을 적용하려면 출석을 결석으로 지정해 반려한 뒤 다시 승인한다.
         val legacyApproval = wasApproved && absenceReason.reviewOutcome == null
         if (wasApproved && (command.expectedReviewVersion == null || !command.allowReReview || legacyApproval)) {
             return result(
