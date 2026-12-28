@@ -35,7 +35,7 @@ data class AbsenceReasonReviewV3Request(
     @field:Schema(
         description =
             "승인할 때 사유 유형. 내용이 정해진 선택지와 같으면 생략하고(다르면 ATTENDANCE-400-11), " +
-                "유형을 알 수 없는 자유 입력 사유서를 승인할 때만 운영진이 고른 유형을 넣는다(없으면 ATTENDANCE-400-10)",
+                "자유 입력 사유서는 운영진이 고른 유형을 넣는다. 생략하면 전에 정한 유형을 쓰고, 그것도 없으면 ATTENDANCE-400-10",
     )
     val reasonType: AbsenceReasonType? = null,
     @field:Schema(

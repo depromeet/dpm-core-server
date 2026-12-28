@@ -50,6 +50,11 @@ enum class AttendanceExceptionCode(
         "ATTENDANCE-409-07",
         "다른 주차 심사로 예상 출석 결과가 바뀌었어요. 사유서를 다시 조회해 결과를 확인해주세요",
     ),
+    LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE(
+        HttpStatus.CONFLICT,
+        "ATTENDANCE-409-09",
+        "이미 출석이나 지각으로 기록된 세션은 지각 인정 사유로 승인할 수 없어요. 반려하거나, 출석 기록이 잘못됐다면 먼저 정정해주세요",
+    ),
     ABSENCE_REASON_NOT_FOUND(HttpStatus.NOT_FOUND, "ATTENDANCE-404-02", "결석 사유서를 찾을 수 없습니다"),
     ORGANIZER_CANNOT_RECORD_ATTENDANCE(
         HttpStatus.FORBIDDEN,

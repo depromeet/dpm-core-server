@@ -58,6 +58,38 @@ class AbsenceReasonTypeRuleTest {
         assertThat(outcome.attendanceStatus).isEqualTo(attendance)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        "BUSINESS_TRIP, PRESENT, false",
+        "CODING_TEST_JOB, PRESENT, false",
+        "BUSINESS_TRIP, LATE, false",
+        "FAMILY_WEDDING, PRESENT, true",
+        "FAMILY_FUNERAL, LATE, true",
+        "BUSINESS_TRIP, ABSENT, true",
+        "BUSINESS_TRIP, EXCUSED_ABSENT, true",
+        "BUSINESS_TRIP, PENDING, true",
+        "BUSINESS_TRIP, , true",
+    )
+    fun `이미 참여한 세션은 지각 인정 유형으로만 승인할 수 없다`(
+        type: AbsenceReasonType,
+        current: AttendanceStatus?,
+        approvable: Boolean,
+    ) {
+        val reason = reason(type.label)
+        assertThat(reason.canApproveAs(type, current)).isEqualTo(approvable)
+
+        // 한도 초과 결석은 지각 인정을 쓴 승인이 아니므로 똑같이 막는다.
+        reason.approve(type, AbsenceReasonReviewOutcome.LIMIT_EXCEEDED_ABSENT, Instant.EPOCH)
+        assertThat(reason.canApproveAs(type, current)).isEqualTo(approvable)
+    }
+
+    @Test
+    fun `이미 지각 인정으로 승인된 사유서는 지각인 채로 다시 심사할 수 있다`() {
+        val reason = reason("회사 출장·워크숍")
+        reason.approve(AbsenceReasonType.BUSINESS_TRIP, AbsenceReasonReviewOutcome.LATE_ALLOWANCE, Instant.EPOCH)
+        assertThat(reason.canApproveAs(AbsenceReasonType.BUSINESS_TRIP, AttendanceStatus.LATE)).isTrue()
+    }
+
     @Test
     fun `재심사해도 처음 승인 시각을 유지하고 반려·재제출하면 결과와 승인 시각을 지운다`() {
         val reason = reason("회사 출장·워크숍")

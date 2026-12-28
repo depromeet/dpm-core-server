@@ -13,6 +13,7 @@ import core.domain.absencereason.enums.AbsenceReasonStatus
 import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.port.outbound.AbsenceReasonImagePersistencePort
 import core.domain.absencereason.port.outbound.AbsenceReasonPersistencePort
+import core.domain.attendance.port.outbound.AttendancePersistencePort
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.port.inbound.MemberQueryUseCase
@@ -30,6 +31,7 @@ class AbsenceReasonQueryService(
     private val imagePersistencePort: ImagePersistencePort,
     private val memberQueryUseCase: MemberQueryUseCase,
     private val sessionPersistencePort: SessionPersistencePort,
+    private val attendancePersistencePort: AttendancePersistencePort,
 ) {
     /**
      * 로그인한 디퍼가 해당 세션에 제출한 결석 사유서를 조회한다. 제출 이력이 없으면 null 을 반환한다.
@@ -87,6 +89,7 @@ class AbsenceReasonQueryService(
                 }
                 .orEmpty()
         val limit = AbsenceReasonType.LATE_ALLOWANCE_LIMIT
+        val attendances = attendancePersistencePort.findAllBySessionId(sessionId.value).latestByMember()
 
         val items =
             reasons
@@ -97,7 +100,9 @@ class AbsenceReasonQueryService(
                     // 다시 승인할 때는 이 사유서 자신의 사용분을 빼고 계산한다.
                     val usedByOthers = used - if (reason.usesLateAllowance) 1 else 0
                     // 선택지와 같은 내용이면 유형이 고정되고, 자유 입력은 운영진이 정한 유형이 있어도 다시 고를 수 있다.
-                    val types = AbsenceReasonType.fromLabel(reason.contents)?.let(::listOf) ?: AbsenceReasonType.entries
+                    val labelType = AbsenceReasonType.fromLabel(reason.contents)
+                    val types = labelType?.let(::listOf) ?: AbsenceReasonType.entries
+                    val currentAttendance = attendances[reason.memberId]?.status
                     SessionAbsenceReasonItem(
                         memberId = reason.memberId.value,
                         memberName = memberNames[reason.memberId] ?: "",
@@ -119,12 +124,16 @@ class AbsenceReasonQueryService(
                             ) {
                                 emptyList()
                             } else {
-                                types.map { type ->
+                                // 승인할 수 없는 유형은 미리보기에서 뺀다.
+                                types.filter { reason.canApproveAs(it, currentAttendance) }.map { type ->
                                     val outcome = AbsenceReasonReviewOutcome.of(type, usedByOthers)
                                     ApprovalPreview(type, type.label, outcome, outcome.attendanceStatus)
                                 }
                             },
-                        requiresReasonType = reason.effectiveReasonType == null,
+                        // 전에 정한 유형으로 승인할 수 없게 됐으면(출석 기록) 다시 골라야 한다.
+                        requiresReasonType =
+                            labelType == null &&
+                                reason.reasonType?.let { reason.canApproveAs(it, currentAttendance) } != true,
                         reReviewAvailable =
                             cohortId != null &&
                                 reason.status == AbsenceReasonStatus.APPROVED &&

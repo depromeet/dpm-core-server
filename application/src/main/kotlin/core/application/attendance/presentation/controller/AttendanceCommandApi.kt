@@ -368,9 +368,11 @@ interface AttendanceCommandApi {
                 "최초 반려 시 기존 출석 상태를 유지합니다. " +
                 "최초 심사와 정정 모두 사유서 조회 응답의 reviewVersion을 expectedReviewVersion에 넣으세요(필수). " +
                 "승인된 사유서에 버전과 함께 승인을 다시 요청하면 결과를 다시 계산하고, 같으면 아무것도 바꾸지 않습니다(changed=false). " +
-                "규정 도입 전에 승인된 사유서(reviewOutcome 없음)는 다시 승인해도 바꾸지 않으며, 새 규정을 적용하려면 반려로 정정한 뒤 승인합니다. " +
+                "규정 도입 전에 승인된 사유서(reviewOutcome 없음)는 다시 승인해도 바꾸지 않으며, 새 규정을 적용하려면 출석을 ABSENT 로 두고 반려한 뒤 승인합니다. " +
                 "expectedAttendanceStatus 는 선택 값이지만 화면에 보여준 결과(approvalPreview)를 넣어 보내야 " +
                 "다른 운영진의 같은 회원 다른 주차 심사로 결과가 바뀐 경우를 막습니다(ATTENDANCE-409-07). " +
+                "이미 참여한 기록(PRESENT, LATE)이 있는 세션은 코딩 테스트·취업 활동과 회사 출장·워크숍으로 승인할 수 없습니다" +
+                "(ATTENDANCE-409-09). 반려하거나, 출석 기록이 잘못됐으면 먼저 정정하세요. 출석 인정 유형은 승인할 수 있습니다. " +
                 "지각 인정 승인을 반려로 정정해 한도가 비면 응답 reReviewCandidates 에 한도 초과 결석 사유서를 승인 순서로 돌려줍니다. " +
                 "후보는 자동으로 바뀌지 않으며, 후보의 sessionId·memberId 경로에 후보 reviewVersion 으로 승인을 다시 요청할 때만 바뀝니다. " +
                 "승인에서 반려로 정정할 때는 finalAttendanceStatus를 지정합니다. " +
@@ -469,7 +471,8 @@ interface AttendanceCommandApi {
                 responseCode = "409",
                 description =
                     "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
-                        "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜",
+                        "ATTENDANCE-409-07 다른 주차 심사로 예상 출석 결과(expectedAttendanceStatus)가 바뀜, " +
+                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -511,7 +514,8 @@ interface AttendanceCommandApi {
                 responseCode = "409",
                 description =
                     "ATTENDANCE-409-03 버전 없이 반려된 사유서 승인 또는 승인된 사유서 반려, " +
-                        "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가",
+                        "ATTENDANCE-409-05 확인한 뒤 바뀐 사유서(reviewVersion 불일치), ATTENDANCE-409-06 재인증 불가, " +
+                        "ATTENDANCE-409-09 이미 참여한 기록이 있는 세션을 지각 인정 유형으로 승인",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

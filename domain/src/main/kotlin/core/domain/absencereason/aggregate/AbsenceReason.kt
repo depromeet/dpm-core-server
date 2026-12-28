@@ -5,6 +5,7 @@ import core.domain.absencereason.enums.AbsenceReasonStatus
 import core.domain.absencereason.enums.AbsenceReasonType
 import core.domain.absencereason.port.inbound.command.AbsenceReportCreateCommand
 import core.domain.absencereason.vo.AbsenceReasonId
+import core.domain.attendance.enums.AttendanceStatus
 import core.domain.member.vo.MemberId
 import core.domain.session.vo.SessionId
 import java.time.Instant
@@ -62,6 +63,18 @@ class AbsenceReason(
     /** 지각 인정 한도를 실제로 사용한 승인인지 */
     val usesLateAllowance: Boolean
         get() = status == AbsenceReasonStatus.APPROVED && reviewOutcome == AbsenceReasonReviewOutcome.LATE_ALLOWANCE
+
+    /**
+     * 출석이 [current]인 세션을 [type] 유형으로 승인할 수 있는지. 이미 참여한 기록을 지각 인정으로 승인하면
+     * 출석 결과가 나빠지거나 지각 인정 한도만 쓰므로 막는다. 이미 지각 인정으로 승인된 사유서는 다시 심사할 수 있다.
+     */
+    fun canApproveAs(
+        type: AbsenceReasonType,
+        current: AttendanceStatus?,
+    ): Boolean =
+        type.category != AbsenceReasonType.Category.LATE_ALLOWANCE ||
+            usesLateAllowance ||
+            current?.participated != true
 
     /** 조회 시점 이후 다시 승인·반려·재제출된 사유서에는 예전 요청을 적용하지 않는다. */
     val reviewVersion: String

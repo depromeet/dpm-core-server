@@ -660,6 +660,143 @@ class AbsenceReasonImageMySqlIntegrationTest {
     }
 
     @Test
+    fun `출석이나 지각이 기록된 세션은 지각 인정 유형으로 승인할 수 없고 아무것도 바꾸지 않는다`() {
+        val member = newRealMember()
+        val (present, late, pending) = cohortSessions(3)
+        val recorded = mapOf(present to AttendanceStatus.PRESENT, late to AttendanceStatus.LATE)
+        recorded.forEach { (session, status) -> record(session, member, status) }
+        record(pending, member, AttendanceStatus.PENDING)
+        listOf(present, late, pending).forEach { submitWithEvidence(it, member, BUSINESS_TRIP) }
+
+        recorded.forEach { (session, status) ->
+            assertThat(item(session, member).approvalPreview).isEmpty()
+            // 출석이 기록되기 전에 본 예상 결과를 보내도 같은 이유로 거절한다.
+            listOf(null, AttendanceStatus.LATE, AttendanceStatus.ABSENT).forEach { expected ->
+                assertThatThrownBy { approve(session, member, expected) }
+                    .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+            }
+            assertThat(attendanceStatus(session, member)).isEqualTo(status)
+            assertThat(reasonStatus(session, member)).isEqualTo("PENDING")
+            assertThat(item(session, member).lateAllowance).isEqualTo(LateAllowanceUsage(0, 2))
+        }
+
+        // 반려는 기록을 그대로 두고, 잘못된 기록은 정정하면 승인할 수 있다.
+        review(present, member, approved = false)
+        assertThat(attendanceStatus(present, member)).isEqualTo(AttendanceStatus.PRESENT)
+        attendanceCommand.updateAttendanceStatus(AttendanceStatusUpdateCommand(late.id!!, member, AttendanceStatus.ABSENT))
+        // 결석과 미인증은 그대로 승인한다.
+        listOf(late, pending).forEach {
+            approve(it, member, item(it, member).approvalPreview.single().attendanceStatus)
+            assertThat(attendanceStatus(it, member)).isEqualTo(AttendanceStatus.LATE)
+        }
+    }
+
+    @Test
+    fun `지각 인정 한도를 다 쓴 회원도 출석 기록을 결석으로 바꾸는 승인은 막는다`() {
+        val member = newRealMember()
+        val (w1, w2, w3) = cohortSessions(3)
+        listOf(w1, w2).forEach {
+            absent(it, member)
+            submitWithEvidence(it, member, BUSINESS_TRIP)
+            approve(it, member)
+        }
+        record(w3, member, AttendanceStatus.LATE)
+        submitWithEvidence(w3, member, BUSINESS_TRIP)
+
+        assertThat(item(w3, member).approvalPreview).isEmpty()
+        assertThatThrownBy { approve(w3, member) }
+            .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+        assertThat(attendanceStatus(w3, member)).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
+    fun `출석이 기록된 자유 입력 사유서는 출석 인정 유형만 고를 수 있고 전에 정한 지각 인정 유형은 다시 고른다`() {
+        val member = newRealMember()
+        val session = cohortSessions(1).single()
+        absent(session, member)
+        insertLegacyReason(session, member, "예전 자유 사유", "PENDING")
+
+        fun approveAs(type: AbsenceReasonType) =
+            commandService.reviewAbsenceReason(
+                AbsenceReasonReviewCommand(session.id!!, member, true, reviewVersion(session, member), reasonType = type),
+            )
+        approveAs(AbsenceReasonType.CODING_TEST_JOB)
+        assertThat(item(session, member).requiresReasonType).isFalse()
+
+        // 승인을 취소하며 출석으로 정정하면 유형은 남지만 그 유형으로는 승인할 수 없다.
+        commandService.reviewAbsenceReason(
+            AbsenceReasonReviewCommand(
+                session.id!!,
+                member,
+                false,
+                reviewVersion(session, member),
+                finalAttendanceStatus = AttendanceStatus.PRESENT,
+            ),
+        )
+        val rejected = item(session, member)
+        assertThat(rejected.reasonType).isEqualTo(AbsenceReasonType.CODING_TEST_JOB)
+        assertThat(rejected.requiresReasonType).isTrue()
+        assertThat(rejected.approvalPreview.map { it.reasonType }).containsExactly(
+            AbsenceReasonType.FAMILY_WEDDING,
+            AbsenceReasonType.FAMILY_FUNERAL,
+            AbsenceReasonType.MARRIAGE_MEETING,
+        )
+        assertThatThrownBy { approveAs(AbsenceReasonType.CODING_TEST_JOB) }
+            .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+        approveAs(AbsenceReasonType.FAMILY_FUNERAL)
+        assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.EXCUSED_ABSENT)
+    }
+
+    @Test
+    fun `출석 기록이 둘이면 가장 최근 기록으로 지각 인정 승인을 막는다`() {
+        val member = newRealMember()
+        val (latestAbsent, latestPresent) = cohortSessions(2)
+        record(latestAbsent, member, AttendanceStatus.PRESENT, AttendanceStatus.ABSENT)
+        record(latestPresent, member, AttendanceStatus.ABSENT, AttendanceStatus.PRESENT)
+        listOf(latestAbsent, latestPresent).forEach { submitWithEvidence(it, member, BUSINESS_TRIP) }
+
+        assertThat(item(latestPresent, member).approvalPreview).isEmpty()
+        assertThatThrownBy { approve(latestPresent, member) }
+            .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+        assertThat(item(latestAbsent, member).approvalPreview.single().attendanceStatus).isEqualTo(AttendanceStatus.LATE)
+        approve(latestAbsent, member, AttendanceStatus.LATE)
+        assertThat(attendanceStatus(latestAbsent, member)).isEqualTo(AttendanceStatus.LATE)
+    }
+
+    @Test
+    fun `지각 인정 승인과 출석 기록이 동시에 와도 하나만 반영된다`() {
+        repeat(3) {
+            val member = newRealMember()
+            val session = cohortSessions(1).single()
+            absent(session, member)
+            submitWithEvidence(session, member, BUSINESS_TRIP)
+
+            val (approval, attendance) =
+                runConcurrently<Any>(2) { index ->
+                    if (index == 0) {
+                        approve(session, member)
+                    } else {
+                        attendanceCommand.updateAttendanceStatus(
+                            AttendanceStatusUpdateCommand(session.id!!, member, AttendanceStatus.PRESENT),
+                        )
+                    }
+                }
+
+            assertThat(listOf(approval, attendance).count { it.isSuccess }).isEqualTo(1)
+            if (approval.isSuccess) {
+                assertThat(attendance.exceptionOrNull()!!)
+                    .matches { it.hasCode(AttendanceExceptionCode.APPROVED_ABSENCE_REASON_ATTENDANCE_CONFLICT) }
+                assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.LATE)
+            } else {
+                assertThat(approval.exceptionOrNull()!!)
+                    .matches { it.hasCode(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE) }
+                assertThat(attendanceStatus(session, member)).isEqualTo(AttendanceStatus.PRESENT)
+                assertThat(reasonStatus(session, member)).isEqualTo("PENDING")
+            }
+        }
+    }
+
+    @Test
     fun `일괄 수정은 승인 결과와 같은 상태면 허용하고 다른 상태가 하나라도 섞이면 전체를 409-04 로 막는다`() {
         val approvedMember = newRealMember()
         val other = newRealMember()
@@ -932,6 +1069,13 @@ class AbsenceReasonImageMySqlIntegrationTest {
         session: Session,
         member: MemberId,
     ) = attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = AttendanceStatus.ABSENT))
+
+    /** 출석 행을 순서대로 만든다. 마지막이 가장 최근 기록이다. */
+    private fun record(
+        session: Session,
+        member: MemberId,
+        vararg statuses: AttendanceStatus,
+    ) = statuses.forEach { attendancePort.save(Attendance(sessionId = session.id!!, memberId = member, status = it)) }
 
     private fun approvedAt(
         session: Session,

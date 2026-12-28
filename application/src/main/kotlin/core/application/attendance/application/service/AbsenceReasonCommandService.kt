@@ -238,13 +238,16 @@ class AbsenceReasonCommandService(
         val type = resolveReasonType(absenceReason, command.reasonType)
         val used = lateAllowanceUsed(cohortId, absenceReason, excludeSelf = true)
         val outcome = AbsenceReasonReviewOutcome.of(type, used)
+        // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
+        val currentAttendance =
+            attendancePersistencePort.findAttendanceBy(command.sessionId.value, command.memberId.value)?.status
+        if (!absenceReason.canApproveAs(type, currentAttendance)) {
+            throw BusinessException(AttendanceExceptionCode.LATE_ALLOWANCE_BLOCKED_BY_ATTENDANCE)
+        }
         val expected = command.expectedAttendanceStatus
         if (expected != null && expected != outcome.attendanceStatus) {
             throw BusinessException(AttendanceExceptionCode.ABSENCE_REASON_EXPECTED_RESULT_CHANGED)
         }
-        // 앱 롤백 중 이전 버전이 출석만 바꿨을 수 있어 실제 출석도 확인한다. 어긋나 있으면 재심사로 결과에 맞춘다.
-        val currentAttendance =
-            attendancePersistencePort.findAttendanceBy(command.sessionId.value, command.memberId.value)?.status
         if (wasApproved &&
             absenceReason.reasonType == type &&
             absenceReason.reviewOutcome == outcome &&
