@@ -7,15 +7,16 @@ import core.application.coffeeChat.setting.presentation.response.CoffeeChatAvail
 import core.application.coffeeChat.setting.presentation.response.CoffeeChatSettingResponse
 import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
-import core.application.member.application.exception.MemberDeletedException
-import core.application.member.application.exception.MemberNotFoundException
+import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
 import core.domain.coffeeChat.setting.exception.CoffeeChatAvailableTimeViolation
 import core.domain.coffeeChat.setting.exception.CoffeeChatNotOpenableException
 import core.domain.coffeeChat.setting.exception.InvalidCoffeeChatAvailableTimeException
 import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
 import core.domain.coffeeChat.setting.vo.CoffeeChatAvailableTime
+import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.member.enums.MemberStatus
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import org.springframework.stereotype.Service
@@ -23,18 +24,22 @@ import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * 본인 커피챗 설정 변경.
+ * 본인 커피챗 설정 변경. 지금 활성 기수의 설정만 다룬다.
  *
  * 열기와 마지막 가능한 시간 삭제가 동시에 들어와도 "가능한 시간 없이 열린 상태"가 남지 않아야 한다.
- * 그래서 설정을 바꾸는 모든 경로는 회원 행(members)을 먼저 잠그고, 그 뒤에 최신 설정을 읽어 판단한다.
+ * 그래서 설정을 바꾸는 모든 경로는 회원 행(members)을 먼저 잠그고, 그 뒤에 자격과 최신 설정을 읽어 판단한다.
  * - 설정 행은 처음 저장하기 전에는 없으므로 잠금 대상으로 쓰지 않는다. 없는 행을 잠그면 범위 잠금끼리 서로 기다릴 수 있다.
  * - 잠근 뒤의 조회가 앞선 트랜잭션의 커밋을 반드시 보도록 READ_COMMITTED 로 실행한다.
+ * - 회원 영구 삭제, 승인·역할·활동 상태 변경도 같은 회원 행을 먼저 잠그므로 이 변경과 순서대로 처리된다.
+ *   잠금을 기다리는 사이에 회원이 지워졌거나 자격을 잃었다면 저장하지 않고 MEMBER-404-04 로 끝낸다.
  */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
 class CoffeeChatSettingCommandService(
     private val coffeeChatSettingPersistencePort: CoffeeChatSettingPersistencePort,
     private val memberProfilePersistencePort: MemberProfilePersistencePort,
+    private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
+    private val cohortQueryUseCase: CohortQueryUseCase,
 ) {
     /**
      * 열어두기 값만 바꾼다. 가능한 시간이 한 줄도 없는데 열려고 하면 COFFEE_CHAT_SETTING-409-01.
@@ -47,7 +52,7 @@ class CoffeeChatSettingCommandService(
         val current = lockAndLoad(memberId)
         val changed = translatingDomainErrors { current.changeOpen(isOpen) }
         if (changed.isOpen != current.isOpen) {
-            coffeeChatSettingPersistencePort.saveOpen(memberId, changed.isOpen)
+            coffeeChatSettingPersistencePort.saveOpen(memberId, changed.cohortId, changed.isOpen)
         }
         return CoffeeChatSettingResponse.from(changed)
     }
@@ -72,11 +77,21 @@ class CoffeeChatSettingCommandService(
         return CoffeeChatAvailableTimesReplaceResponse.from(replacement)
     }
 
+    /**
+     * 회원 행 잠금 → 활성 기수 조회 → 현재 기수 활동 회원 자격 확인 → 그 기수의 설정 조회 순서로 읽는다.
+     * 자격은 디퍼 프로필 카드와 같은 기준이다. 잠그기 전에 확인한 자격은 잠금을 기다리는 동안 바뀔 수 있어 쓰지 않는다.
+     */
     private fun lockAndLoad(memberId: MemberId): CoffeeChatSetting {
-        val member = memberProfilePersistencePort.lockProfile(memberId.value) ?: throw MemberNotFoundException()
-        if (member.deletedAt != null || member.status == MemberStatus.WITHDRAWN) throw MemberDeletedException()
-        return coffeeChatSettingPersistencePort.findByMemberId(memberId) ?: CoffeeChatSetting.initial(memberId)
+        // 잠금 결과가 없으면 이미 영구 삭제된 회원이다. 설정 행을 넣으려 하면 외래키 위반이 되므로 여기서 끝낸다.
+        val member = memberProfilePersistencePort.lockProfile(memberId.value) ?: throw notEligible()
+        if (member.deletedAt != null || member.status == MemberStatus.WITHDRAWN) throw notEligible()
+        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, cohortId) ?: throw notEligible()
+        return coffeeChatSettingPersistencePort.findByMemberIdAndCohortId(memberId, cohortId)
+            ?: CoffeeChatSetting.initial(memberId, cohortId)
     }
+
+    private fun notEligible(): BusinessException = BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
 
     private fun toAvailableTime(item: CoffeeChatAvailableTimeRequest?): CoffeeChatAvailableTime {
         val days = item?.daysOfWeek ?: throw BusinessException(GlobalExceptionCode.INVALID_INPUT)

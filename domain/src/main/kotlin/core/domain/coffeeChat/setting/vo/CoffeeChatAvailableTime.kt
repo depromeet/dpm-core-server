@@ -9,8 +9,9 @@ import java.time.DayOfWeek
  *
  * - 요일과 시각은 KST 벽시계 값이다. 시각은 자정부터 센 분(0, 30, 60 …)으로 다룬다.
  * - 구간은 반개구간 `[startMinute, endMinute)` 이다. 14:00 에 끝나는 줄과 14:00 에 시작하는 줄은 겹치지 않는다.
- * - 같은 날 안의 구간만 받는다. 자정을 넘는 구간과 24:00 종료는 받지 않는다.
- * - 약속 한 건의 실제 소요 시간과 예약 가능한 슬롯 계산은 이 값과 별도로 관리한다.
+ * - 같은 날 안의 구간만 받는다. 끝 시각만 24:00(1440분)까지 쓸 수 있어 23:30 ~ 24:00 이 마지막 칸이다.
+ *   24:00 에 시작하는 줄과 자정을 넘는 구간(끝 시각이 시작 시각보다 늦지 않음)은 받지 않는다.
+ * - 약속 한 건의 실제 소요 시간과 신청할 수 있는 마지막 시작 시각은 이 값으로 정하지 않는다.
  */
 class CoffeeChatAvailableTime private constructor(
     val daysOfWeek: Set<DayOfWeek>,
@@ -48,7 +49,10 @@ class CoffeeChatAvailableTime private constructor(
         const val MINUTE_UNIT = 30
         const val MINUTES_PER_DAY = 24 * 60
 
-        /** 메모 컬럼(VARCHAR(255)) 크기를 지키기 위한 기술적 한도다. 기획에서 정한 글자 수 제한이 아니다. */
+        /**
+         * 메모 컬럼(VARCHAR(255)) 크기를 지키기 위한 기술적 한도다. 기획에서 정한 글자 수 제한이 아니다.
+         * 컬럼과 같은 기준인 유니코드 코드포인트 수로 센다. 이모지처럼 UTF-16 두 칸을 쓰는 글자도 한 글자다.
+         */
         const val MAX_MEMO_LENGTH = 255
 
         /**
@@ -62,7 +66,8 @@ class CoffeeChatAvailableTime private constructor(
             memo: String?,
         ): CoffeeChatAvailableTime {
             if (daysOfWeek.isEmpty()) violation(CoffeeChatAvailableTimeViolation.EMPTY_DAYS)
-            if (startMinute !in 0 until MINUTES_PER_DAY || endMinute !in 0 until MINUTES_PER_DAY) {
+            // 시작 시각은 00:00 ~ 23:59, 끝 시각은 24:00(1440분)까지다.
+            if (startMinute !in 0 until MINUTES_PER_DAY || endMinute !in 0..MINUTES_PER_DAY) {
                 violation(CoffeeChatAvailableTimeViolation.MINUTE_OUT_OF_RANGE)
             }
             if (startMinute % MINUTE_UNIT != 0 || endMinute % MINUTE_UNIT != 0) {
@@ -70,7 +75,7 @@ class CoffeeChatAvailableTime private constructor(
             }
             if (startMinute >= endMinute) violation(CoffeeChatAvailableTimeViolation.REVERSED)
             val normalizedMemo = memo?.takeIf { it.isNotBlank() }
-            if (normalizedMemo != null && normalizedMemo.length > MAX_MEMO_LENGTH) {
+            if (normalizedMemo != null && normalizedMemo.codePointCount(0, normalizedMemo.length) > MAX_MEMO_LENGTH) {
                 violation(CoffeeChatAvailableTimeViolation.MEMO_TOO_LONG)
             }
             return CoffeeChatAvailableTime(daysOfWeek.toSortedSet(), startMinute, endMinute, normalizedMemo)

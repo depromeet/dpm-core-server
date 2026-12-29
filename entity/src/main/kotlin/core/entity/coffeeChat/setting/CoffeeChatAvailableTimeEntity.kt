@@ -15,15 +15,16 @@ import java.time.Instant
 /**
  * 가능한 시간 한 줄. 설정 화면의 한 줄을 그대로 한 행으로 저장한다.
  *
+ * - 줄은 [CoffeeChatSettingEntity] 한 행(회원·기수)에 딸린다. 설정 행이 지워지면 DB 외래키(ON DELETE CASCADE)가 함께 지운다.
  * - 요일은 한 줄에 여러 개라 비트로 모아 둔다(MONDAY = 1, TUESDAY = 2, WEDNESDAY = 4 … SUNDAY = 64).
- * - 시각은 KST 벽시계 기준 자정부터의 분이다. 정수라서 DB·드라이버 시간대 변환을 타지 않는다.
+ * - 시각은 KST 벽시계 기준 자정부터의 분이다. 정수라서 DB·드라이버 시간대 변환을 타지 않는다. 끝 시각만 1440(24:00)까지 간다.
  * - 줄은 수정하지 않고 전부 지운 뒤 다시 넣는다. 화면 순서는 sort_order 로 보존한다.
  */
 @Entity
 @Table(
     name = "coffee_chat_available_times",
     indexes = [
-        Index(name = "idx_coffee_chat_available_times_member", columnList = "member_id, sort_order"),
+        Index(name = "idx_coffee_chat_available_times_setting", columnList = "coffee_chat_setting_id, sort_order"),
     ],
 )
 class CoffeeChatAvailableTimeEntity(
@@ -31,8 +32,8 @@ class CoffeeChatAvailableTimeEntity(
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "coffee_chat_available_time_id", nullable = false, updatable = false)
     val id: Long = 0L,
-    @Column(name = "member_id", nullable = false, updatable = false)
-    val memberId: Long,
+    @Column(name = "coffee_chat_setting_id", nullable = false, updatable = false)
+    val settingId: Long,
     @Column(name = "sort_order", nullable = false, updatable = false)
     val sortOrder: Int,
     @Column(name = "days_of_week_mask", nullable = false, updatable = false)
@@ -57,12 +58,12 @@ class CoffeeChatAvailableTimeEntity(
 
     companion object {
         fun from(
-            memberId: Long,
+            settingId: Long,
             sortOrder: Int,
             domain: CoffeeChatAvailableTime,
         ): CoffeeChatAvailableTimeEntity =
             CoffeeChatAvailableTimeEntity(
-                memberId = memberId,
+                settingId = settingId,
                 sortOrder = sortOrder,
                 daysOfWeekMask = domain.daysOfWeek.fold(0) { mask, day -> mask or bitOf(day) },
                 startMinute = domain.startMinute,

@@ -8,7 +8,11 @@ enum class CoffeeChatSettingExceptionCode(
     @JvmField val code: String,
     @JvmField val message: String,
 ) : ExceptionCode {
-    INVALID_TIME_FORMAT(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_SETTING-400-01", "시각은 HH:mm 형식이어야 합니다"),
+    INVALID_TIME_FORMAT(
+        HttpStatus.BAD_REQUEST,
+        "COFFEE_CHAT_SETTING-400-01",
+        "시각은 HH:mm 형식이어야 하고 24:00 은 끝 시각에만 쓸 수 있습니다",
+    ),
     NOT_HALF_HOUR_UNIT(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_SETTING-400-02", "시각은 30분 단위로 입력해야 합니다"),
     EMPTY_DAYS(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_SETTING-400-03", "요일을 하나 이상 선택해야 합니다"),
     DUPLICATED_DAY(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_SETTING-400-04", "한 줄에 같은 요일을 두 번 넣을 수 없습니다"),
