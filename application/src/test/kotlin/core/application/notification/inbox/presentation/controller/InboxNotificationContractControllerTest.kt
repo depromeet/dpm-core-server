@@ -8,12 +8,14 @@ import core.application.common.exception.CustomResponseStatusAspect
 import core.application.common.exception.GlobalExceptionHandler
 import core.application.notification.inbox.application.service.InboxNotificationQueryService
 import core.application.notification.inbox.application.service.InboxNotificationReadService
+import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.support.FakeInboxNotificationActionResolver
 import core.application.support.FakeInboxNotificationPersistencePort
 import core.application.support.InboxNotificationFixtures.draft
 import core.application.support.MutableClock
 import core.application.support.TestInboxNotificationType
+import core.domain.auth.vo.SubjectType
 import core.domain.member.vo.MemberId
 import core.domain.notification.inbox.enums.InboxNotificationArea
 import core.domain.notification.inbox.port.outbound.InboxNotificationActionResolver
@@ -23,6 +25,8 @@ import jakarta.servlet.Filter
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springdoc.core.configuration.SpringDocConfiguration
 import org.springdoc.core.properties.SpringDocConfigProperties
 import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration
@@ -42,6 +46,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.core.context.SecurityContextImpl
+import org.springframework.security.core.userdetails.User
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository
 import org.springframework.test.context.TestPropertySource
@@ -116,6 +121,24 @@ class InboxNotificationContractControllerTest {
         ).forEach { request ->
             assertThat(mvc.perform(request).andReturn().response.status).isIn(401, 403)
         }
+    }
+
+    @Test
+    fun `롤링페이퍼 외부인 토큰은 같은 ID 의 회원 알림함에 접근할 수 없고 403 을 받는다`() {
+        // 외부인 ID 와 숫자가 같은 회원의 알림이 있어도 회원으로 해석되지 않는다.
+        record(recipient = EXTERNAL_MEMBER_ID, dedupKey = "k1")
+
+        listOf(
+            get("/v1/notifications/inbox").param("area", "COFFEE_CHAT"),
+            get("/v1/notifications/inbox/unread"),
+            patch("/v1/notifications/inbox/1/read"),
+        ).forEach { request ->
+            mvc.perform(externalAuthenticated(request))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("JWT-403-1"))
+                .andExpect(jsonPath("$.data").doesNotExist())
+        }
+        assertThat(port.all().single().readAt).isNull()
     }
 
     @Test
@@ -270,8 +293,13 @@ class InboxNotificationContractControllerTest {
         assertThat(paths["/v1/notifications/inbox/unread"]["get"].path("parameters").isMissingNode).isTrue()
         val read = paths["/v1/notifications/inbox/{notificationId}/read"]["patch"]
         assertThat(read["parameters"].map { it["name"].asText() }).containsExactly("notificationId")
-        assertThat(read["responses"].fieldNames().asSequence().toList()).contains("204", "400", "401", "404")
-        assertThat(list["responses"].fieldNames().asSequence().toList()).contains("200", "400", "401")
+        assertThat(read["responses"].fieldNames().asSequence().toList()).contains("204", "400", "401", "403", "404")
+        assertThat(list["responses"].fieldNames().asSequence().toList()).contains("200", "400", "401", "403")
+        assertThat(paths["/v1/notifications/inbox/unread"]["get"]["responses"].fieldNames().asSequence().toList())
+            .contains("200", "401", "403")
+        listOf(list, paths["/v1/notifications/inbox/unread"]["get"], read).forEach { operation ->
+            assertThat(operation["responses"]["403"]["description"].asText()).contains("JWT-403-1")
+        }
         assertThat(list["responses"]["400"]["description"].asText()).contains("NOTIFICATION-400-02")
 
         val schemas = document["components"]["schemas"]
@@ -344,6 +372,15 @@ class InboxNotificationContractControllerTest {
             SecurityContextImpl(UsernamePasswordAuthenticationToken(memberId.toString(), null, emptyList())),
         )
 
+    /** 운영 필터가 롤링페이퍼 외부인 토큰으로 만드는 인증과 같은 모양(주체는 외부인 ID, credentials 는 토큰)이다. */
+    private fun externalAuthenticated(request: MockHttpServletRequestBuilder): MockHttpServletRequestBuilder =
+        request.requestAttr(
+            RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
+            SecurityContextImpl(
+                UsernamePasswordAuthenticationToken(User(EXTERNAL_MEMBER_ID.toString(), "", emptyList()), EXTERNAL_TOKEN, emptyList()),
+            ),
+        )
+
     @Configuration
     @EnableWebMvc
     @EnableWebSecurity
@@ -387,8 +424,11 @@ class InboxNotificationContractControllerTest {
                     ),
             )
 
+        // 운영과 같이 토큰의 주체 종류를 확인하는 resolver. 외부인 토큰만 외부인으로 답한다.
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
-            resolvers.add(CurrentMemberIdArgumentResolver())
+            val tokens = mock(JwtTokenProvider::class.java)
+            `when`(tokens.getSubjectType(EXTERNAL_TOKEN)).thenReturn(SubjectType.EXTERNAL_MEMBER)
+            resolvers.add(CurrentMemberIdArgumentResolver(tokens))
         }
 
         @Bean
@@ -400,6 +440,8 @@ class InboxNotificationContractControllerTest {
     }
 
     private companion object {
+        const val EXTERNAL_TOKEN = "external-member-token"
+        const val EXTERNAL_MEMBER_ID = 7L
         val NOW: Instant = Instant.parse("2026-12-29T03:00:00Z")
     }
 }

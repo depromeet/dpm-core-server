@@ -39,6 +39,11 @@ interface InboxNotificationQueryApi {
                 description = "인증 필요",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
+            ApiResponse(
+                responseCode = "403",
+                description = "롤링페이퍼 외부인 토큰으로 호출 (JWT-403-1). 회원 토큰으로만 호출할 수 있다",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
         ],
     )
     fun getNotifications(
@@ -61,6 +66,11 @@ interface InboxNotificationQueryApi {
             ApiResponse(
                 responseCode = "401",
                 description = "인증 필요",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "403",
+                description = "롤링페이퍼 외부인 토큰으로 호출 (JWT-403-1). 회원 토큰으로만 호출할 수 있다",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

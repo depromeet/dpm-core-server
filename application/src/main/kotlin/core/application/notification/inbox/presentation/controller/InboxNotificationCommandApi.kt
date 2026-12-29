@@ -37,6 +37,11 @@ interface InboxNotificationCommandApi {
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
+                responseCode = "403",
+                description = "롤링페이퍼 외부인 토큰으로 호출 (JWT-403-1). 회원 토큰으로만 호출할 수 있다",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
                 responseCode = "404",
                 description = "알림 없음 (NOTIFICATION-404-02)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
