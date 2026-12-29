@@ -41,6 +41,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
@@ -781,8 +782,9 @@ class InboxPushDeliveryMySqlIntegrationTest {
         assertThat(provider.sendRequests).hasSize(1)
     }
 
-    @Test
-    fun `영수증 확인이 동시에 실행돼도 같은 티켓을 한 번만 조회한다`() {
+    // 잡는 트랜잭션이 인덱스 틈까지 잠그면 동시에 잡는 쪽끼리 교착이 나는데, 한 번 실행으로는 드물게 지나간다.
+    @RepeatedTest(10)
+    fun `영수증 확인이 동시에 실행돼도 교착 없이 같은 티켓을 한 번만 조회한다`() {
         (1..6).forEach { register(me, "device-$it") }
         record(me, "coffee-chat:request:31:requested")
         executor.awaitIdle()
@@ -805,6 +807,8 @@ class InboxPushDeliveryMySqlIntegrationTest {
                 futures.map { it.get(30, TimeUnit.SECONDS) }
             } finally {
                 pool.shutdownNow()
+                // 실패한 반복의 확인이 다음 반복의 데이터에 섞이지 않게 끝날 때까지 기다린다.
+                check(pool.awaitTermination(30, TimeUnit.SECONDS)) { "receipt checkers did not finish" }
             }
 
         assertThat(checked.sum()).isEqualTo(6)

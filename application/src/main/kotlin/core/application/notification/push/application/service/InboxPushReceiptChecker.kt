@@ -10,6 +10,7 @@ import core.domain.notification.push.vo.InboxPushReceipt
 import core.domain.notification.push.vo.InboxPushReceiptResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
@@ -38,6 +39,18 @@ class InboxPushReceiptChecker(
 
     private val invalidTokenRemover = InboxPushInvalidTokenRemover(notificationPersistencePort)
 
+    /**
+     * 확인할 행을 잡는 단계 전용. READ COMMITTED 로 연다.
+     * 잡는 조회는 (상태, 확인 시각) 인덱스 범위를 잠금 읽기로 훑고, 이어서 그 확인 시각을 뒤로 미룬다.
+     * 기본 격리 수준(REPEATABLE READ)에서는 범위 조회가 인덱스 틈까지 잠그기 때문에, 동시에 잡는 두 트랜잭션이
+     * 서로의 틈 잠금에 막혀 교착이 난다(잠긴 행을 건너뛰어도 틈 잠금은 겹쳐 잡힌다). READ COMMITTED 는 행만 잠근다.
+     * 결과를 남기는 트랜잭션은 기기별 행 하나를 키로 바꾸는 것이라 기본 격리 수준 그대로 둔다.
+     */
+    private val claimTransaction =
+        TransactionTemplate(requireNotNull(transactionTemplate.transactionManager), transactionTemplate).apply {
+            isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        }
+
     /** @return 이번에 영수증을 조회한 기기 수 */
     fun checkDue(): Int {
         check(!TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -45,7 +58,7 @@ class InboxPushReceiptChecker(
         }
         val now = clock.instant()
         val checks =
-            transactionTemplate.execute {
+            claimTransaction.execute {
                 inboxPushDeliveryPersistencePort.claimReceiptChecks(
                     now = now,
                     nextCheckAt = now.plus(InboxPushPolicy.RECEIPT_RETRY_INTERVAL),
