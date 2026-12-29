@@ -347,11 +347,19 @@ class CoffeeChatSettingContractControllerTest {
             assertThat(ref(operations.getValue(SETTING), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
         }
         assertThat(operations.getValue(AVAILABLE_TIMES)["description"].asText()).contains("24:00")
-        // 탈퇴·삭제된 계정의 토큰은 컨트롤러에 닿기 전에 인증 필터에서 401 로 끝난다. 문서가 403·404 로 안내하지 않게 한다.
+        // 회원으로 해석되지 않는 토큰(탈퇴·삭제된 계정 등)은 컨트롤러에 닿기 전에 인증 필터에서 401 로 끝난다.
+        // 다만 계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 인증되므로, 문서가 탈퇴·삭제 계정을 일률적으로 401·403·404 로 안내하지 않게 한다.
         operations.forEach { (path, operation) ->
-            assertThat(operation["description"].asText()).describedAs("$path 설명").contains("탈퇴·삭제된 계정의 토큰", "401")
-            assertThat(operation["description"].asText()).describedAs("$path 설명").doesNotContain("탈퇴 회원은 403")
-            assertThat(operation["responses"]["401"]["description"].asText()).describedAs("$path 401").contains("탈퇴·삭제된 계정")
+            val description = operation["description"].asText()
+            assertThat(description)
+                .describedAs("$path 설명")
+                .contains("인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401")
+                .contains("계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리")
+                .doesNotContain("탈퇴 회원은 403", "탈퇴·삭제된 계정의 토큰은")
+            assertThat(operation["responses"]["401"]["description"].asText())
+                .describedAs("$path 401")
+                .contains("인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)")
+                .contains("계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리")
         }
 
         val schemas = document["components"]["schemas"]
