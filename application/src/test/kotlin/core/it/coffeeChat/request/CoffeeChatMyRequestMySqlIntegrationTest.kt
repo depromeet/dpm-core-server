@@ -1,6 +1,7 @@
 package core.it.coffeeChat.request
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestCursorCodec
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
@@ -65,6 +66,7 @@ import java.time.Instant
  * - 실제 SQL 의 당사자 조건·상태 조건·방향 필터와, 건수가 목록과 같은 조건으로 세어지는지
  * - 응답 기한과 약속 시작 시각의 경계가 마이크로초 단위로 도메인 판정과 같은지(신청함 ↔ 성사되지 않은 신청, 예정 ↔ 지난 약속)
  * - 한국 시간의 달 경계, 정렬과 같은 시각이 걸린 페이지 경계, SQL 의 정렬 값이 도메인의 끝난 시각과 같은지
+ * - 마이크로초까지 담긴 정렬 값이 커서 → 다음 요청 → DATETIME(6) 비교를 거쳐도 어긋나지 않는지(내림차순 세 목록과 오름차순 예정 목록)
  * - 상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 회원 행에서 이름·파트를 읽어 항목이 남는지
  * - 페이지의 항목 수와 무관하게 실행하는 SQL 수가 같은지, 기존 인덱스(회원이 앞에 오는 인덱스)로 읽는지
  */
@@ -207,6 +209,47 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
             assertThat(pages.map { it.totalCount }).describedAs("size=$size").containsOnly(5L)
         }
         assertThat(port.countUpcomingAppointments(me, NOW)).isEqualTo(5)
+    }
+
+    // ---------- 마이크로초 커서 ----------
+
+    @Test
+    fun `마이크로초까지 같은 신청과 1 마이크로초 차이인 신청이 섞여도 내림차순 세 목록을 한 건씩 끝까지 읽는다`() {
+        clock.now = MICRO_BASE.plus(Duration.ofDays(1))
+        val pendingRows = MICRO_OFFSETS.mapIndexed { index, micros -> pending(1, 2L + index % 5, MICRO_BASE.plusNanos(micros * 1_000)) to micros }
+        val pastRows = MICRO_OFFSETS.mapIndexed { index, micros -> confirmed(2L + index % 5, 1, MICRO_BASE.plusNanos(micros * 1_000)) to micros }
+        val unmatchedRows =
+            MICRO_OFFSETS.mapIndexed { index, micros ->
+                val closedAt = MICRO_BASE.plusNanos(micros * 1_000)
+                // 거절·철회는 상태가 바뀐 시각, 만료는 응답 기한이 끝난 시각이다. 세 가지가 같은 마이크로초에 섞인다.
+                when (index % 3) {
+                    0 -> closed("REJECTED", 1, 2L + index % 5, closedAt)
+                    1 -> closed("WITHDRAWN", 2L + index % 5, 1, closedAt)
+                    else -> closed("EXPIRED", 1, 2L + index % 5, clock.now, responseDueAt = closedAt)
+                } to micros
+            }
+
+        val pending = pendingPages(size = 1)
+        val past = pastPages(size = 1)
+        val unmatched = unmatchedPages(size = 1)
+
+        assertMicrosecondWalk(pendingRows, newestFirst = true, pending.map { it.requests.map { item -> item.requestId to item.requestedAt } }, pending.map { it.nextCursor })
+        assertMicrosecondWalk(pastRows, newestFirst = true, past.map { it.appointments.map { item -> item.requestId to item.confirmedStartAt } }, past.map { it.nextCursor })
+        assertMicrosecondWalk(unmatchedRows, newestFirst = true, unmatched.map { it.requests.map { item -> item.requestId to item.closedAt } }, unmatched.map { it.nextCursor })
+        assertThat(pending.map { it.counts.all }).containsOnly(MICRO_OFFSETS.size.toLong())
+        assertThat(past.map { it.totalCount }).containsOnly(MICRO_OFFSETS.size.toLong())
+        assertThat(unmatched.map { it.totalCount }).containsOnly(MICRO_OFFSETS.size.toLong())
+    }
+
+    @Test
+    fun `마이크로초까지 같은 약속과 1 마이크로초 차이인 약속이 섞여도 오름차순 예정 목록을 한 건씩 끝까지 읽는다`() {
+        clock.now = MICRO_BASE.minus(Duration.ofDays(1))
+        val rows = MICRO_OFFSETS.mapIndexed { index, micros -> confirmed(1, 2L + index % 5, MICRO_BASE.plusNanos(micros * 1_000)) to micros }
+
+        val pages = upcomingPages(size = 1)
+
+        assertMicrosecondWalk(rows, newestFirst = false, pages.map { it.appointments.map { item -> item.requestId to item.confirmedStartAt } }, pages.map { it.nextCursor })
+        assertThat(pages.map { it.totalCount }).containsOnly(MICRO_OFFSETS.size.toLong())
     }
 
     // ---------- 신청함 ----------
@@ -882,6 +925,32 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         size: Int = 20,
     ): List<CoffeeChatUpcomingAppointmentsResponse> = pages({ service.getUpcomingAppointments(memberId, it, size) }, { it.hasNext }, { it.nextCursor })
 
+    /**
+     * [rows](신청 ID 와 [MICRO_BASE] 로부터의 마이크로초)를 한 건씩 읽은 결과가 정렬 값 → 신청 ID 순서와 정확히 같은지 본다.
+     * 페이지는 서비스가 내려준 nextCursor 를 그대로 다음 요청에 넘겨 읽은 것이다([pages]). 커서에 담긴 시각이 그 페이지 마지막 항목의
+     * 마이크로초 값과 같은지도 확인해, 커서를 만들고 풀고 DATETIME(6) 과 비교하는 왕복에서 자릿수가 잘리지 않음을 본다.
+     */
+    private fun assertMicrosecondWalk(
+        rows: List<Pair<Long, Long>>,
+        newestFirst: Boolean,
+        pages: List<List<Pair<Long, Instant>>>,
+        cursors: List<String?>,
+    ) {
+        val ascending = compareBy<Pair<Long, Long>> { it.second }.thenBy { it.first }
+        val expected = rows.sortedWith(if (newestFirst) ascending.reversed() else ascending)
+        val items = pages.flatten()
+
+        assertThat(pages).allSatisfy { assertThat(it).hasSize(1) }
+        assertThat(items.map { it.first }).doesNotHaveDuplicates().containsExactlyElementsOf(expected.map { it.first })
+        assertThat(items.map { it.second }).containsExactlyElementsOf(expected.map { MICRO_BASE.plusNanos(it.second * 1_000) })
+        assertThat(cursors.last()).isNull()
+        cursors.dropLast(1).forEachIndexed { index, cursor ->
+            val key = CoffeeChatMyRequestCursorCodec.decode(requireNotNull(cursor))
+            assertThat(key.id.value).isEqualTo(expected[index].first)
+            assertThat(key.sortAt).isEqualTo(MICRO_BASE.plusNanos(expected[index].second * 1_000))
+        }
+    }
+
     private fun pendingPages(
         memberId: MemberId = me,
         filter: CoffeeChatMyRequestDirectionFilter = CoffeeChatMyRequestDirectionFilter.ALL,
@@ -992,6 +1061,15 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         private val NOW: Instant = Instant.parse("2026-12-29T03:00:00Z")
         private const val REJECT_DETAIL = "이번 달은 일정이 꽉 찼어요"
         private const val MAX_PAGES = 100
+
+        /** 마이크로초 자리가 0 이 아닌 기준 시각. 초 단위로 잘리면 아래 행들이 모두 같은 값이 된다. */
+        private val MICRO_BASE: Instant = Instant.parse("2026-12-20T10:00:00.123456Z")
+
+        /**
+         * [MICRO_BASE] 로부터의 마이크로초. 같은 마이크로초에 ID 만 다른 행(0 이 셋, 2 가 둘)과 1 마이크로초씩 차이인 행(-1, 0, 1, 2)을
+         * 섞고, 넣는 순서(ID 순서)가 시각 순서와 어긋나게 둔다. 마지막은 초 자리가 넘어가는 값이다.
+         */
+        private val MICRO_OFFSETS = listOf(1L, 0L, 2L, 0L, -1L, 2L, 0L, 876_544L, -123_456L)
 
         /** 신청 테이블에서 신청자 또는 받은 회원이 맨 앞 컬럼인 인덱스. 모두 이전 배포 SQL 이 만든 것이다. */
         private val MEMBER_LEADING_INDEXES =
