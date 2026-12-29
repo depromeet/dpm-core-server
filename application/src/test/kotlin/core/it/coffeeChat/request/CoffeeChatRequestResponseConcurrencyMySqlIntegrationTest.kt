@@ -27,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
@@ -57,6 +58,8 @@ import java.util.concurrent.TimeUnit
     classes = [CoffeeChatRequestMySqlIntegrationTestApplication::class],
     webEnvironment = SpringBootTest.WebEnvironment.NONE,
 )
+// 통합 테스트 클래스마다 연결 풀(최대 30)을 따로 연다. 이 클래스가 끝나면 풀을 닫아, 같은 묶음의 뒤 클래스가 쓸 연결을 남긴다.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
     @Autowired lateinit var service: CoffeeChatRequestResponseService
 
