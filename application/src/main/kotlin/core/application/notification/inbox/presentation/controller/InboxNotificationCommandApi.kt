@@ -24,7 +24,7 @@ interface InboxNotificationCommandApi {
             ApiResponse(
                 responseCode = "204",
                 description = "읽음 처리 성공(멱등). HTTP 204 이며 응답 본문은 없다",
-                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+                content = [Content()],
             ),
             ApiResponse(
                 responseCode = "400",

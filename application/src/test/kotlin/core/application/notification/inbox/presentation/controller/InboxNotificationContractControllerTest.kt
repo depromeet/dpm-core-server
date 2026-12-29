@@ -294,6 +294,7 @@ class InboxNotificationContractControllerTest {
         val read = paths["/v1/notifications/inbox/{notificationId}/read"]["patch"]
         assertThat(read["parameters"].map { it["name"].asText() }).containsExactly("notificationId")
         assertThat(read["responses"].fieldNames().asSequence().toList()).contains("204", "400", "401", "403", "404")
+        assertThat(read["responses"]["204"].path("content").isMissingNode).`as`("204 응답에는 본문 스키마가 없다").isTrue()
         assertThat(list["responses"].fieldNames().asSequence().toList()).contains("200", "400", "401", "403")
         assertThat(paths["/v1/notifications/inbox/unread"]["get"]["responses"].fieldNames().asSequence().toList())
             .contains("200", "401", "403")
