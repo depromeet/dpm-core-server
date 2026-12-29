@@ -10,7 +10,9 @@ import java.util.concurrent.atomic.AtomicLong
  * 회원당 명함 1개를 메모리에 보관한다. 동시 저장 직렬화(회원 행 잠금)와 유니크 제약은
  * BusinessCardMySqlIntegrationTest 에서 실제 MySQL 로 검증한다.
  */
-class FakeBusinessCardPersistencePort : BusinessCardPersistencePort {
+class FakeBusinessCardPersistencePort(
+    private val onSave: (MemberId) -> Unit = {},
+) : BusinessCardPersistencePort {
     private val sequence = AtomicLong(0)
     private val rows = linkedMapOf<MemberId, BusinessCard>()
 
@@ -19,6 +21,7 @@ class FakeBusinessCardPersistencePort : BusinessCardPersistencePort {
 
     @Synchronized
     override fun save(card: BusinessCard): BusinessCard {
+        onSave(card.memberId)
         val id = rows[card.memberId]?.id ?: BusinessCardId(sequence.incrementAndGet())
         val persisted =
             BusinessCard(

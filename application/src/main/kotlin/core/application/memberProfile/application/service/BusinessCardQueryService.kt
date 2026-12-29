@@ -17,6 +17,10 @@ import org.springframework.transaction.annotation.Transactional
  * 이름·기수·팀·파트와 조회 대상 자격은 디퍼 프로필 카드([MemberProfileCardQueryService])를 그대로 쓴다.
  * 그래서 명함을 볼 수 있는 대상은 프로필 카드와 같다(현재 기수 활동 회원). 대상이 아니면 MEMBER-404-04.
  * 소셜 링크는 마이페이지에 등록한 값을 그대로 붙인다.
+ *
+ * 디퍼 목록(#856) 연동 조건: 목록에는 명함을 등록한 회원만 노출해야 한다. [getBusinessCard] 는 대상이 명함을
+ * 등록하지 않았으면 BUSINESS_CARD-404-01 을 내므로, 미등록 회원이 목록에 뜨면 눌렀을 때 상세가 404 가 된다.
+ * 목록의 대상 조건은 "현재 기수 활동 회원(프로필 카드와 같은 기준)이면서 명함 행이 있는 회원"이어야 한다.
  */
 @Service
 @Transactional(readOnly = true)

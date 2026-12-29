@@ -101,9 +101,14 @@ class BusinessCardCommandServiceTest {
     }
 
     @Test
-    fun `소속 유형 없이 소속명만 보내면 400-01 이고 저장하지 않는다`() {
-        assertRejected(request(affiliationName = "디프만"), BusinessCardExceptionCode.INVALID_AFFILIATION)
-        assertThat(fixture.cards.all()).isEmpty()
+    fun `소속 구분과 소속명은 한쪽만 보내도 저장된다`() {
+        val nameOnly = service.saveMyBusinessCard(me, request(affiliationName = "디프만"))
+        assertThat(nameOnly.affiliationType).isNull()
+        assertThat(nameOnly.affiliationName).isEqualTo("디프만")
+
+        val typeOnly = service.saveMyBusinessCard(me, request(BusinessCardAffiliationType.ENROLLED))
+        assertThat(typeOnly.affiliationType).isEqualTo(BusinessCardAffiliationType.ENROLLED)
+        assertThat(typeOnly.affiliationName).isNull()
     }
 
     @Test
@@ -111,7 +116,9 @@ class BusinessCardCommandServiceTest {
         val max = "가".repeat(BusinessCard.MAX_AFFILIATION_NAME_LENGTH)
         assertThat(service.saveMyBusinessCard(me, request(BusinessCardAffiliationType.EMPLOYED, max)).affiliationName).isEqualTo(max)
 
-        assertRejected(request(BusinessCardAffiliationType.EMPLOYED, max + "가"), BusinessCardExceptionCode.INVALID_AFFILIATION)
+        assertRejected(request(BusinessCardAffiliationType.EMPLOYED, max + "가"), BusinessCardExceptionCode.AFFILIATION_NAME_TOO_LONG)
+        // 소속 구분이 없어도 길이 한도는 같다.
+        assertRejected(request(affiliationName = max + "가"), BusinessCardExceptionCode.AFFILIATION_NAME_TOO_LONG)
     }
 
     @Test
@@ -201,14 +208,54 @@ class BusinessCardCommandServiceTest {
     }
 
     @Test
-    fun `현재 기수 활동 회원이 아니면 MEMBER-404-04 이고 저장하지 않는다`() {
-        val guest = MemberId(99)
+    fun `회원 행을 잠근 뒤에 자격을 확인하고 그 다음에 저장한다`() {
+        service.saveMyBusinessCard(me, request(introduction = "소개"))
 
-        assertThatThrownBy { service.saveMyBusinessCard(guest, request(introduction = "소개")) }
+        assertThat(fixture.calls).containsExactly("lock:1", "eligibility:1", "save:1")
+    }
+
+    @Test
+    fun `입력 검증에 실패하면 회원 행을 잠그지 않는다`() {
+        assertRejected(request(interests = listOf("커피", "커피")), BusinessCardExceptionCode.DUPLICATE_INTEREST)
+
+        assertThat(fixture.calls).isEmpty()
+    }
+
+    @Test
+    fun `회원 행이 없으면(영구 삭제) MEMBER-404-04 이고 자격 조회와 저장을 하지 않는다`() {
+        service.saveMyBusinessCard(me, request(introduction = "지우기 전"))
+        fixture.purge(me)
+        fixture.calls.clear()
+
+        assertNotFound(me)
+
+        assertThat(fixture.calls).containsExactly("lock:1")
+    }
+
+    @Test
+    fun `회원 행은 있지만 현재 기수 활동 회원이 아니면 MEMBER-404-04 이고 기존 명함을 바꾸지 않는다`() {
+        service.saveMyBusinessCard(me, request(introduction = "정지 전"))
+        fixture.loseEligibility(me)
+        fixture.calls.clear()
+
+        assertNotFound(me)
+
+        assertThat(fixture.calls).containsExactly("lock:1", "eligibility:1")
+        assertThat(fixture.cards.all().single().introduction).isEqualTo("정지 전")
+    }
+
+    @Test
+    fun `등록된 적 없는 회원 ID 로는 MEMBER-404-04 이고 저장하지 않는다`() {
+        assertNotFound(MemberId(99))
+
+        assertThat(fixture.cards.all()).isEmpty()
+    }
+
+    private fun assertNotFound(memberId: MemberId) {
+        assertThatThrownBy { service.saveMyBusinessCard(memberId, request(introduction = "소개")) }
             .isInstanceOfSatisfying(BusinessException::class.java) {
                 assertThat(it.getCode().getCode()).isEqualTo(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code)
             }
-        assertThat(fixture.cards.all()).isEmpty()
     }
 
     @Test

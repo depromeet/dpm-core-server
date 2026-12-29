@@ -19,13 +19,4 @@ interface BusinessCardJpaRepository : JpaRepository<BusinessCardEntity, Long> {
     fun findLockedByMemberId(
         @Param("memberId") memberId: Long,
     ): BusinessCardEntity?
-
-    /**
-     * 같은 회원의 명함 저장을 한 줄로 세우기 위한 회원 행 잠금. 명함이 아직 없을 때는 잠글 명함 행이 없어
-     * 항상 존재하는 회원 행을 잠근다. 회원이 없으면 null.
-     */
-    @Query(value = "select member_id from members where member_id = :memberId for update", nativeQuery = true)
-    fun lockMember(
-        @Param("memberId") memberId: Long,
-    ): Long?
 }

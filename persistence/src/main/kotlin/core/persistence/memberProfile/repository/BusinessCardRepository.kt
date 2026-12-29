@@ -21,19 +21,19 @@ class BusinessCardRepository(
     }
 
     /**
-     * 1) 회원 행을 잠가 같은 회원의 저장을 한 줄로 세운다. 명함이 없을 때 두 요청이 함께 INSERT 해
-     *    유니크 충돌이나 교착이 나는 것을 막고, 관심사 삭제·삽입이 서로 섞이지 않게 한다.
-     * 2) 명함은 잠금 조회로 읽는다. 일반 조회는 트랜잭션 스냅샷을 읽어, 잠금을 기다리는 사이 앞선 요청이 만든 명함을
-     *    못 보고 다시 INSERT 할 수 있다.
-     * 3) 관심사는 전부 지우고 입력 순서(display_order)대로 다시 넣는다.
+     * 호출 측이 같은 트랜잭션에서 회원 행을 먼저 잠근 상태여야 한다. 그 잠금이 같은 회원의 저장을 한 줄로 세워,
+     * 명함이 없을 때 두 요청이 함께 INSERT 해 유니크 충돌이나 교착이 나는 것을 막고 관심사 삭제·삽입이 섞이지 않게 한다.
      *
-     * 호출 측 트랜잭션은 READ_COMMITTED 여야 한다. REPEATABLE READ 에서는 2)·3) 이 갭 잠금을 걸어
+     * 1) 명함은 잠금 조회로 읽는다. 일반 조회는 트랜잭션 스냅샷을 읽어, 회원 행 잠금을 기다리는 사이 앞선 요청이 만든
+     *    명함을 못 보고 다시 INSERT 할 수 있다.
+     * 2) 관심사는 전부 지우고 입력 순서(display_order)대로 다시 넣는다.
+     *
+     * 호출 측 트랜잭션은 READ_COMMITTED 여야 한다. REPEATABLE READ 에서는 1)·2) 가 갭 잠금을 걸어
      * 서로 다른 회원의 최초 저장끼리 교착이 날 수 있다(결과가 틀어지지는 않고 한쪽 요청이 실패한다).
      */
     @Transactional
     override fun save(card: BusinessCard): BusinessCard {
         val memberId = card.memberId.value
-        cardJpaRepository.lockMember(memberId)
         val now = Instant.now()
         val entity =
             cardJpaRepository.findLockedByMemberId(memberId)?.also { it.update(card, now) }

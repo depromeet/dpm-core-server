@@ -11,10 +11,16 @@ import jakarta.validation.constraints.NotNull
             "이름·파트·기수·팀은 회원 활동 정보에서 가져오므로 요청에 넣어도 반영되지 않는다.",
 )
 data class BusinessCardSaveRequest(
-    @field:Schema(description = "소속 구분(EMPLOYED: 재직, ENROLLED: 재학). 없으면 null", nullable = true, example = "EMPLOYED")
+    @field:Schema(
+        description = "소속 구분(EMPLOYED: 재직, ENROLLED: 재학). 없으면 null. 소속명 없이 구분만 보내도 된다",
+        nullable = true,
+        example = "EMPLOYED",
+    )
     val affiliationType: BusinessCardAffiliationType? = null,
     @field:Schema(
-        description = "소속명(회사명 또는 학교명). 없으면 null. 앞뒤 공백은 제거하고 공백만 있으면 없는 것으로 저장한다. affiliationType 과 함께 보내야 한다",
+        description =
+            "소속명(회사명 또는 학교명). 없으면 null. 앞뒤 공백은 제거하고 공백만 있으면 없는 것으로 저장한다. " +
+                "소속 구분 없이 소속명만 보내도 된다",
         nullable = true,
         example = "디프만",
     )

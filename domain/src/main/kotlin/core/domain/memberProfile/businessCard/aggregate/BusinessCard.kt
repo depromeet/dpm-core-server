@@ -8,7 +8,8 @@ import core.domain.memberProfile.businessCard.vo.BusinessCardId
  * 회원이 직접 입력하는 명함 내용. 회원당 하나만 가진다(DB UNIQUE(member_id)).
  *
  * 이름·파트·기수·팀은 명함에 저장하지 않는다. 회원 활동 정보에서 조회 시점에 읽어 온다.
- * 소속·소개·관심사는 모두 비어 있을 수 있다(null·빈 리스트). 관심사는 입력한 순서를 유지한다.
+ * 소속·소개·관심사는 모두 비어 있을 수 있다(null·빈 리스트). 소속 구분과 소속명은 서로 묶이지 않아
+ * 한쪽만 있어도 된다. 관심사는 입력한 순서를 유지한다.
  */
 class BusinessCard(
     val id: BusinessCardId? = null,
@@ -51,7 +52,6 @@ class BusinessCard(
             introduction: String?,
             interests: List<String>,
         ): BusinessCard {
-            require(affiliationName == null || affiliationType != null) { "affiliationName requires affiliationType" }
             require(affiliationName == null || affiliationName.isNotBlank()) { "affiliationName must not be blank" }
             require(codePoints(affiliationName) <= MAX_AFFILIATION_NAME_LENGTH) { "affiliationName is too long" }
             require(introduction == null || introduction.isNotBlank()) { "introduction must not be blank" }

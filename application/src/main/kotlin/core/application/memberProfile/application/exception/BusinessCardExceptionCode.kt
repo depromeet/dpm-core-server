@@ -9,10 +9,10 @@ enum class BusinessCardExceptionCode(
     @JvmField val code: String,
     @JvmField val message: String,
 ) : ExceptionCode {
-    INVALID_AFFILIATION(
+    AFFILIATION_NAME_TOO_LONG(
         HttpStatus.BAD_REQUEST,
         "BUSINESS_CARD-400-01",
-        "소속명은 소속 유형과 함께 입력해야 하고 ${BusinessCard.MAX_AFFILIATION_NAME_LENGTH}자를 넘을 수 없습니다",
+        "소속명은 ${BusinessCard.MAX_AFFILIATION_NAME_LENGTH}자를 넘을 수 없습니다",
     ),
     INTRODUCTION_TOO_LONG(
         HttpStatus.BAD_REQUEST,
