@@ -1,0 +1,710 @@
+package core.it.coffeeChat.stats
+
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
+import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestAcceptRequest
+import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
+import core.application.coffeeChat.review.application.service.CoffeeChatReviewCommandService
+import core.application.coffeeChat.stats.application.service.CoffeeChatStatsQueryService
+import core.application.coffeeChat.stats.presentation.response.CoffeeChatStatsResponse
+import core.application.common.exception.BusinessException
+import core.application.support.CoffeeChatReviewTestFixture.Companion.met
+import core.application.support.CoffeeChatReviewTestFixture.Companion.noShow
+import core.application.support.MutableClock
+import core.domain.coffeeChat.request.enums.CoffeeChatRejectReason
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.CLEAR_EXPLANATION
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.COMFORTABLE
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.INDUSTRY_INSIGHT
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.NEW_PERSPECTIVE
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.WELL_PREPARED
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewType
+import core.domain.coffeeChat.review.vo.CoffeeChatReviewPeriod
+import core.domain.coffeeChat.stats.port.outbound.CoffeeChatStatsPersistencePort
+import core.domain.coffeeChat.stats.service.CoffeeChatReviewAggregationRule
+import core.domain.member.vo.MemberId
+import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
+import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.PREVIOUS_COHORT
+import core.it.coffeeChat.review.CoffeeChatReviewMySqlFixture
+import core.persistence.coffeeChat.stats.repository.CoffeeChatStatsRepository
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.ExecuteListener
+import org.jooq.conf.ParamType
+import org.jooq.impl.DSL
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/**
+ * 명함의 커피챗 지표(응답 통계, 받은 후기 키워드 집계, 요약 모수)를 실제 MySQL 에서 검증한다.
+ * 명함·커피챗 설정·신청·회차·후기·후기 키워드 테이블은 배포 SQL(db/pending)의 DDL 로 다시 만든 것이다.
+ *
+ * Fake 로는 볼 수 없는 것
+ * - 집계 SQL 이 방향(받은 신청만, 상대가 쓴 후기만)을 실제로 가리는지, 다른 회원의 행이 섞이지 않는지
+ * - 응답 기한과 작성 기한의 경계가 DATETIME(6) 비교에서 마이크로초 단위로 맞는지
+ * - 응답 서비스(수락·거절·철회)와 후기 작성 서비스가 실제로 남긴 행이 집계에 어떻게 잡히는지
+ * - 한 번의 조회가 데이터 양과 무관하게 같은 수의 SQL 만 쓰는지, 그 SQL 이 기존 인덱스로 도는지
+ */
+@Tag("mysql-integration")
+@EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
+@SpringBootTest(
+    classes = [CoffeeChatStatsMySqlIntegrationTestApplication::class],
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+)
+// 통합 테스트 클래스마다 연결 풀(최대 30)을 따로 연다. 이 클래스가 끝나면 풀을 닫아, 같은 묶음의 뒤 클래스가 쓸 연결을 남긴다.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class CoffeeChatStatsMySqlIntegrationTest {
+    @Autowired lateinit var service: CoffeeChatStatsQueryService
+
+    @Autowired lateinit var statsPort: CoffeeChatStatsPersistencePort
+
+    @Autowired lateinit var responseService: CoffeeChatRequestResponseService
+
+    @Autowired lateinit var reviewService: CoffeeChatReviewCommandService
+
+    @Autowired lateinit var clock: MutableClock
+
+    @Autowired lateinit var dsl: DSLContext
+
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired lateinit var jdbc: JdbcTemplate
+
+    private lateinit var fixture: CoffeeChatReviewMySqlFixture
+
+    @BeforeEach
+    fun setUp() {
+        fixture = CoffeeChatReviewMySqlFixture(jdbc)
+        if (!deploymentTablesReady) {
+            fixture.recreateDeploymentTables()
+            deploymentTablesReady = true
+        }
+        fixture.reset()
+        clock.now = NOW
+        (1L..6L).forEach { fixture.deeper(it) }
+    }
+
+    // ---------- 값이 없을 때 ----------
+
+    @Test
+    fun `받은 신청과 받은 후기가 없으면 건수는 0 이고 비율·평균·요약은 null, 키워드는 빈 리스트다`() {
+        // 다른 회원끼리의 신청과 후기만 있다.
+        request(2, 3, "REJECTED", respondedAfter = Duration.ofHours(1))
+        fixture.review(fixture.appointment(2, 3), writerId = 2, comment = "좋았어요")
+
+        val stats = get(ME)
+
+        assertThat(stats.response.settledRequestCount).isZero()
+        assertThat(stats.response.respondedInTimeCount).isZero()
+        assertThat(stats.response.responseRate).isNull()
+        assertThat(stats.response.averageResponseSeconds).isNull()
+        assertThat(stats.reviewKeywords.reviewCount).isZero()
+        assertThat(stats.reviewKeywords.writerCount).isZero()
+        assertThat(stats.reviewKeywords.keywords).isEmpty()
+        assertThat(stats.summary).isNull()
+        assertThat(stats.summarySource.commentCount).isZero()
+        assertThat(stats.summarySource.writerCount).isZero()
+    }
+
+    // ---------- 응답 통계 ----------
+
+    @Test
+    fun `받은 신청만 세고 수락·거절은 응답, 기한 지난 대기와 만료는 무응답, 기한 남은 대기와 철회는 제외한다`() {
+        // 응답 2건: 수락(2시간 뒤), 거절(5시간 30분 뒤)
+        request(2, ME, "CONFIRMED", respondedAfter = Duration.ofHours(2))
+        request(3, ME, "REJECTED", respondedAfter = Duration.ofMinutes(330))
+        // 무응답 2건: 기한이 지났는데 대기로 남은 신청, 만료로 저장된 신청
+        request(4, ME, "PENDING")
+        request(5, ME, "EXPIRED", respondedAfter = Duration.ofDays(7))
+        // 분모에서 빠지는 3건: 기한이 남은 대기, 기한이 지난 뒤에 보는 철회, 기한이 남은 철회
+        request(6, ME, "PENDING", requestedAt = NOW.minus(Duration.ofDays(1)))
+        request(2, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(40), requestedAt = OLD.minus(Duration.ofDays(30)))
+        request(3, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1), requestedAt = NOW.minus(Duration.ofDays(1)))
+        // 내가 보낸 신청은 내 통계가 아니라 받은 회원의 통계다.
+        request(ME, 2, "REJECTED", respondedAfter = Duration.ofHours(90))
+        request(ME, 3, "PENDING")
+        // 다른 회원끼리의 신청
+        request(4, 5, "CONFIRMED", respondedAfter = Duration.ofHours(70))
+
+        val mine = get(ME).response
+
+        assertThat(mine.settledRequestCount).isEqualTo(4)
+        assertThat(mine.respondedInTimeCount).isEqualTo(2)
+        assertThat(mine.responseRate).isEqualTo(50)
+        // (2시간 + 5시간 30분) ÷ 2 = 3시간 45분. 철회·만료까지 걸린 시간과 다른 회원의 응답 시간은 들어가지 않는다.
+        assertThat(mine.averageResponseSeconds).isEqualTo(13_500)
+
+        // 내가 보낸 신청은 받은 회원 쪽에 잡힌다.
+        val second = get(2).response
+        assertThat(second.settledRequestCount).isEqualTo(1)
+        assertThat(second.respondedInTimeCount).isEqualTo(1)
+        assertThat(second.responseRate).isEqualTo(100)
+        assertThat(second.averageResponseSeconds).isEqualTo(324_000)
+        val third = get(3).response
+        assertThat(third.settledRequestCount).isEqualTo(1)
+        assertThat(third.respondedInTimeCount).isZero()
+        assertThat(third.responseRate).isEqualTo(0)
+        assertThat(third.averageResponseSeconds).isNull()
+    }
+
+    @Test
+    fun `대기와 철회만 받았으면 분모가 0 이라 비율과 평균이 null 이다`() {
+        request(2, ME, "PENDING", requestedAt = NOW.minus(Duration.ofDays(1)))
+        request(3, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1))
+
+        val stats = get(ME).response
+
+        assertThat(stats.settledRequestCount).isZero()
+        assertThat(stats.respondedInTimeCount).isZero()
+        assertThat(stats.responseRate).isNull()
+        assertThat(stats.averageResponseSeconds).isNull()
+    }
+
+    @Test
+    fun `대기 신청은 응답 기한 정각부터 무응답이고 직전 마이크로초까지는 분모에 없다`() {
+        val dueAt = Instant.parse("2027-01-21T04:05:06.123456Z")
+        request(2, ME, "PENDING", requestedAt = dueAt.minus(Duration.ofDays(7)), responseDueAt = dueAt)
+
+        clock.now = dueAt.minus(1, ChronoUnit.MICROS)
+        assertThat(get(ME).response.settledRequestCount).isZero()
+        assertThat(get(ME).response.responseRate).isNull()
+
+        clock.now = dueAt
+        val atDue = get(ME).response
+        assertThat(atDue.settledRequestCount).isEqualTo(1)
+        assertThat(atDue.respondedInTimeCount).isZero()
+        assertThat(atDue.responseRate).isEqualTo(0)
+        assertThat(atDue.averageResponseSeconds).isNull()
+
+        // 판정 시각의 마이크로초 아래는 버린다. 기한 직전 999 나노초는 아직 기한 전이다.
+        clock.now = dueAt.minusNanos(1)
+        assertThat(get(ME).response.settledRequestCount).isZero()
+    }
+
+    @Test
+    fun `평균 응답 시간은 마이크로초까지 더한 뒤 초 단위로 반올림한다`() {
+        // 1.4초 + 1.6초 + 1.499999초 = 4.499999초 → 평균 1.499999…초 → 1초
+        request(2, ME, "REJECTED", respondedAfter = Duration.ofMillis(1_400))
+        request(3, ME, "REJECTED", respondedAfter = Duration.ofMillis(1_600))
+        val last = request(4, ME, "CONFIRMED", respondedAfter = Duration.of(1_499_999, ChronoUnit.MICROS))
+        assertThat(get(ME).response.averageResponseSeconds).isEqualTo(1)
+
+        // 마지막 건이 1.5초면 합이 4.5초, 평균 1.5초 → 2초
+        fixture.requests.changeStatus(last, "CONFIRMED", OLD.plus(Duration.ofMillis(1_500)))
+        assertThat(get(ME).response.averageResponseSeconds).isEqualTo(2)
+    }
+
+    @Test
+    fun `응답 서비스로 수락·거절·철회한 신청이 그대로 통계에 잡힌다`() {
+        // 2026-12-29(화) 12:00 KST 에 받은 신청 네 건. 후보 일시는 2027-01-04(월) 19:00, 20:00 KST 다.
+        val requestedAt = Instant.parse("2026-12-29T03:00:00Z")
+        val accepted = request(2, ME, "PENDING", requestedAt = requestedAt)
+        val rejected = request(3, ME, "PENDING", requestedAt = requestedAt)
+        val withdrawn = request(4, ME, "PENDING", requestedAt = requestedAt)
+        request(5, ME, "PENDING", requestedAt = requestedAt)
+
+        // 응답 전에는 넷 다 기한이 남은 대기라 분모가 0 이다.
+        clock.now = requestedAt.plus(Duration.ofMinutes(30))
+        assertThat(get(ME).response.settledRequestCount).isZero()
+        assertThat(get(ME).response.responseRate).isNull()
+
+        clock.now = requestedAt.plus(Duration.ofHours(3))
+        responseService.accept(MemberId(ME), CoffeeChatRequestId(accepted), CoffeeChatRequestAcceptRequest("2027-01-04T19:00:00+09:00"))
+        clock.now = requestedAt.plus(Duration.ofHours(9))
+        responseService.reject(
+            MemberId(ME),
+            CoffeeChatRequestId(rejected),
+            CoffeeChatRequestRejectRequest(CoffeeChatRejectReason.SCHEDULE_MISMATCH, null),
+        )
+        clock.now = requestedAt.plus(Duration.ofHours(20))
+        responseService.withdraw(MemberId(4), CoffeeChatRequestId(withdrawn))
+
+        // 응답 직후: 수락·거절 2건만 분모에 든다. 철회와 기한이 남은 대기는 빠진다.
+        val early = get(ME).response
+        assertThat(early.settledRequestCount).isEqualTo(2)
+        assertThat(early.respondedInTimeCount).isEqualTo(2)
+        assertThat(early.responseRate).isEqualTo(100)
+        // (3시간 + 9시간) ÷ 2 = 6시간
+        assertThat(early.averageResponseSeconds).isEqualTo(21_600)
+
+        // 기한(신청 7일 뒤)이 지나면 응답하지 않은 한 건이 저장 상태는 대기인 채로 무응답이 된다.
+        clock.now = requestedAt.plus(Duration.ofDays(7))
+        val late = get(ME).response
+        assertThat(fixture.requests.requestCount("receiver_member_id = $ME and status = 'PENDING'")).isEqualTo(1)
+        assertThat(late.settledRequestCount).isEqualTo(3)
+        assertThat(late.respondedInTimeCount).isEqualTo(2)
+        assertThat(late.responseRate).isEqualTo(67)
+        assertThat(late.averageResponseSeconds).isEqualTo(21_600)
+    }
+
+    // ---------- 받은 후기 ----------
+
+    @Test
+    fun `키워드 건수·비율과 후기 수·작성자 수를 세고 한 줄 후기가 있는 후기의 모수를 따로 센다`() {
+        // 내가 받은 회원이었던 약속과 내가 신청자였던 약속 모두에서 상대가 쓴 후기를 센다.
+        fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("COMFORTABLE", "NEW_PERSPECTIVE"))
+        fixture.review(fixture.appointment(3, ME), writerId = 3, keywords = listOf("COMFORTABLE"), comment = "이야기가 유익했어요")
+        fixture.review(fixture.appointment(ME, 4), writerId = 4, keywords = listOf("WELL_PREPARED", "COMFORTABLE"), comment = "준비를 잘해 오셨어요")
+        fixture.review(fixture.appointment(ME, 5), writerId = 5, keywords = listOf("NEW_PERSPECTIVE"))
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(4)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(4)
+        assertThat(stats.reviewKeywords.keywords.map { Triple(it.keyword, it.count, it.rate) })
+            .containsExactly(
+                Triple(COMFORTABLE, 3L, 75),
+                Triple(NEW_PERSPECTIVE, 2L, 50),
+                Triple(WELL_PREPARED, 1L, 25),
+                Triple(CLEAR_EXPLANATION, 0L, 0),
+                Triple(INDUSTRY_INSIGHT, 0L, 0),
+            )
+        // 요약 모수는 한 줄 후기가 있는 2건, 그 작성자 2명이다. 요약 문장은 만들지 않는다.
+        assertThat(stats.summarySource.commentCount).isEqualTo(2)
+        assertThat(stats.summarySource.writerCount).isEqualTo(2)
+        assertThat(stats.summary).isNull()
+    }
+
+    @Test
+    fun `같은 작성자가 여러 약속에서 쓴 후기는 건수대로 세고 작성자 수는 한 번만 센다`() {
+        fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("COMFORTABLE"), comment = "첫 만남")
+        fixture.review(
+            fixture.appointment(ME, 2, meetingAt = MEETING_AT.plus(Duration.ofDays(1))),
+            writerId = 2,
+            keywords = listOf("COMFORTABLE", "INDUSTRY_INSIGHT"),
+            comment = "두 번째 만남",
+        )
+        fixture.review(
+            fixture.appointment(2, ME, meetingAt = MEETING_AT.plus(Duration.ofDays(2))),
+            writerId = 2,
+            keywords = listOf("INDUSTRY_INSIGHT"),
+        )
+        fixture.review(fixture.appointment(3, ME), writerId = 3, keywords = listOf("INDUSTRY_INSIGHT"))
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(4)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(2)
+        assertThat(stats.summarySource.commentCount).isEqualTo(2)
+        assertThat(stats.summarySource.writerCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.map { Triple(it.keyword, it.count, it.rate) }.take(2))
+            .containsExactly(Triple(INDUSTRY_INSIGHT, 3L, 75), Triple(COMFORTABLE, 2L, 50))
+    }
+
+    @Test
+    fun `노쇼 접수는 집계에 들지 않고 있든 없든 응답이 같다`() {
+        val received = fixture.appointment(2, ME)
+        val sent = fixture.appointment(ME, 3)
+        val withoutNoShow = get(ME)
+        fixture.review(received, writerId = 2, type = "NO_SHOW")
+        fixture.review(sent, writerId = 3, type = "NO_SHOW")
+
+        assertThat(get(ME)).isEqualTo(withoutNoShow)
+        assertThat(withoutNoShow.reviewKeywords.reviewCount).isZero()
+        assertThat(withoutNoShow.reviewKeywords.keywords).isEmpty()
+
+        // 만난 후기와 섞여 있어도 만난 후기만 센다.
+        fixture.review(fixture.appointment(4, ME), writerId = 4, keywords = listOf("CLEAR_EXPLANATION"), comment = "설명이 좋았어요")
+        val stats = get(ME)
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(1)
+        assertThat(stats.summarySource.commentCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.first().let { it.keyword to it.rate }).isEqualTo(CLEAR_EXPLANATION to 100)
+    }
+
+    @Test
+    fun `내가 쓴 후기는 내 집계에 들지 않고 상대의 집계에 든다`() {
+        val appointment = fixture.appointment(ME, 2)
+        fixture.review(appointment, writerId = ME, keywords = listOf("WELL_PREPARED"), comment = "준비를 잘해 오셨어요")
+
+        val mine = get(ME)
+        assertThat(mine.reviewKeywords.reviewCount).isZero()
+        assertThat(mine.reviewKeywords.keywords).isEmpty()
+        assertThat(mine.summarySource.commentCount).isZero()
+
+        val counterpart = get(2)
+        assertThat(counterpart.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(counterpart.reviewKeywords.writerCount).isEqualTo(1)
+        assertThat(counterpart.reviewKeywords.keywords.first().let { it.keyword to it.count }).isEqualTo(WELL_PREPARED to 1L)
+        assertThat(counterpart.summarySource.commentCount).isEqualTo(1)
+
+        // 상대도 쓰면 각자 상대가 쓴 한 건씩만 받는다.
+        fixture.review(appointment, writerId = 2, keywords = listOf("COMFORTABLE"))
+        assertThat(get(ME).reviewKeywords.let { it.reviewCount to it.keywords.first().keyword }).isEqualTo(1L to COMFORTABLE)
+        assertThat(get(ME).summarySource.commentCount).isZero()
+        assertThat(get(2).reviewKeywords.let { it.reviewCount to it.keywords.first().keyword }).isEqualTo(1L to WELL_PREPARED)
+    }
+
+    @Test
+    fun `다른 회원끼리의 약속에 남은 후기는 섞이지 않는다`() {
+        val others = fixture.appointment(3, 4)
+        fixture.review(others, writerId = 3, keywords = listOf("COMFORTABLE"), comment = "좋았어요")
+        fixture.review(others, writerId = 4, keywords = listOf("NEW_PERSPECTIVE"))
+        fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("INDUSTRY_INSIGHT"))
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(INDUSTRY_INSIGHT)
+        assertThat(stats.summarySource.commentCount).isZero()
+        assertThat(get(5).reviewKeywords.reviewCount).isZero()
+    }
+
+    @Test
+    fun `작성 기간이 끝나지 않은 약속의 후기는 집계에 들지 않고 기한 정각부터 든다`() {
+        // 2027-01-18(월) 19:00 KST 약속. 작성 기한은 2027-01-21(목) 00:00 KST 다.
+        val closesAt = Instant.parse("2027-01-20T15:00:00Z")
+        val appointment = fixture.appointment(2, ME, meetingAt = Instant.parse("2027-01-18T10:00:00Z"))
+        fixture.review(appointment, writerId = 2, keywords = listOf("CLEAR_EXPLANATION"), comment = "설명이 좋았어요")
+
+        listOf(NOW, closesAt.minus(1, ChronoUnit.MICROS)).forEach { now ->
+            clock.now = now
+            val before = get(ME)
+            assertThat(before.reviewKeywords.reviewCount).describedAs(now.toString()).isZero()
+            assertThat(before.reviewKeywords.keywords).isEmpty()
+            assertThat(before.summarySource.commentCount).isZero()
+        }
+
+        clock.now = closesAt
+        val after = get(ME)
+        assertThat(after.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(after.reviewKeywords.keywords.first().keyword).isEqualTo(CLEAR_EXPLANATION)
+        assertThat(after.summarySource.commentCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `약속 시작 시각이 KST 자정 경계의 어느 쪽인지에 따라 같은 시각에도 집계 여부가 갈린다`() {
+        // 2027-01-20 12:00 KST 에는 2027-01-17 까지의 약속만 작성 기간이 끝났다. 경계는 2027-01-18 00:00 KST 다.
+        val boundary = Instant.parse("2027-01-17T15:00:00Z")
+        fixture.review(
+            fixture.appointment(2, ME, meetingAt = boundary.minus(1, ChronoUnit.MICROS)),
+            writerId = 2,
+            keywords = listOf("COMFORTABLE"),
+        )
+        fixture.review(fixture.appointment(3, ME, meetingAt = boundary), writerId = 3, keywords = listOf("NEW_PERSPECTIVE"))
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.first().keyword).isEqualTo(COMFORTABLE)
+        // 하루가 지나면 둘 다 든다.
+        clock.now = NOW.plus(Duration.ofDays(1))
+        assertThat(get(ME).reviewKeywords.reviewCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `저장소에 건 조건은 약속마다 작성 기간을 판정한 결과와 같은 후기를 고른다`() {
+        // KST 날짜 경계 앞뒤에 약속을 촘촘히 두고, 여러 판정 시각에서 도메인 규칙과 SQL 의 결과를 맞춰 본다.
+        val starts =
+            listOf("2027-01-15T14:59:59.999999Z", "2027-01-15T15:00:00Z", "2027-01-16T03:00:00Z", "2027-01-16T14:59:59.999999Z")
+                .plus(listOf("2027-01-16T15:00:00Z", "2027-01-17T00:00:00Z", "2027-01-17T14:59:59.999999Z", "2027-01-17T15:00:00Z"))
+                .map(Instant::parse)
+        starts.forEach { start -> fixture.review(fixture.appointment(2, ME, meetingAt = start), writerId = 2) }
+
+        val nows =
+            listOf("2027-01-17T14:59:59.999999Z", "2027-01-17T15:00:00Z", "2027-01-18T14:59:59.999999Z", "2027-01-18T15:00:00Z")
+                .plus(listOf("2027-01-19T03:00:00Z", "2027-01-19T14:59:59.999999Z", "2027-01-19T15:00:00Z", "2027-01-20T15:00:00Z"))
+                .map(Instant::parse)
+        val counts =
+            nows.map { now ->
+                clock.now = now
+                val expected =
+                    starts.count { start ->
+                        CoffeeChatReviewAggregationRule.isAggregatedAt(
+                            CoffeeChatReviewType.MET,
+                            CoffeeChatReviewPeriod.of(start),
+                            now,
+                        )
+                    }
+                assertThat(get(ME).reviewKeywords.reviewCount).describedAs(now.toString()).isEqualTo(expected.toLong())
+                expected
+            }
+        // 판정 시각이 지나면서 0건에서 전부까지 늘어난다.
+        assertThat(counts).isEqualTo(listOf(0, 1, 1, 4, 4, 4, 7, 8))
+    }
+
+    @Test
+    fun `확정이 아닌 신청에 남은 후기는 집계에 들지 않는다`() {
+        val appointment = fixture.appointment(2, ME)
+        fixture.review(appointment, writerId = 2, keywords = listOf("COMFORTABLE"), comment = "좋았어요")
+        assertThat(get(ME).reviewKeywords.reviewCount).isEqualTo(1)
+
+        // 지금은 확정을 되돌리는 기능이 없다. 그런 행이 생기더라도 약속이 아니면 세지 않는다.
+        fixture.requests.changeStatus(appointment, "WITHDRAWN", NOW, confirmedStartAt = MEETING_AT)
+        val stats = get(ME)
+        assertThat(stats.reviewKeywords.reviewCount).isZero()
+        assertThat(stats.reviewKeywords.keywords).isEmpty()
+        assertThat(stats.summarySource.commentCount).isZero()
+    }
+
+    @Test
+    fun `후기 작성 서비스로 쓴 후기와 노쇼 접수가 작성 기간이 끝난 뒤 상대의 집계에만 잡힌다`() {
+        val met = fixture.appointment(ME, 2)
+        val noShow = fixture.appointment(ME, 3)
+        // 2027-01-05(화) 12:00 KST. 기본 약속(2027-01-04 19:00 KST)의 작성 기간 안이다.
+        clock.now = Instant.parse("2027-01-05T03:00:00Z")
+        reviewService.write(MemberId(ME), CoffeeChatRequestId(met), met(listOf(WELL_PREPARED, COMFORTABLE), "준비를 잘해 오셨어요"))
+        reviewService.write(MemberId(2), CoffeeChatRequestId(met), met(listOf(NEW_PERSPECTIVE), null))
+        reviewService.write(MemberId(3), CoffeeChatRequestId(noShow), noShow())
+
+        // 작성 기간 중에는 아무에게도 잡히지 않는다.
+        listOf(ME, 2L, 3L).forEach { assertThat(get(it).reviewKeywords.reviewCount).describedAs("member $it").isZero() }
+
+        // 작성 기한(2027-01-07 00:00 KST) 정각부터 잡힌다.
+        clock.now = Instant.parse("2027-01-06T15:00:00Z")
+        val mine = get(ME)
+        assertThat(mine.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(mine.reviewKeywords.writerCount).isEqualTo(1)
+        assertThat(mine.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(NEW_PERSPECTIVE)
+        // 키워드만 고른 후기라 요약 모수는 0 이다. 노쇼 접수는 어디에도 없다.
+        assertThat(mine.summarySource.commentCount).isZero()
+        val second = get(2)
+        assertThat(second.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(second.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword })
+            .containsExactly(WELL_PREPARED, COMFORTABLE)
+        assertThat(second.summarySource.commentCount).isEqualTo(1)
+        assertThat(second.summarySource.writerCount).isEqualTo(1)
+        assertThat(get(3).reviewKeywords.reviewCount).isZero()
+    }
+
+    // ---------- 접근 규칙 ----------
+
+    @Test
+    fun `명함을 등록하지 않은 회원은 BUSINESS_CARD-404-01, 현재 기수 활동 회원이 아니면 MEMBER-404-04 다`() {
+        val deepers = fixture.requests.deepers
+        // 현재 기수 활동 회원이지만 명함 미등록
+        fixture.requests.deeper(10, card = false)
+        // 명함은 있지만 이전 기수에만 소속, 현재 기수 활동 정지, 탈퇴
+        deepers.member(11, part = "SERVER")
+        deepers.join(11, PREVIOUS_COHORT)
+        deepers.card(11)
+        deepers.member(12, part = "SERVER")
+        deepers.join(12, CURRENT_COHORT, activity = "INACTIVE")
+        deepers.card(12)
+        deepers.member(13, part = "SERVER", status = "WITHDRAWN", deleted = true)
+        deepers.join(13, CURRENT_COHORT)
+        deepers.card(13)
+        // 지표가 있어도 대상이 아니면 보여 주지 않는다.
+        listOf(10L, 11L, 12L, 13L).forEach {
+            request(2, it, "REJECTED", respondedAfter = Duration.ofHours(1))
+            fixture.review(fixture.appointment(3, it), writerId = 3)
+        }
+
+        assertCode("BUSINESS_CARD-404-01") { get(10) }
+        listOf(11L, 12L, 13L, 9_999_999L).forEach { memberId ->
+            assertCode("MEMBER-404-04", "member $memberId") { get(memberId) }
+        }
+    }
+
+    // ---------- 조회 방식 ----------
+
+    @Test
+    fun `조회에 쓰는 SQL 수는 신청과 후기가 늘어도 같고 집계는 세 번이다`() {
+        request(2, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
+        fixture.review(fixture.appointment(3, ME), writerId = 3, comment = "좋았어요")
+        val criteria = CoffeeChatReviewAggregationRule.criteriaAt(NOW)
+        val small = selectStatements { get(ME) }
+        val smallEmpty = selectStatements { get(6) }
+
+        // 회원 60명이 각자 신청 4건(수락·거절·무응답·철회)을 보내고 확정 약속마다 키워드 2개와 한 줄 후기를 남긴다.
+        seedVolume(firstMemberId = 1_000, members = 60)
+
+        val large = get(ME)
+        assertThat(large.response.settledRequestCount).isEqualTo(1 + 60 * 3 + 1)
+        assertThat(large.reviewKeywords.reviewCount).isEqualTo(61)
+        assertThat(large.reviewKeywords.writerCount).isEqualTo(61)
+        assertThat(selectStatements { get(ME) }).isEqualTo(small)
+        assertThat(selectStatements { get(6) }).isEqualTo(smallEmpty).isEqualTo(small)
+        // 집계 자체는 메서드마다 한 번, 합쳐서 세 번이다. 나머지는 접근 확인(활성 기수, 프로필 카드, 명함)이다.
+        assertThat(selectStatements { statsPort.tallyReceivedRequests(MemberId(ME), NOW) }).isEqualTo(1)
+        assertThat(selectStatements { statsPort.tallyReceivedReviews(MemberId(ME), criteria) }).isEqualTo(1)
+        assertThat(selectStatements { statsPort.countReceivedReviewKeywords(MemberId(ME), criteria) }).isEqualTo(1)
+    }
+
+    @Test
+    fun `집계 SQL 은 회원 컬럼으로 시작하는 기존 인덱스로 신청을 찾고 후기는 유니크 키로 찾는다`() {
+        request(2, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
+        seedVolume(firstMemberId = 1_000, members = 60)
+        // 다른 회원끼리의 신청과 후기도 넉넉히 둔다. 표가 작으면 옵티마이저가 인덱스 대신 전체 읽기를 고를 수 있다.
+        (1_000L until 1_060L).forEach { memberId ->
+            val other = if (memberId == 1_059L) 1_000L else memberId + 1
+            request(memberId, other, "REJECTED", respondedAfter = Duration.ofHours(1))
+            fixture.review(fixture.appointment(memberId, other), writerId = memberId)
+        }
+        listOf("coffee_chat_requests", "coffee_chat_reviews", "coffee_chat_review_keywords").forEach {
+            jdbc.queryForList("analyze table $it")
+        }
+
+        val statements = mutableListOf<String>()
+        val listener =
+            object : ExecuteListener {
+                override fun executeStart(ctx: ExecuteContext) {
+                    ctx.query()?.let { statements += it.getSQL(ParamType.INLINED) }
+                }
+            }
+        val repository = CoffeeChatStatsRepository(DSL.using(dsl.configuration().derive(listener)))
+        val criteria = CoffeeChatReviewAggregationRule.criteriaAt(NOW)
+        repository.tallyReceivedRequests(MemberId(ME), NOW)
+        repository.tallyReceivedReviews(MemberId(ME), criteria)
+        repository.countReceivedReviewKeywords(MemberId(ME), criteria)
+        assertThat(statements).hasSize(3)
+
+        val plans = statements.map { sql -> jdbc.queryForList("explain $sql") }
+        plans.forEachIndexed { index, plan ->
+            println("[864-explain] ${statements[index]}")
+            plan.forEach { row ->
+                println("[864-explain]   " + listOf("id", "select_type", "table", "type", "key", "ref", "rows", "Extra").joinToString(" | ") { "$it=${row[it]}" })
+            }
+        }
+
+        fun keysOf(
+            plan: List<Map<String, Any?>>,
+            table: String,
+        ) = plan.filter { it["table"] == table }.map { it["key"]?.toString() }
+
+        // 어느 표도 전체를 읽지 않는다(유니온을 합친 파생 테이블은 제외).
+        plans.flatten().filter { it["table"]?.toString()?.startsWith("coffee_chat_") == true }.forEach { row ->
+            assertThat(row["type"].toString()).describedAs(row.toString()).isNotIn("ALL", "index")
+            assertThat(row["key"]).describedAs(row.toString()).isNotNull()
+        }
+        // 받은 신청 집계: 받은 회원으로 시작하는 인덱스
+        assertThat(keysOf(plans[0], "coffee_chat_requests")).hasSize(1).allMatch { it in RECEIVER_INDEXES }
+        // 받은 후기 집계: 신청자 쪽과 받은 회원 쪽을 각각 회원으로 시작하는 인덱스로 찾고, 후기는 (신청, 작성자) 유니크 키로 찾는다.
+        listOf(plans[1], plans[2]).forEach { plan ->
+            val requestKeys = keysOf(plan, "coffee_chat_requests")
+            assertThat(requestKeys).hasSize(2)
+            assertThat(requestKeys.count { it in REQUESTER_INDEXES }).isEqualTo(1)
+            assertThat(requestKeys.count { it in RECEIVER_INDEXES }).isEqualTo(1)
+            assertThat(keysOf(plan, "coffee_chat_reviews")).containsExactly(REVIEW_UNIQUE_KEY)
+        }
+        assertThat(keysOf(plans[2], "coffee_chat_review_keywords")).hasSize(1).doesNotContainNull()
+    }
+
+    /**
+     * [members] 명이 각자 [ME] 에게 신청 4건(수락·거절·기한 지난 대기·철회)을 보내고, 수락한 약속에 후기를 남긴다.
+     * 후기는 키워드 2개와 한 줄 후기가 있다.
+     */
+    private fun seedVolume(
+        firstMemberId: Long,
+        members: Int,
+    ) {
+        (firstMemberId until firstMemberId + members).forEach { memberId ->
+            fixture.requests.deepers.member(memberId, part = "SERVER")
+            fixture.requests.deepers.join(memberId, CURRENT_COHORT)
+            val appointment = fixture.appointment(memberId, ME)
+            request(memberId, ME, "REJECTED", respondedAfter = Duration.ofHours(2))
+            request(memberId, ME, "PENDING")
+            request(memberId, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1))
+            fixture.review(appointment, writerId = memberId, comment = "후기 $memberId", keywords = listOf("COMFORTABLE", "WELL_PREPARED"))
+        }
+    }
+
+    /** 신청 한 건을 직접 넣는다. 기본 신청 시각은 기준 시각의 15일 전이라 기본 응답 기한(7일)이 이미 지났다. */
+    private fun request(
+        requesterId: Long,
+        receiverId: Long,
+        status: String,
+        respondedAfter: Duration = Duration.ZERO,
+        requestedAt: Instant = OLD,
+        responseDueAt: Instant = requestedAt.plus(Duration.ofDays(7)),
+    ): Long {
+        check(status in CoffeeChatRequestStatus.entries.map { it.name })
+        return fixture.requests.request(
+            requesterId = requesterId,
+            receiverId = receiverId,
+            status = status,
+            requestedAt = requestedAt,
+            statusChangedAt = requestedAt.plus(respondedAfter),
+            responseDueAt = responseDueAt,
+        )
+    }
+
+    private fun get(memberId: Long): CoffeeChatStatsResponse = service.getStats(MemberId(memberId))
+
+    /**
+     * [block] 이 실행한 SELECT 문 수. 한 트랜잭션은 연결 하나를 쓰므로 그 연결의 세션 상태값(Com_select) 차이로 센다.
+     * JPA 와 jOOQ 가 같은 연결을 쓰기 때문에 둘 다 잡힌다. SHOW STATUS 자신은 Com_select 에 들어가지 않는다.
+     */
+    private fun selectStatements(block: () -> Unit): Long =
+        TransactionTemplate(transactionManager).execute {
+            val before = comSelect()
+            block()
+            comSelect() - before
+        }!!
+
+    private fun comSelect(): Long = jdbc.queryForObject("show session status like 'Com_select'") { rs, _ -> rs.getLong(2) }!!
+
+    private fun assertCode(
+        code: String,
+        description: String = code,
+        block: () -> Unit,
+    ) {
+        assertThatThrownBy { block() }
+            .describedAs(description)
+            .isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode().getCode()).describedAs(description).isEqualTo(code) }
+    }
+
+    companion object {
+        private const val ME = 1L
+
+        /** 2027-01-20(수) 12:00 KST. 기본 약속(2027-01-04 19:00 KST)의 작성 기간이 끝난 뒤다. */
+        private val NOW: Instant = Instant.parse("2027-01-20T03:00:00Z")
+
+        /** 기준 시각의 15일 전. 기본 응답 기한(7일)이 이미 지났다. */
+        private val OLD: Instant = NOW.minus(Duration.ofDays(15))
+
+        private val MEETING_AT: Instant = CoffeeChatReviewMySqlFixture.MEETING_AT
+
+        /** 받은 회원 컬럼으로 시작하는 인덱스. */
+        private val RECEIVER_INDEXES =
+            setOf("idx_coffee_chat_requests_receiver_cohort_status", "idx_coffee_chat_requests_receiver_confirmed_start")
+
+        /** 신청자 컬럼으로 시작하는 인덱스. */
+        private val REQUESTER_INDEXES =
+            setOf(
+                "idx_coffee_chat_requests_requester_status_receiver",
+                "idx_coffee_chat_requests_requester_confirmed_start",
+                "uk_coffee_chat_requests_requester_request_key",
+            )
+        private const val REVIEW_UNIQUE_KEY = "uk_coffee_chat_reviews_request_writer"
+
+        // 배포 DDL 로 다시 만드는 일은 클래스마다 한 번만 한다.
+        private var deploymentTablesReady = false
+
+        @JvmStatic
+        @BeforeAll
+        fun requireDisposableLocalDatabase() = AttendanceConcurrencyMySqlIntegrationTest.requireDisposableLocalDatabase()
+
+        /** 외래키를 남겨 두지 않는다. 재생성이 성공했는지와 무관하게 항상 실행된다. */
+        @JvmStatic
+        @AfterAll
+        fun cleanUp(
+            @Autowired jdbc: JdbcTemplate,
+        ) {
+            deploymentTablesReady = false
+            CoffeeChatReviewMySqlFixture.cleanUp(jdbc)
+        }
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun mysqlProperties(registry: DynamicPropertyRegistry) = AttendanceConcurrencyMySqlIntegrationTest.mysqlProperties(registry)
+    }
+}
