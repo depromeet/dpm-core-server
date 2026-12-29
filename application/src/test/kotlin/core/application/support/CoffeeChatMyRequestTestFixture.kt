@@ -60,17 +60,23 @@ class FakeCoffeeChatMyRequestPersistencePort(
     var injectedKeys: List<CoffeeChatMyRequestKey> = emptyList()
 
     @Synchronized
+    override fun countUpcomingAppointments(
+        memberId: MemberId,
+        startAfter: Instant,
+    ): Long {
+        calls += Call("upcomingCount", memberId, startAfter)
+        return upcomingAppointments(memberId, startAfter).size.toLong()
+    }
+
+    @Synchronized
     override fun findUpcomingAppointments(
         memberId: MemberId,
         startAfter: Instant,
+        cursor: CoffeeChatMyRequestKey?,
+        limit: Int,
     ): List<CoffeeChatMyRequestKey> {
-        calls += Call("upcoming", memberId, startAfter)
-        return injectedKeys +
-            mine(memberId)
-                .filter { it.status == CoffeeChatRequestStatus.CONFIRMED }
-                .filter { requireNotNull(it.confirmedStartAt).isAfter(startAfter) }
-                .map { CoffeeChatMyRequestKey(requireNotNull(it.confirmedStartAt), it.requireId()) }
-                .sortedWith(compareBy<CoffeeChatMyRequestKey> { it.sortAt }.thenBy { it.id.value })
+        calls += Call("upcoming", memberId, startAfter, cursor = cursor, limit = limit)
+        return oldestFirst(upcomingAppointments(memberId, startAfter), cursor, limit)
     }
 
     @Synchronized
@@ -169,6 +175,15 @@ class FakeCoffeeChatMyRequestPersistencePort(
     private fun CoffeeChatRequest.isPendingAt(now: Instant): Boolean =
         status == CoffeeChatRequestStatus.PENDING && responseDueAt.isAfter(now)
 
+    private fun upcomingAppointments(
+        memberId: MemberId,
+        startAfter: Instant,
+    ): List<CoffeeChatMyRequestKey> =
+        mine(memberId)
+            .filter { it.status == CoffeeChatRequestStatus.CONFIRMED }
+            .filter { requireNotNull(it.confirmedStartAt).isAfter(startAfter) }
+            .map { CoffeeChatMyRequestKey(requireNotNull(it.confirmedStartAt), it.requireId()) }
+
     private fun pastAppointments(
         memberId: MemberId,
         startUntil: Instant,
@@ -203,6 +218,22 @@ class FakeCoffeeChatMyRequestPersistencePort(
                 cursor == null ||
                     key.sortAt.isBefore(cursor.sortAt) ||
                     (key.sortAt == cursor.sortAt && key.id.value < cursor.id.value)
+            }
+        return (injectedKeys + afterCursor).take(limit)
+    }
+
+    /** 예정된 약속의 순서: 정렬 값이 작은 순, 같으면 신청 ID 가 작은 순. 커서 다음은 그보다 뒤(더 늦은 약속)다. */
+    private fun oldestFirst(
+        keys: List<CoffeeChatMyRequestKey>,
+        cursor: CoffeeChatMyRequestKey?,
+        limit: Int,
+    ): List<CoffeeChatMyRequestKey> {
+        val oldestFirst = compareBy<CoffeeChatMyRequestKey> { it.sortAt }.thenBy { it.id.value }
+        val afterCursor =
+            keys.sortedWith(oldestFirst).filter { key ->
+                cursor == null ||
+                    key.sortAt.isAfter(cursor.sortAt) ||
+                    (key.sortAt == cursor.sortAt && key.id.value > cursor.id.value)
             }
         return (injectedKeys + afterCursor).take(limit)
     }

@@ -7,18 +7,21 @@ import core.domain.member.vo.MemberId
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
-@Schema(description = "예정된 커피챗 약속 목록. 약속 시작 시각이 이른 순이다")
+@Schema(description = "예정된 커피챗 약속 목록의 한 페이지. 약속 시작 시각이 이른 순이다")
 data class CoffeeChatUpcomingAppointmentsResponse(
-    @field:Schema(description = "예정된 약속 수. appointments 의 길이와 같다", example = "2")
+    @field:Schema(description = "예정된 약속 수. 아직 시작하지 않은 확정 약속 전체의 수이며 페이지와 무관하다", example = "2")
     val totalCount: Long,
-    @field:Schema(description = "예정된 약속 전부. 없으면 빈 배열")
+    @field:Schema(description = "이 페이지의 약속. 대상이 없으면 빈 배열")
     val appointments: List<CoffeeChatUpcomingAppointmentResponse>,
-) {
-    companion object {
-        fun of(appointments: List<CoffeeChatUpcomingAppointmentResponse>): CoffeeChatUpcomingAppointmentsResponse =
-            CoffeeChatUpcomingAppointmentsResponse(totalCount = appointments.size.toLong(), appointments = appointments)
-    }
-}
+    @field:Schema(description = "다음 페이지가 있는지 여부", example = "false")
+    val hasNext: Boolean,
+    @field:Schema(
+        description = "다음 페이지(더 늦게 시작하는 약속)를 요청할 때 cursor 로 그대로 보내는 값. 다음 페이지가 없으면 null",
+        example = "MTc5ODUwMjQwMDAwMDAwMDoxNTI",
+        nullable = true,
+    )
+    val nextCursor: String?,
+)
 
 /**
  * 예정된 약속 한 건. 확정된 약속의 당사자에게만 나가는 목록이라 오픈채팅 링크를 함께 준다.

@@ -23,12 +23,25 @@ import java.time.Instant
  */
 interface CoffeeChatMyRequestPersistencePort {
     /**
-     * 확정된 약속 중 시작 시각이 [startAfter] 보다 뒤인 것 전부. 시작 시각이 이른 순이고 같은 시각이면 신청 ID 가 작은 순이다.
+     * 확정된 약속 중 시작 시각이 [startAfter] 보다 뒤인 것(예정된 약속)의 건수.
      * [startAfter] 는 [core.domain.coffeeChat.request.service.CoffeeChatAppointmentPhaseRule.pastUntil] 의 값이다.
+     */
+    fun countUpcomingAppointments(
+        memberId: MemberId,
+        startAfter: Instant,
+    ): Long
+
+    /**
+     * 예정된 약속을 시작 시각이 이른 순(같은 시각이면 신청 ID 가 작은 순)으로 [limit] 건까지 읽는다.
+     * 대상 조건은 [countUpcomingAppointments] 와 같다. 다른 목록과 달리 오름차순이라 커서 다음은 더 늦은 약속이다.
+     *
+     * @param cursor null 이면 처음부터, 아니면 이 위치 다음(더 늦게 시작하는 약속)부터
      */
     fun findUpcomingAppointments(
         memberId: MemberId,
         startAfter: Instant,
+        cursor: CoffeeChatMyRequestKey?,
+        limit: Int,
     ): List<CoffeeChatMyRequestKey>
 
     /** 응답을 기다리는 신청(저장 상태가 대기이고 응답 기한이 [now] 보다 뒤)의 방향별 건수. */

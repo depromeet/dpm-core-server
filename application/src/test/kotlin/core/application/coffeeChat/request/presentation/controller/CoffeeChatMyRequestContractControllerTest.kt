@@ -132,6 +132,11 @@ class CoffeeChatMyRequestContractControllerTest {
         fixture.lists.calls.clear()
 
         listOf(
+            "$UPCOMING?size=0",
+            "$UPCOMING?size=51",
+            "$UPCOMING?size=abc",
+            "$UPCOMING?cursor=!!!",
+            "$UPCOMING?cursor=",
             "$PENDING?direction=INBOX",
             "$PENDING?direction=received",
             "$PENDING?size=0",
@@ -159,10 +164,16 @@ class CoffeeChatMyRequestContractControllerTest {
     @Test
     fun `파라미터를 생략하면 전체 방향과 첫 페이지와 크기 20 이고 경계값 1 과 50 은 받는다`() {
         repeat(21) { confirmed(ME, OTHER, NOW.minus(Duration.ofDays(1L + it))) }
+        repeat(21) { confirmed(ME, OTHER, NOW.plus(Duration.ofDays(1L + it))) }
         repeat(21) { pending(ME, OTHER, NOW.minusSeconds(100L + it)) }
         repeat(21) { closed(CoffeeChatRequestStatus.REJECTED, ME, OTHER, NOW.minusSeconds(100L + it)) }
 
-        mapOf(PENDING to "requests", MET to "appointments", UNMATCHED to "requests").forEach { (path, items) ->
+        mapOf(
+            UPCOMING to "appointments",
+            PENDING to "requests",
+            MET to "appointments",
+            UNMATCHED to "requests",
+        ).forEach { (path, items) ->
             val default = data(authenticated(get(path), ME))
             assertThat(default[items]).describedAs(path).hasSize(20)
             assertThat(default["hasNext"].asBoolean()).describedAs(path).isTrue()
@@ -177,6 +188,13 @@ class CoffeeChatMyRequestContractControllerTest {
             assertThat(data(authenticated(get("$path?size=50"), ME))[items]).describedAs(path).hasSize(21)
         }
         assertThat(data(authenticated(get(PENDING), ME))["counts"]["all"].asLong()).isEqualTo(21)
+        // 예정된 약속의 건수는 페이지와 무관한 전체 수이고, 페이지를 이어도 시작 시각이 이른 순이 유지된다.
+        val firstUpcoming = data(authenticated(get("$UPCOMING?size=20"), ME))
+        val lastUpcoming = data(authenticated(get(UPCOMING).param("cursor", firstUpcoming["nextCursor"].asText()), ME))
+        assertThat(listOf(firstUpcoming, lastUpcoming).map { it["totalCount"].asLong() }).containsOnly(21L)
+        val upcomingStarts = (firstUpcoming["appointments"] + lastUpcoming["appointments"]).map { it["confirmedStartAt"].asText() }
+        assertThat(upcomingStarts).hasSize(21).doesNotHaveDuplicates().isSorted()
+        assertThat(data(authenticated(get("$UPCOMING?size="), ME))["appointments"]).hasSize(20)
         assertThat(data(authenticated(get("$PENDING?direction=ALL"), ME))["requests"]).hasSize(20)
         assertThat(data(authenticated(get("$PENDING?direction=RECEIVED"), ME))["requests"]).isEmpty()
         assertThat(data(authenticated(get("$PENDING?direction=SENT&size=50"), ME))["requests"]).hasSize(21)
@@ -191,8 +209,11 @@ class CoffeeChatMyRequestContractControllerTest {
 
         val response = data(authenticated(get(UPCOMING), ME))
 
-        assertThat(response.fieldNames().asSequence().toList()).containsExactlyInAnyOrder("totalCount", "appointments")
+        assertThat(response.fieldNames().asSequence().toList())
+            .containsExactlyInAnyOrder("totalCount", "appointments", "hasNext", "nextCursor")
         assertThat(response["totalCount"].asLong()).isEqualTo(1)
+        assertThat(response["hasNext"].asBoolean()).isFalse()
+        assertThat(response["nextCursor"].isNull).isTrue()
         val item = response["appointments"].single()
         assertThat(item.fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*UPCOMING_FIELDS.toTypedArray())
         assertThat(item["requestId"].asLong()).isEqualTo(id)
@@ -327,7 +348,7 @@ class CoffeeChatMyRequestContractControllerTest {
         assertThat(unmatched["totalCount"].asLong()).isZero()
         assertThat(unmatched["requests"].isArray).isTrue()
         assertThat(unmatched["requests"]).isEmpty()
-        listOf(pending, met, unmatched).forEach {
+        listOf(upcoming, pending, met, unmatched).forEach {
             assertThat(it["hasNext"].asBoolean()).isFalse()
             assertThat(it["nextCursor"].isNull).isTrue()
         }
@@ -363,12 +384,9 @@ class CoffeeChatMyRequestContractControllerTest {
         }
         // 로그인한 회원 ID 는 파라미터로 드러나지 않는다. 500 은 공통 예외 처리기에서 모든 경로에 붙는다.
         val upcoming = operations.getValue(UPCOMING)
-        assertThat(upcoming.path("parameters").isMissingNode).isTrue()
-        // 400 은 파라미터가 없는 예정된 약속에도 붙는다. 컨트롤러의 타입 오류 처리기가 그 컨트롤러의 모든 경로에 문서화되기 때문이다.
-        assertThat(responseCodes(upcoming)).containsExactlyInAnyOrder("200", "400", "401", "403", "500")
-        assertThat(ref(upcoming, "400")).isEqualTo("#/components/schemas/CustomResponseVoid")
         assertThat(ref(upcoming, "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatUpcomingAppointmentsResponse")
         mapOf(
+            UPCOMING to listOf("cursor", "size"),
             PENDING to listOf("direction", "cursor", "size"),
             MET to listOf("month", "cursor", "size"),
             UNMATCHED to listOf("cursor", "size"),
@@ -398,7 +416,9 @@ class CoffeeChatMyRequestContractControllerTest {
             .isEqualTo("#/components/schemas/CustomResponseCoffeeChatUnmatchedRequestsResponse")
 
         // 응답 본문
-        assertThat(properties(schemas, "CoffeeChatUpcomingAppointmentsResponse")).containsExactlyInAnyOrder("totalCount", "appointments")
+        assertThat(properties(schemas, "CoffeeChatUpcomingAppointmentsResponse"))
+            .containsExactlyInAnyOrder("totalCount", "appointments", "hasNext", "nextCursor")
+        assertThat(schemas["CoffeeChatUpcomingAppointmentsResponse"]["properties"]["nextCursor"]["nullable"].asBoolean()).isTrue()
         val upcomingItem = schemas["CoffeeChatUpcomingAppointmentResponse"]["properties"]
         assertThat(upcomingItem.fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*UPCOMING_FIELDS.toTypedArray())
         assertThat(upcomingItem["confirmedStartAt"]["format"].asText()).isEqualTo("date-time")

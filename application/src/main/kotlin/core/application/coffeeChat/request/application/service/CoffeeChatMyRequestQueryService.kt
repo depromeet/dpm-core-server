@@ -56,18 +56,39 @@ class CoffeeChatMyRequestQueryService(
     private val clock: Clock,
 ) {
     /**
-     * 예정된 약속 전부. 약속 시작 시각이 이른 순(같은 시각이면 신청 ID 가 작은 순)이다.
-     * 아직 시작하지 않은 약속만 담는 목록이라 페이지로 나누지 않고, 건수도 자르지 않는다.
+     * 예정된 약속. 약속 시작 시각이 이른 순(같은 시각이면 신청 ID 가 작은 순)이다. 다른 세 목록과 달리 오름차순이라
+     * 다음 페이지는 더 늦게 시작하는 약속이다. 확정된 약속 수에는 상한이 없어 다른 목록과 같은 방식으로 페이지를 나눈다.
+     * 건수는 페이지와 무관한 예정된 약속 전체의 수다.
      */
-    fun getUpcomingAppointments(memberId: MemberId): CoffeeChatUpcomingAppointmentsResponse {
-        val now = clock.instant()
-        val keys =
-            coffeeChatMyRequestPersistencePort.findUpcomingAppointments(
-                memberId = memberId,
-                startAfter = CoffeeChatAppointmentPhaseRule.pastUntil(now),
-            )
-        return CoffeeChatUpcomingAppointmentsResponse.of(
-            load(memberId, keys).map { CoffeeChatUpcomingAppointmentResponse.of(it.request, memberId, it.counterpart) },
+    fun getUpcomingAppointments(
+        memberId: MemberId,
+        cursor: String?,
+        size: Int,
+    ): CoffeeChatUpcomingAppointmentsResponse {
+        val position = position(cursor, size)
+        val startAfter = CoffeeChatAppointmentPhaseRule.pastUntil(clock.instant())
+        val totalCount = coffeeChatMyRequestPersistencePort.countUpcomingAppointments(memberId, startAfter)
+        val page =
+            page(memberId, size) { limit ->
+                coffeeChatMyRequestPersistencePort.findUpcomingAppointments(
+                    memberId = memberId,
+                    startAfter = startAfter,
+                    cursor = position,
+                    limit = limit,
+                )
+            }
+        return CoffeeChatUpcomingAppointmentsResponse(
+            totalCount = totalCount,
+            appointments =
+                page.items.map {
+                    CoffeeChatUpcomingAppointmentResponse.of(
+                        it.request,
+                        memberId,
+                        it.counterpart,
+                    )
+                },
+            hasNext = page.hasNext,
+            nextCursor = page.nextCursor,
         )
     }
 

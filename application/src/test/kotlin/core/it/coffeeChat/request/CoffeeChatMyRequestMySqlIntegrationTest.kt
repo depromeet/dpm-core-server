@@ -11,6 +11,7 @@ import core.application.coffeeChat.request.presentation.request.CoffeeChatReques
 import core.application.coffeeChat.request.presentation.response.CoffeeChatPastAppointmentsResponse
 import core.application.coffeeChat.request.presentation.response.CoffeeChatPendingRequestsResponse
 import core.application.coffeeChat.request.presentation.response.CoffeeChatUnmatchedRequestsResponse
+import core.application.coffeeChat.request.presentation.response.CoffeeChatUpcomingAppointmentsResponse
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
 import core.application.support.CoffeeChatRequestTestFixture.Companion.OPEN_CHAT_URL
 import core.application.support.CoffeeChatRequestTestFixture.Companion.body
@@ -128,7 +129,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         // 다른 회원끼리의 약속
         confirmed(2, 3, NOW.plus(Duration.ofDays(2)))
 
-        val response = service.getUpcomingAppointments(me)
+        val response = upcoming()
 
         assertThat(response.totalCount).isEqualTo(2)
         assertThat(response.appointments.map { it.requestId }).containsExactly(sooner, later)
@@ -147,7 +148,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         assertThat(sent.counterpart.memberId).isEqualTo(2L)
         assertThat(sent.counterpart.part).isEqualTo(MemberPart.DESIGN)
         // 상대도 같은 약속을 받은 방향으로 본다.
-        assertThat(service.getUpcomingAppointments(MemberId(2)).appointments.map { it.requestId to it.direction })
+        assertThat(upcoming(MemberId(2)).appointments.map { it.requestId to it.direction })
             .containsExactly(
                 confirmedIdOf(2, 3) to CoffeeChatRequestDirection.SENT,
                 later to CoffeeChatRequestDirection.RECEIVED,
@@ -163,20 +164,49 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         // 시작 1마이크로초 전, 그리고 그보다 뒤지만 아직 시작 전인 마이크로초 아래의 시각
         listOf(startAt.minusNanos(1_000), startAt.minusNanos(1)).forEach { before ->
             clock.now = before
-            assertThat(service.getUpcomingAppointments(me).appointments.map { it.requestId }).containsExactly(sent, received)
+            assertThat(upcoming().appointments.map { it.requestId }).containsExactly(sent, received)
             assertThat(pastPages().single().metCount).isZero()
             assertThat(pastPages().single().appointments).isEmpty()
         }
 
         listOf(startAt, startAt.plusNanos(1), startAt.plusNanos(1_000)).forEach { after ->
             clock.now = after
-            val upcoming = service.getUpcomingAppointments(me)
+            val upcoming = upcoming()
             assertThat(upcoming.totalCount).isEqualTo(1)
             assertThat(upcoming.appointments.map { it.requestId }).containsExactly(received)
             assertThat(pastPages().single().metCount).isEqualTo(1)
             assertThat(pastPages().single().totalCount).isEqualTo(1)
             assertThat(pastPages().single().appointments.map { it.requestId }).containsExactly(sent)
         }
+    }
+
+    @Test
+    fun `예정된 약속은 시작 시각이 같은 약속이 페이지 경계에 걸려도 이른 순으로 빠지거나 겹치지 않는다`() {
+        val sameStart = NOW.plus(Duration.ofDays(2))
+        val rows =
+            listOf(
+                // 지금보다 1 마이크로초 뒤에 시작하는 약속부터 예정이다.
+                confirmed(1, 2, NOW.plusNanos(1_000)) to NOW.plusNanos(1_000),
+                confirmed(1, 3, sameStart) to sameStart,
+                confirmed(4, 1, sameStart) to sameStart,
+                confirmed(5, 1, sameStart) to sameStart,
+                confirmed(1, 6, NOW.plus(Duration.ofDays(9))) to NOW.plus(Duration.ofDays(9)),
+            )
+        // 지금 시작하는 약속과 지난 약속, 다른 회원끼리의 약속은 예정 목록과 건수에 없다.
+        confirmed(1, 2, NOW)
+        confirmed(3, 1, NOW.minus(Duration.ofDays(1)))
+        confirmed(2, 3, sameStart)
+        val expected = rows.sortedWith(compareBy<Pair<Long, Instant>> { it.second }.thenBy { it.first }).map { it.first }
+
+        (1..6).forEach { size ->
+            val pages = upcomingPages(size = size)
+
+            assertThat(pages.flatMap { page -> page.appointments.map { it.requestId } }).describedAs("size=$size").containsExactlyElementsOf(expected)
+            assertThat(pages.dropLast(1)).allSatisfy { assertThat(it.appointments).hasSize(size) }
+            // 건수는 커서와 무관하게 같은 판정 시각의 전체 예정 건수다.
+            assertThat(pages.map { it.totalCount }).describedAs("size=$size").containsOnly(5L)
+        }
+        assertThat(port.countUpcomingAppointments(me, NOW)).isEqualTo(5)
     }
 
     // ---------- 신청함 ----------
@@ -307,7 +337,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
                 .containsExactly(unseen to false, seen to true)
         }
         assertThat(pendingPages(memberId = MemberId(2)).single().requests.single().viewedByReceiver).isTrue()
-        service.getUpcomingAppointments(me)
+        upcoming()
         pastPages()
         unmatchedPages()
 
@@ -370,7 +400,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         assertThat(december.metCount).isEqualTo(1)
         assertThat(december.totalCount).isEqualTo(1)
         assertThat(december.appointments.map { it.requestId }).containsExactly(past)
-        assertThat(service.getUpcomingAppointments(me).appointments.map { it.requestId }).containsExactly(upcoming)
+        assertThat(upcoming().appointments.map { it.requestId }).containsExactly(upcoming)
     }
 
     @Test
@@ -573,8 +603,8 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val pending = pendingPages().single()
         assertThat(pending.requests).isEmpty()
         assertThat(pending.counts.all).isZero()
-        val mine = service.getUpcomingAppointments(me).appointments.single()
-        val theirs = service.getUpcomingAppointments(MemberId(2)).appointments.single()
+        val mine = upcoming().appointments.single()
+        val theirs = upcoming(MemberId(2)).appointments.single()
         assertThat(mine.requestId).isEqualTo(toAccept)
         assertThat(mine.confirmedStartAt).isEqualTo(FIRST_PROPOSED_AT)
         assertThat(mine.direction).isEqualTo(CoffeeChatRequestDirection.SENT)
@@ -602,7 +632,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
 
         // 약속 시작 시각이 되면 만남 기록으로 넘어가고 만난 횟수에 들어간다.
         clock.now = FIRST_PROPOSED_AT
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcoming().appointments).isEmpty()
         val met = pastPages().single()
         assertThat(met.metCount).isEqualTo(1)
         assertThat(met.appointments.single().requestId).isEqualTo(toAccept)
@@ -618,7 +648,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         confirmed(4, 5, NOW.minus(Duration.ofDays(1)))
         closed("REJECTED", 5, 6, NOW.minusSeconds(60))
 
-        val upcoming = service.getUpcomingAppointments(me)
+        val upcoming = upcoming()
         val pending = pendingPages().single()
         val past = pastPages().single()
         val unmatched = unmatchedPages().single()
@@ -666,7 +696,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         jdbc.update("update members set name = '바뀐이름' where member_id = 2")
         fixture.markWithdrawn(2, NOW.minusSeconds(10))
 
-        val upcomingItem = service.getUpcomingAppointments(me).appointments.single()
+        val upcomingItem = upcoming().appointments.single()
         val pendingItem = pendingPages().single().requests.single()
         val pastItems = pastPages().single()
         val unmatchedItem = unmatchedPages().single().requests.single()
@@ -719,15 +749,15 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val pastTwenty = count { assertThat(counted.getPastAppointments(me, null, null, 20).appointments).hasSize(20) }
         val unmatchedOne = count { counted.getUnmatchedRequests(me, null, 1) }
         val unmatchedTwenty = count { assertThat(counted.getUnmatchedRequests(me, null, 20).requests).hasSize(20) }
-        val upcoming = count { assertThat(counted.getUpcomingAppointments(me).appointments).hasSize(20) }
+        val upcomingOne = count { counted.getUpcomingAppointments(me, null, 1) }
+        val upcomingTwenty = count { assertThat(counted.getUpcomingAppointments(me, null, 20).appointments).hasSize(20) }
 
         assertThat(pendingTwenty).isEqualTo(pendingOne)
         assertThat(pastTwenty).isEqualTo(pastOne)
         assertThat(unmatchedTwenty).isEqualTo(unmatchedOne)
+        assertThat(upcomingTwenty).isEqualTo(upcomingOne)
         // 건수 1 + 페이지의 신청 ID 1 + 신청(회차 포함) 1 + 상대 회원 1
-        assertThat(listOf(pendingOne, pastOne, unmatchedOne)).containsOnly(4)
-        // 예정된 약속은 건수를 따로 세지 않는다.
-        assertThat(upcoming).isEqualTo(3)
+        assertThat(listOf(upcomingOne, pendingOne, pastOne, unmatchedOne)).containsOnly(4)
     }
 
     @Test
@@ -758,7 +788,8 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val repository = CoffeeChatMyRequestRepository(capturing(statements))
         val december = requireNotNull(CoffeeChatHistoryMonth.parseOrNull("2026-12"))
 
-        repository.findUpcomingAppointments(me, NOW)
+        repository.countUpcomingAppointments(me, NOW)
+        repository.findUpcomingAppointments(me, NOW, null, 21)
         repository.countPendingRequests(me, NOW)
         repository.findPendingRequests(me, null, NOW, null, 21)
         repository.findPendingRequests(me, CoffeeChatRequestDirection.RECEIVED, NOW, null, 21)
@@ -767,7 +798,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         repository.countUnmatchedRequests(me, NOW)
         repository.findUnmatchedRequests(me, NOW, null, 21)
 
-        assertThat(statements).hasSize(8)
+        assertThat(statements).hasSize(9)
         statements.forEach { sql ->
             val plan = jdbc.queryForList("explain $sql").filter { it["table"] == "coffee_chat_requests" }
 
@@ -789,7 +820,7 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
     /** [at] 시점의 네 목록을 끝 페이지까지 읽는다. 건수가 목록과 같은지도 여기서 확인한다. */
     private fun lists(at: Instant): Lists {
         clock.now = at
-        val upcoming = service.getUpcomingAppointments(me)
+        val upcoming = upcomingPages(size = 2)
         val pending = pendingPages(size = 2)
         val received = pendingPages(filter = CoffeeChatMyRequestDirectionFilter.RECEIVED, size = 2).flatMap { it.requests }
         val sent = pendingPages(filter = CoffeeChatMyRequestDirectionFilter.SENT, size = 2).flatMap { it.requests }
@@ -798,8 +829,9 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val pendingIds = pending.flatMap { page -> page.requests.map { it.requestId } }
         val pastIds = past.flatMap { page -> page.appointments.map { it.requestId } }
         val unmatchedIds = unmatched.flatMap { page -> page.requests.map { it.requestId } }
+        val upcomingIds = upcoming.flatMap { page -> page.appointments.map { it.requestId } }
 
-        assertThat(upcoming.totalCount).isEqualTo(upcoming.appointments.size.toLong())
+        assertThat(upcoming.map { it.totalCount }).containsOnly(upcomingIds.size.toLong())
         assertThat(pending.map { it.counts.all }).containsOnly(pendingIds.size.toLong())
         assertThat(pending.map { it.counts.received }).containsOnly(received.size.toLong())
         assertThat(pending.map { it.counts.sent }).containsOnly(sent.size.toLong())
@@ -807,9 +839,9 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         assertThat(past.map { it.metCount }).containsOnly(pastIds.size.toLong())
         assertThat(past.map { it.totalCount }).containsOnly(pastIds.size.toLong())
         assertThat(unmatched.map { it.totalCount }).containsOnly(unmatchedIds.size.toLong())
-        listOf(pendingIds, pastIds, unmatchedIds).forEach { assertThat(it).doesNotHaveDuplicates() }
+        listOf(upcomingIds, pendingIds, pastIds, unmatchedIds).forEach { assertThat(it).doesNotHaveDuplicates() }
         return Lists(
-            upcoming = upcoming.appointments.map { it.requestId }.toSet(),
+            upcoming = upcomingIds.toSet(),
             pending = pendingIds.toSet(),
             past = pastIds.toSet(),
             unmatched = unmatchedIds.toSet(),
@@ -841,6 +873,14 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         pending(4, 5, NOW.minus(Duration.ofDays(8)), responseDueAt = NOW.minus(Duration.ofDays(1)))
         return seed
     }
+
+    /** 예정된 약속의 첫 페이지(기본 크기). 한 페이지에 다 들어오는 테스트에서 쓴다. */
+    private fun upcoming(memberId: MemberId = me): CoffeeChatUpcomingAppointmentsResponse = service.getUpcomingAppointments(memberId, null, 20)
+
+    private fun upcomingPages(
+        memberId: MemberId = me,
+        size: Int = 20,
+    ): List<CoffeeChatUpcomingAppointmentsResponse> = pages({ service.getUpcomingAppointments(memberId, it, size) }, { it.hasNext }, { it.nextCursor })
 
     private fun pendingPages(
         memberId: MemberId = me,

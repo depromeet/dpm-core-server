@@ -27,8 +27,10 @@ class CoffeeChatMyRequestQueryController(
     @GetMapping("/v1/coffee-chats/me/requests/upcoming")
     override fun getUpcomingAppointments(
         @CurrentMemberId memberId: MemberId,
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false, defaultValue = DEFAULT_PAGE_SIZE) size: Int,
     ): CustomResponse<CoffeeChatUpcomingAppointmentsResponse> =
-        CustomResponse.ok(coffeeChatMyRequestQueryService.getUpcomingAppointments(memberId))
+        CustomResponse.ok(coffeeChatMyRequestQueryService.getUpcomingAppointments(memberId, cursor, size))
 
     @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/coffee-chats/me/requests/pending")

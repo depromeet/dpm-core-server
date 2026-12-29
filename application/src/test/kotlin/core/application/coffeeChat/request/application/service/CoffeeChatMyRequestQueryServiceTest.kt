@@ -25,6 +25,7 @@ import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatMyRequestKey
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
 import core.domain.member.enums.MemberPart
 import core.domain.member.enums.MemberStatus
+import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.jupiter.api.Test
@@ -38,6 +39,9 @@ class CoffeeChatMyRequestQueryServiceTest {
     private val other = fixture.requests.deeper(2, part = MemberPart.DESIGN)
     private val third = fixture.requests.deeper(3, part = MemberPart.WEB)
 
+    // 커서가 앞으로 나아가지 않는 결함이 있어도 순회가 끝나도록 읽는 페이지 수를 제한한다.
+    private val maxPages = 20
+
     init {
         // 파트가 없는 회원
         fixture.requests.deeper(4, part = null)
@@ -50,7 +54,7 @@ class CoffeeChatMyRequestQueryServiceTest {
         val later = confirmed(requesterId = 1, receiverId = 2, startAt = NOW.plus(Duration.ofDays(3)))
         val sooner = confirmed(requesterId = 3, receiverId = 1, startAt = NOW.plus(Duration.ofDays(1)))
 
-        val response = service.getUpcomingAppointments(me)
+        val response = upcomingAppointments()
 
         assertThat(response.totalCount).isEqualTo(2)
         assertThat(response.appointments.map { it.requestId }).containsExactly(sooner.idValue(), later.idValue())
@@ -77,13 +81,13 @@ class CoffeeChatMyRequestQueryServiceTest {
         val appointment = confirmed(requesterId = 1, receiverId = 2, startAt = startAt)
 
         fixture.clock.now = startAt.minusNanos(1_000)
-        assertThat(service.getUpcomingAppointments(me).appointments.map { it.requestId }).containsExactly(appointment.idValue())
+        assertThat(upcomingAppointments().appointments.map { it.requestId }).containsExactly(appointment.idValue())
         assertThat(pastAppointments().metCount).isZero()
         assertThat(pastAppointments().appointments).isEmpty()
 
         fixture.clock.now = startAt
-        assertThat(service.getUpcomingAppointments(me).totalCount).isZero()
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcomingAppointments().totalCount).isZero()
+        assertThat(upcomingAppointments().appointments).isEmpty()
         assertThat(pastAppointments().metCount).isEqualTo(1)
         assertThat(pastAppointments().appointments.map { it.requestId }).containsExactly(appointment.idValue())
     }
@@ -95,7 +99,7 @@ class CoffeeChatMyRequestQueryServiceTest {
         closed(CoffeeChatRequestStatus.WITHDRAWN, requesterId = 1, receiverId = 4)
         confirmed(requesterId = 2, receiverId = 3, startAt = NOW.plus(Duration.ofDays(1)))
 
-        val response = service.getUpcomingAppointments(me)
+        val response = upcomingAppointments()
 
         assertThat(response.totalCount).isZero()
         assertThat(response.appointments).isEmpty()
@@ -107,12 +111,100 @@ class CoffeeChatMyRequestQueryServiceTest {
         val withdrawn = confirmed(requesterId = 5, receiverId = 1, startAt = NOW.plus(Duration.ofDays(1)))
         val noPart = confirmed(requesterId = 1, receiverId = 4, startAt = NOW.plus(Duration.ofDays(2)))
 
-        val response = service.getUpcomingAppointments(me)
+        val response = upcomingAppointments()
 
         assertThat(response.appointments.map { it.requestId }).containsExactly(withdrawn.idValue(), noPart.idValue())
         assertThat(response.appointments[0].counterpart.name).isEqualTo("디퍼5")
         assertThat(response.appointments[0].counterpart.part).isEqualTo(MemberPart.IOS)
         assertThat(response.appointments[1].counterpart.part).isNull()
+    }
+
+    @Test
+    fun `예정된 약속은 시작 시각이 이른 순이고 같은 시각이면 신청 ID 가 작은 순으로 한 건씩 끝까지 이어 읽는다`() {
+        val sameTime = NOW.plus(Duration.ofDays(2))
+        val past = confirmed(requesterId = 1, receiverId = 2, startAt = NOW)
+        val latest = confirmed(requesterId = 1, receiverId = 2, startAt = NOW.plus(Duration.ofDays(9)))
+        val tieLow = confirmed(requesterId = 1, receiverId = 3, startAt = sameTime)
+        val tieMiddle = confirmed(requesterId = 4, receiverId = 1, startAt = sameTime)
+        val tieHigh = confirmed(requesterId = 2, receiverId = 1, startAt = sameTime)
+        val soonest = confirmed(requesterId = 3, receiverId = 1, startAt = NOW.plusNanos(1_000))
+        val justAfterTie = confirmed(requesterId = 1, receiverId = 4, startAt = sameTime.plusNanos(1_000))
+        val expected = listOf(soonest, tieLow, tieMiddle, tieHigh, justAfterTie, latest).map { it.idValue() }
+
+        val pages =
+            generateSequence(upcomingAppointments(size = 1)) { page ->
+                page.nextCursor?.let { upcomingAppointments(cursor = it, size = 1) }
+            }.take(maxPages).toList()
+
+        assertThat(pages.flatMap { page -> page.appointments.map { it.requestId } }).containsExactlyElementsOf(expected)
+        assertThat(pages.flatMap { page -> page.appointments.map { it.requestId } }).doesNotContain(past.idValue())
+        assertThat(pages).allSatisfy { assertThat(it.appointments).hasSize(1) }
+        assertThat(pages.map { it.hasNext }).containsExactly(true, true, true, true, true, false)
+        // 건수는 페이지와 무관하게 예정된 약속 전체의 수다.
+        assertThat(pages.map { it.totalCount }).containsOnly(6L)
+        assertThat(pages[1].nextCursor)
+            .isEqualTo(CoffeeChatMyRequestCursorCodec.encode(CoffeeChatMyRequestKey(sameTime, tieLow.requireId())))
+        assertThat(pages.last().nextCursor).isNull()
+    }
+
+    @Test
+    fun `예정된 약속은 페이지 크기를 바꿔도 같은 순서로 빠짐없이 한 번씩만 나온다`() {
+        val sameTime = NOW.plus(Duration.ofDays(1))
+        val appointments =
+            (0 until 7).map { index ->
+                // 앞의 넷은 같은 시각, 뒤의 셋은 1 마이크로초씩 늦다.
+                val startAt = if (index < 4) sameTime else sameTime.plusNanos(1_000L * (index - 3))
+                confirmed(requesterId = 1, receiverId = 2L + index % 3, startAt = startAt).idValue()
+            }
+
+        (1..8).forEach { size ->
+            val pages =
+                generateSequence(upcomingAppointments(size = size)) { page ->
+                    page.nextCursor?.let { upcomingAppointments(cursor = it, size = size) }
+                }.take(maxPages).toList()
+
+            assertThat(pages.flatMap { page -> page.appointments.map { it.requestId } })
+                .describedAs("size=$size")
+                .containsExactlyElementsOf(appointments)
+            assertThat(pages.dropLast(1)).allSatisfy { assertThat(it.appointments).hasSize(size) }
+            assertThat(pages.last().hasNext).isFalse()
+        }
+    }
+
+    @Test
+    fun `예정된 약속의 건수와 목록은 같은 판정 시각으로 읽고 한 건 더 읽어 다음 페이지를 판단한다`() {
+        repeat(3) { confirmed(requesterId = 1, receiverId = 2, startAt = NOW.plus(Duration.ofDays(1L + it))) }
+        fixture.lists.calls.clear()
+        fixture.requests.requests.bulkQueries.clear()
+
+        val exact = upcomingAppointments(size = 3)
+
+        assertThat(exact.appointments).hasSize(3)
+        assertThat(exact.hasNext).isFalse()
+        assertThat(exact.nextCursor).isNull()
+        assertThat(fixture.lists.calls.map { it.query }).containsExactly("upcomingCount", "upcoming")
+        assertThat(fixture.lists.calls.map { it.at }.distinct()).containsExactly(NOW)
+        assertThat(fixture.lists.calls.last().limit).isEqualTo(4)
+        assertThat(fixture.requests.requests.bulkQueries).hasSize(1)
+        assertThat(fixture.lists.counterpartQueries).containsExactly(setOf(2L))
+    }
+
+    @Test
+    fun `다른 목록에서 받은 커서를 보내도 예정된 약속의 조건 안에서 그 위치 뒤만 읽는다`() {
+        val past = confirmed(requesterId = 1, receiverId = 2, startAt = NOW.minus(Duration.ofDays(3)))
+        val soon = confirmed(requesterId = 1, receiverId = 3, startAt = NOW.plus(Duration.ofDays(1)))
+        val later = confirmed(requesterId = 4, receiverId = 1, startAt = NOW.plus(Duration.ofDays(5)))
+        val pastCursor =
+            pastAppointments(size = 1).appointments.single().let { item ->
+                CoffeeChatMyRequestCursorCodec.encode(CoffeeChatMyRequestKey(item.confirmedStartAt, past.requireId()))
+            }
+        val middle = CoffeeChatMyRequestCursorCodec.encode(CoffeeChatMyRequestKey(NOW.plus(Duration.ofDays(2)), past.requireId()))
+
+        // 지난 약속의 위치를 보내도 지난 약속이 예정 목록에 딸려 나오지 않는다.
+        assertThat(upcomingAppointments(cursor = pastCursor).appointments.map { it.requestId })
+            .containsExactly(soon.idValue(), later.idValue())
+        assertThat(upcomingAppointments(cursor = middle).appointments.map { it.requestId }).containsExactly(later.idValue())
+        assertThat(upcomingAppointments(cursor = middle).totalCount).isEqualTo(2)
     }
 
     // ── 신청함 ────────────────────────────────────────────────────────────────
@@ -277,10 +369,12 @@ class CoffeeChatMyRequestQueryServiceTest {
         val pending = pendingRequests()
         val past = pastAppointments()
         val unmatched = unmatchedRequests()
-        val upcoming = service.getUpcomingAppointments(me)
+        val upcoming = upcomingAppointments()
 
         assertThat(upcoming.totalCount).isZero()
         assertThat(upcoming.appointments).isEmpty()
+        assertThat(upcoming.hasNext).isFalse()
+        assertThat(upcoming.nextCursor).isNull()
         assertThat(listOf(pending.counts.all, pending.counts.received, pending.counts.sent)).containsOnly(0L)
         assertThat(pending.requests).isEmpty()
         assertThat(pending.hasNext).isFalse()
@@ -302,10 +396,13 @@ class CoffeeChatMyRequestQueryServiceTest {
         fixture.lists.calls.clear()
 
         listOf(0, -1, 51, Int.MAX_VALUE).forEach { size ->
+            assertInvalidInput { upcomingAppointments(size = size) }
             assertInvalidInput { pendingRequests(size = size) }
             assertInvalidInput { pastAppointments(size = size) }
             assertInvalidInput { unmatchedRequests(size = size) }
         }
+        assertInvalidInput { upcomingAppointments(cursor = "!!!") }
+        assertInvalidInput { upcomingAppointments(cursor = "") }
         assertInvalidInput { pendingRequests(cursor = "!!!") }
         assertInvalidInput { pastAppointments(cursor = "") }
         assertInvalidInput { unmatchedRequests(cursor = "abc") }
@@ -554,14 +651,14 @@ class CoffeeChatMyRequestQueryServiceTest {
         val created = fixture.requests.commandService.create(me, body()).response
         val requestId = CoffeeChatRequestId(created.requestId)
         assertThat(pendingRequests().requests.map { it.requestId }).containsExactly(created.requestId)
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcomingAppointments().appointments).isEmpty()
 
         fixture.requests.responseService.accept(other, requestId, CoffeeChatRequestAcceptRequest(MONDAY_19))
 
         assertThat(pendingRequests().requests).isEmpty()
         assertThat(pendingRequests().counts.all).isZero()
-        val mine = service.getUpcomingAppointments(me).appointments.single()
-        val theirs = service.getUpcomingAppointments(other).appointments.single()
+        val mine = upcomingAppointments().appointments.single()
+        val theirs = upcomingAppointments(other).appointments.single()
         assertThat(mine.requestId).isEqualTo(created.requestId)
         assertThat(mine.confirmedStartAt).isEqualTo(FIRST_PROPOSED_AT)
         assertThat(mine.direction).isEqualTo(CoffeeChatRequestDirection.SENT)
@@ -601,7 +698,7 @@ class CoffeeChatMyRequestQueryServiceTest {
         assertThat(unmatched.requests[0].reapplyAvailableAt).isNull()
         assertThat(unmatched.requests[1].reapplyAvailableAt).isEqualTo(NOW.plusSeconds(60).plus(Duration.ofDays(7)))
         assertThat(service.getUnmatchedRequests(other, null, 20).requests.single().currentResponder).isTrue()
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcomingAppointments().appointments).isEmpty()
         assertThat(pastAppointments().metCount).isZero()
     }
 
@@ -612,7 +709,7 @@ class CoffeeChatMyRequestQueryServiceTest {
         confirmed(requesterId = 3, receiverId = 4, startAt = NOW.minus(Duration.ofDays(1)))
         closed(CoffeeChatRequestStatus.REJECTED, requesterId = 2, receiverId = 4)
 
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcomingAppointments().appointments).isEmpty()
         assertThat(pendingRequests().counts.all).isZero()
         assertThat(pendingRequests().requests).isEmpty()
         assertThat(pastAppointments().metCount).isZero()
@@ -634,7 +731,7 @@ class CoffeeChatMyRequestQueryServiceTest {
             )
 
         assertThat(pendingRequests().requests.map { it.requestId }).containsExactly(mine.idValue())
-        assertThat(service.getUpcomingAppointments(me).appointments).isEmpty()
+        assertThat(upcomingAppointments().appointments).isEmpty()
         assertThat(pastAppointments().appointments).isEmpty()
         assertThat(unmatchedRequests().requests).isEmpty()
     }
@@ -661,6 +758,12 @@ class CoffeeChatMyRequestQueryServiceTest {
 
         assertThat(pastAppointments().appointments.map { it.requestId }).containsExactly(previous.idValue())
     }
+
+    private fun upcomingAppointments(
+        memberId: MemberId = me,
+        cursor: String? = null,
+        size: Int = 20,
+    ) = service.getUpcomingAppointments(memberId, cursor, size)
 
     private fun pendingRequests(
         filter: CoffeeChatMyRequestDirectionFilter = CoffeeChatMyRequestDirectionFilter.ALL,

@@ -52,23 +52,26 @@ import java.time.temporal.ChronoUnit
 class CoffeeChatMyRequestRepository(
     private val dsl: DSLContext,
 ) : CoffeeChatMyRequestPersistencePort {
+    override fun countUpcomingAppointments(
+        memberId: MemberId,
+        startAfter: Instant,
+    ): Long {
+        val mine = mine(memberId, null, upcomingAppointment(startAfter), COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT)
+        return dsl.selectCount().from(mine).fetchOne(0, Long::class.java) ?: 0L
+    }
+
     override fun findUpcomingAppointments(
         memberId: MemberId,
         startAfter: Instant,
-    ): List<CoffeeChatMyRequestKey> {
-        val mine =
-            mine(
-                memberId = memberId,
-                direction = null,
-                condition = confirmed().and(COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT.gt(startAfter.toUtc())),
-                sortAt = COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT,
-            )
-        return dsl
-            .select(mine.requestId(), mine.sortAt())
-            .from(mine)
-            .orderBy(mine.sortAt().asc(), mine.requestId().asc())
-            .fetch(::toKey)
-    }
+        cursor: CoffeeChatMyRequestKey?,
+        limit: Int,
+    ): List<CoffeeChatMyRequestKey> =
+        findPage(
+            mine = mine(memberId, null, upcomingAppointment(startAfter), COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT),
+            cursor = cursor,
+            limit = limit,
+            newestFirst = false,
+        )
 
     override fun countPendingRequests(
         memberId: MemberId,
@@ -91,10 +94,11 @@ class CoffeeChatMyRequestRepository(
         cursor: CoffeeChatMyRequestKey?,
         limit: Int,
     ): List<CoffeeChatMyRequestKey> =
-        findNewestFirst(
+        findPage(
             mine = mine(memberId, direction, pendingAt(now), COFFEE_CHAT_REQUESTS.REQUESTED_AT),
             cursor = cursor,
             limit = limit,
+            newestFirst = true,
         )
 
     override fun countPastAppointments(
@@ -125,10 +129,11 @@ class CoffeeChatMyRequestRepository(
             } else {
                 pastAppointment(startUntil).and(inMonth(COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT, month))
             }
-        return findNewestFirst(
+        return findPage(
             mine = mine(memberId, null, startedInPeriod, COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT),
             cursor = cursor,
             limit = limit,
+            newestFirst = true,
         )
     }
 
@@ -146,10 +151,11 @@ class CoffeeChatMyRequestRepository(
         cursor: CoffeeChatMyRequestKey?,
         limit: Int,
     ): List<CoffeeChatMyRequestKey> =
-        findNewestFirst(
+        findPage(
             mine = mine(memberId, null, unmatchedAt(now), closedAt()),
             cursor = cursor,
             limit = limit,
+            newestFirst = true,
         )
 
     override fun findCounterparts(memberIds: Collection<MemberId>): Map<MemberId, CoffeeChatCounterpart> {
@@ -170,28 +176,37 @@ class CoffeeChatMyRequestRepository(
     }
 
     /**
-     * 정렬 값이 큰 순(같으면 신청 ID 가 큰 순)으로 [limit] 건. [cursor] 가 있으면 그 위치보다 뒤에 놓이는 항목부터다.
+     * [limit] 건을 한 방향으로 읽는다. [newestFirst] 면 정렬 값이 큰 순(같으면 신청 ID 가 큰 순), 아니면 작은 순(같으면 신청 ID 가
+     * 작은 순)이다. [cursor] 가 있으면 그 방향으로 그 위치보다 뒤에 놓이는 항목부터다.
      * 정렬 값과 신청 ID 를 함께 비교하므로 같은 시각의 신청이 페이지 경계에 걸려도 빠지거나 두 번 나오지 않는다.
      */
-    private fun findNewestFirst(
+    private fun findPage(
         mine: Table<Record2<Long?, LocalDateTime?>>,
         cursor: CoffeeChatMyRequestKey?,
         limit: Int,
+        newestFirst: Boolean,
     ): List<CoffeeChatMyRequestKey> {
+        val sortAt = mine.sortAt()
+        val requestId = mine.requestId()
         val after: Condition =
             if (cursor == null) {
                 DSL.noCondition()
             } else {
                 val cursorAt = cursor.sortAt.toUtc()
-                mine.sortAt().lt(cursorAt)
-                    .or(mine.sortAt().eq(cursorAt).and(mine.requestId().lt(cursor.id.value)))
+                val cursorId = cursor.id.value
+                if (newestFirst) {
+                    sortAt.lt(cursorAt).or(sortAt.eq(cursorAt).and(requestId.lt(cursorId)))
+                } else {
+                    sortAt.gt(cursorAt).or(sortAt.eq(cursorAt).and(requestId.gt(cursorId)))
+                }
             }
-        val newestFirst: List<SortField<*>> = listOf(mine.sortAt().desc(), mine.requestId().desc())
+        val order: List<SortField<*>> =
+            if (newestFirst) listOf(sortAt.desc(), requestId.desc()) else listOf(sortAt.asc(), requestId.asc())
         return dsl
-            .select(mine.requestId(), mine.sortAt())
+            .select(requestId, sortAt)
             .from(mine)
             .where(after)
-            .orderBy(newestFirst)
+            .orderBy(order)
             .limit(limit)
             .fetch(::toKey)
     }
@@ -249,6 +264,10 @@ class CoffeeChatMyRequestRepository(
         }
 
     private fun confirmed(): Condition = COFFEE_CHAT_REQUESTS.STATUS.eq(CoffeeChatRequestStatus.CONFIRMED.name)
+
+    /** 예정된 약속: 확정됐고 시작 시각이 [startAfter] 보다 뒤다. [pastAppointment] 와는 시작 시각에서 정확히 갈린다. */
+    private fun upcomingAppointment(startAfter: Instant): Condition =
+        confirmed().and(COFFEE_CHAT_REQUESTS.CONFIRMED_START_AT.gt(startAfter.toUtc()))
 
     /** 지난 약속: 확정됐고 시작 시각이 [startUntil] 과 같거나 앞선다. */
     private fun pastAppointment(startUntil: Instant): Condition =

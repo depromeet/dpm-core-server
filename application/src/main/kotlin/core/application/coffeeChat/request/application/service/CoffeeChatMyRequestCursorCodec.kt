@@ -13,6 +13,8 @@ import java.util.Base64
  * 해석할 수 없는 값은 GLOBAL-400-01 이다.
  *
  * 커서는 목록 안의 위치일 뿐 권한이 아니다. 어떤 값을 보내도 조회 대상은 로그인한 회원이 당사자인 신청으로 한정된다.
+ * 어느 목록의 커서인지는 담지 않는다. 다른 목록에서 받은 커서를 보내면 오류가 아니라 그 시각·신청 ID 를 위치로 삼아
+ * 요청한 목록을 읽는다(읽는 대상과 조건은 요청한 목록의 것 그대로다).
  */
 object CoffeeChatMyRequestCursorCodec {
     private const val MICROS_PER_SECOND = 1_000_000L

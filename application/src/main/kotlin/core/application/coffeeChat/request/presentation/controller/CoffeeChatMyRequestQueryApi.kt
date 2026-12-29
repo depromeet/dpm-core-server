@@ -20,8 +20,10 @@ interface CoffeeChatMyRequestQueryApi {
     @Operation(
         summary = "예정된 커피챗 약속 목록 조회",
         description =
-            "내가 신청했거나 받은 신청 중 일정이 확정됐고 약속 시작 시각이 아직 지나지 않은 것을 모두 반환한다. " +
-                "약속 시작 시각이 이른 순이며 같은 시각이면 신청 ID 가 작은 순이다. 페이지로 나누지 않고 totalCount 는 목록의 길이와 같다. " +
+            "내가 신청했거나 받은 신청 중 일정이 확정됐고 약속 시작 시각이 아직 지나지 않은 것을 반환한다. " +
+                "약속 시작 시각이 이른 순이며 같은 시각이면 신청 ID 가 작은 순이다. " +
+                "totalCount 는 예정된 약속 전체의 수이며 페이지와 무관하다. " +
+                "다음 페이지(더 늦게 시작하는 약속)는 응답의 nextCursor 를 cursor 로 그대로 보내 요청한다. " +
                 "약속 시작 시각이 된 순간 이 목록에서 빠지고 만남 기록(GET /v1/coffee-chats/me/requests/history/met)으로 넘어간다. " +
                 "확정된 약속의 당사자에게만 나가는 목록이라 openChatUrl 을 함께 준다. " +
                 "상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 항목은 남는다. " +
@@ -30,6 +32,11 @@ interface CoffeeChatMyRequestQueryApi {
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공. 없으면 0 과 빈 배열", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description = "GLOBAL-400-01 size 가 1 ~ 50 밖이거나 숫자가 아님 / 해석할 수 없는 cursor",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
             ApiResponse(
                 responseCode = "401",
                 description =
@@ -46,6 +53,11 @@ interface CoffeeChatMyRequestQueryApi {
     )
     fun getUpcomingAppointments(
         @Parameter(hidden = true) memberId: MemberId,
+        // 타입과 기본값은 컨트롤러의 @RequestParam 에서 생성된다. schema 를 따로 적으면 그 값이 문서에서 빠진다.
+        @Parameter(description = "이전 응답의 nextCursor. 첫 페이지는 생략한다")
+        cursor: String?,
+        @Parameter(description = "한 페이지 크기. 1 ~ 50, 생략하면 20")
+        size: Int,
     ): CustomResponse<CoffeeChatUpcomingAppointmentsResponse>
 
     @Operation(
