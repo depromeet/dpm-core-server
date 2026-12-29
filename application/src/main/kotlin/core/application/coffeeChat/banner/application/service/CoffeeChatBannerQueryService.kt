@@ -15,6 +15,7 @@ import core.domain.member.vo.MemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.Instant
 
 /**
  * 배너 조회. 읽기 URL 발급은 저장소를 호출할 수 있어 DB 트랜잭션으로 묶지 않는다(조회는 어댑터의 읽기 트랜잭션).
@@ -45,15 +46,20 @@ class CoffeeChatBannerQueryService(
      * 후보는 같은 조회 시각으로 한 번에 [MAX_VISIBLE_BANNER_CANDIDATES] 개까지만 읽고, 내려줄 배너가 다 모이면 멈춘다.
      * 그 안에서 채우지 못하면 모인 만큼만 준다.
      */
-    override fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner> {
+    override fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner> =
+        getVisibleBanners(memberId, clock.instant())
+
+    override fun getVisibleBanners(
+        memberId: MemberId,
+        now: Instant,
+    ): List<VisibleCoffeeChatBanner> {
         val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: return emptyList()
         if (!memberCohortPersistencePort.existsByMemberIdAndCohortId(memberId.value, activeCohortId.value)) {
             return emptyList()
         }
 
-        val now = CoffeeChatBanner.toStoredPrecision(clock.instant())
         return coffeeChatBannerPersistencePort
-            .findVisible(activeCohortId, now, MAX_VISIBLE_BANNER_CANDIDATES)
+            .findVisible(activeCohortId, CoffeeChatBanner.toStoredPrecision(now), MAX_VISIBLE_BANNER_CANDIDATES)
             .asSequence()
             .mapNotNull { banner -> toVisibleBanner(memberId, banner) }
             .take(CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS)
