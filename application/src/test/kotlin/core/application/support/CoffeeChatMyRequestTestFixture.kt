@@ -9,8 +9,11 @@ import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatCounterpart
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatMyRequestKey
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPastAppointmentCounts
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPendingRequestCounts
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatRespondableRequests
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatTeamCounterpart
 import core.domain.coffeeChat.request.service.CoffeeChatUnmatchedRequestRule
 import core.domain.coffeeChat.request.vo.CoffeeChatHistoryMonth
+import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
 import java.time.Instant
 
@@ -40,6 +43,8 @@ class CoffeeChatMyRequestTestFixture {
 class FakeCoffeeChatMyRequestPersistencePort(
     private val requests: FakeCoffeeChatRequestPersistencePort,
     private val members: FakeMemberProfileLockPort,
+    /** 회원이 그 기수에서 속한 팀의 번호. 배정된 팀이 없으면 null. 홈의 상대 표시에만 쓴다. */
+    private val teamNumberOf: (MemberId, CohortId) -> Int? = { _, _ -> null },
 ) : CoffeeChatMyRequestPersistencePort {
     data class Call(
         val query: String,
@@ -55,6 +60,9 @@ class FakeCoffeeChatMyRequestPersistencePort(
 
     /** 상대 표시 정보를 읽은 호출의 회원 ID 목록. 페이지마다 한 번만 읽는지 볼 때 쓴다. */
     val counterpartQueries = mutableListOf<Set<Long>>()
+
+    /** 팀 번호와 함께 상대 표시 정보를 읽은 호출의 (회원 ID 목록, 기수). */
+    val teamCounterpartQueries = mutableListOf<Pair<Set<Long>, CohortId>>()
 
     /** 목록 조회 결과의 맨 앞에 끼워 넣을 위치. 저장소가 잘못된 신청을 돌려준 상황을 만들 때 쓴다. */
     var injectedKeys: List<CoffeeChatMyRequestKey> = emptyList()
@@ -108,6 +116,19 @@ class FakeCoffeeChatMyRequestPersistencePort(
                 .map { CoffeeChatMyRequestKey(it.requestedAt, it.requireId()) },
             cursor,
             limit,
+        )
+    }
+
+    @Synchronized
+    override fun findRespondableRequests(
+        memberId: MemberId,
+        now: Instant,
+    ): CoffeeChatRespondableRequests {
+        calls += Call("respondable", memberId, now)
+        val respondable = mine(memberId).filter { it.isPendingAt(now) && it.isCurrentResponder(memberId) }
+        return CoffeeChatRespondableRequests(
+            count = respondable.size.toLong(),
+            firstRequestId = respondable.minByOrNull { it.requireId().value }?.requireId(),
         )
     }
 
@@ -168,6 +189,24 @@ class FakeCoffeeChatMyRequestPersistencePort(
         return memberIds
             .mapNotNull { members.profiles[it.value] }
             .associate { MemberId(it.memberId) to CoffeeChatCounterpart(MemberId(it.memberId), it.name, it.part) }
+    }
+
+    @Synchronized
+    override fun findCounterpartsWithTeam(
+        memberIds: Collection<MemberId>,
+        cohortId: CohortId,
+    ): Map<MemberId, CoffeeChatTeamCounterpart> {
+        teamCounterpartQueries += memberIds.map { it.value }.toSet() to cohortId
+        return memberIds
+            .mapNotNull { members.profiles[it.value] }
+            .associate {
+                val memberId = MemberId(it.memberId)
+                memberId to
+                    CoffeeChatTeamCounterpart(
+                        counterpart = CoffeeChatCounterpart(memberId, it.name, it.part),
+                        teamNumber = teamNumberOf(memberId, cohortId),
+                    )
+            }
     }
 
     private fun mine(memberId: MemberId): List<CoffeeChatRequest> = requests.all().filter { it.isParty(memberId) }

@@ -7,14 +7,19 @@ import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatCounterpart
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatMyRequestKey
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPastAppointmentCounts
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPendingRequestCounts
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatRespondableRequests
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatTeamCounterpart
 import core.domain.coffeeChat.request.service.CoffeeChatUnmatchedRequestRule
 import core.domain.coffeeChat.request.vo.CoffeeChatHistoryMonth
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
+import core.persistence.member.repository.currentCohortTeamNumberField
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.Record
 import org.jooq.Record2
 import org.jooq.Select
 import org.jooq.SortField
@@ -22,6 +27,7 @@ import org.jooq.Table
 import org.jooq.TableField
 import org.jooq.dsl.tables.records.CoffeeChatRequestsRecord
 import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUESTS
+import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUEST_ROUNDS
 import org.jooq.dsl.tables.references.MEMBERS
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -101,6 +107,32 @@ class CoffeeChatMyRequestRepository(
             newestFirst = true,
         )
 
+    /**
+     * 응답을 기다리는 내 신청([pendingAt]) 중 지금 회차의 응답자가 나인 것을 센다. 신청함과 같은 대기 조건을 쓰므로
+     * 응답 기한의 경계가 신청함과 어긋나지 않는다. 회차는 (신청 ID, 회차 번호) 유니크 키로 신청마다 한 행만 읽는다.
+     */
+    override fun findRespondableRequests(
+        memberId: MemberId,
+        now: Instant,
+    ): CoffeeChatRespondableRequests {
+        val round = COFFEE_CHAT_REQUEST_ROUNDS
+        val awaitingMyResponse =
+            DSL.exists(
+                DSL
+                    .selectOne()
+                    .from(round)
+                    .where(round.COFFEE_CHAT_REQUEST_ID.eq(COFFEE_CHAT_REQUESTS.COFFEE_CHAT_REQUEST_ID))
+                    .and(round.ROUND_NO.eq(COFFEE_CHAT_REQUESTS.CURRENT_ROUND_NO))
+                    .and(round.RESPONDER_MEMBER_ID.eq(memberId.value)),
+            )
+        val mine = mine(memberId, null, pendingAt(now).and(awaitingMyResponse), COFFEE_CHAT_REQUESTS.REQUESTED_AT)
+        val row = requireNotNull(dsl.select(DSL.count(), DSL.min(mine.requestId())).from(mine).fetchOne())
+        return CoffeeChatRespondableRequests(
+            count = row.value1()?.toLong() ?: 0L,
+            firstRequestId = row.value2()?.let(::CoffeeChatRequestId),
+        )
+    }
+
     override fun countPastAppointments(
         memberId: MemberId,
         startUntil: Instant,
@@ -164,16 +196,32 @@ class CoffeeChatMyRequestRepository(
             .select(MEMBERS.MEMBER_ID, MEMBERS.NAME, MEMBERS.PART)
             .from(MEMBERS)
             .where(MEMBERS.MEMBER_ID.`in`(memberIds.map { it.value }.distinct()))
-            .fetch { record ->
-                CoffeeChatCounterpart(
-                    memberId = MemberId(requireNotNull(record[MEMBERS.MEMBER_ID])),
-                    name = requireNotNull(record[MEMBERS.NAME]),
-                    // 신청 상세의 상대 표시와 같은 기준이다. 알 수 없는 파트 값은 미배정으로 내려준다.
-                    part = record[MEMBERS.PART]?.let { runCatching { MemberPart.valueOf(it) }.getOrNull() },
-                )
-            }
+            .fetch(::toCounterpart)
             .associateBy { it.memberId }
     }
+
+    /** 팀 번호는 디퍼 목록과 같은 식([currentCohortTeamNumberField])으로 회원마다 한 값을 읽는다. 조회는 한 번이다. */
+    override fun findCounterpartsWithTeam(
+        memberIds: Collection<MemberId>,
+        cohortId: CohortId,
+    ): Map<MemberId, CoffeeChatTeamCounterpart> {
+        if (memberIds.isEmpty()) return emptyMap()
+        val teamNumber = currentCohortTeamNumberField(cohortId.value)
+        return dsl
+            .select(MEMBERS.MEMBER_ID, MEMBERS.NAME, MEMBERS.PART, teamNumber)
+            .from(MEMBERS)
+            .where(MEMBERS.MEMBER_ID.`in`(memberIds.map { it.value }.distinct()))
+            .fetch { record -> CoffeeChatTeamCounterpart(toCounterpart(record), record[teamNumber]) }
+            .associateBy { it.counterpart.memberId }
+    }
+
+    private fun toCounterpart(record: Record): CoffeeChatCounterpart =
+        CoffeeChatCounterpart(
+            memberId = MemberId(requireNotNull(record[MEMBERS.MEMBER_ID])),
+            name = requireNotNull(record[MEMBERS.NAME]),
+            // 신청 상세의 상대 표시와 같은 기준이다. 알 수 없는 파트 값은 미배정으로 내려준다.
+            part = record[MEMBERS.PART]?.let { runCatching { MemberPart.valueOf(it) }.getOrNull() },
+        )
 
     /**
      * [limit] 건을 한 방향으로 읽는다. [newestFirst] 면 정렬 값이 큰 순(같으면 신청 ID 가 큰 순), 아니면 작은 순(같으면 신청 ID 가

@@ -5,7 +5,10 @@ import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatCounterpart
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatMyRequestKey
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPastAppointmentCounts
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatPendingRequestCounts
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatRespondableRequests
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatTeamCounterpart
 import core.domain.coffeeChat.request.vo.CoffeeChatHistoryMonth
+import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
 import java.time.Instant
 
@@ -66,6 +69,17 @@ interface CoffeeChatMyRequestPersistencePort {
     ): List<CoffeeChatMyRequestKey>
 
     /**
+     * 지금 [memberId] 가 응답할 신청의 건수와 그중 신청 ID 가 가장 작은 것. 커피챗 홈이 쓴다.
+     * 대상은 [countPendingRequests] 와 같은 응답을 기다리는 신청 중 **지금 회차의 응답자가 [memberId] 인** 것이다.
+     * 처음 신청한 방향이 아니라 회차의 응답자로 고른다
+     * ([core.domain.coffeeChat.request.aggregate.CoffeeChatRequest.isCurrentResponder] 와 같은 기준).
+     */
+    fun findRespondableRequests(
+        memberId: MemberId,
+        now: Instant,
+    ): CoffeeChatRespondableRequests
+
+    /**
      * 확정된 약속 중 시작 시각이 [startUntil] 과 같거나 앞선 것(지난 약속)의 건수.
      * [startUntil] 은 [core.domain.coffeeChat.request.service.CoffeeChatAppointmentPhaseRule.pastUntil] 의 값이다.
      *
@@ -119,4 +133,13 @@ interface CoffeeChatMyRequestPersistencePort {
      * 회원 행이 없는 ID 는 결과에서 빠진다.
      */
     fun findCounterparts(memberIds: Collection<MemberId>): Map<MemberId, CoffeeChatCounterpart>
+
+    /**
+     * [findCounterparts] 와 같은 표시 정보에 [cohortId] 기수의 팀 번호를 더해 한 번의 조회로 읽는다.
+     * 회원의 상태와 기수 소속으로 거르지 않는 것도 같다. 그 기수에 배정된 팀이 없으면 팀 번호만 null 이다.
+     */
+    fun findCounterpartsWithTeam(
+        memberIds: Collection<MemberId>,
+        cohortId: CohortId,
+    ): Map<MemberId, CoffeeChatTeamCounterpart>
 }
