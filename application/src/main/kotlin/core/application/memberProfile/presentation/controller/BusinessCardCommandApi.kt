@@ -18,6 +18,7 @@ interface BusinessCardCommandApi {
         description =
             "요청 바디로 내 명함을 완전히 덮어쓴다. 처음 저장하면 등록되고, 이후에는 수정된다. " +
                 "소속·소개는 null 로, 관심사는 빈 리스트로 보내 비울 수 있다. " +
+                "소속 구분과 소속명은 서로 묶이지 않아 한쪽만 보내도 된다. " +
                 "관심사는 보낸 순서대로 저장하고 기존 목록을 전부 교체한다. " +
                 "소속명·소개·관심사의 앞뒤 공백은 제거하며, 소속명·소개가 공백뿐이면 비어 있는 것으로 저장한다. " +
                 "이름·파트·기수·팀은 회원 활동 정보에서 가져오므로 이 API 로 바꿀 수 없고, " +
@@ -30,7 +31,7 @@ interface BusinessCardCommandApi {
             ApiResponse(
                 responseCode = "400",
                 description =
-                    "BUSINESS_CARD-400-01 소속 유형 없이 소속명만 입력했거나 소속명이 너무 김 / " +
+                    "BUSINESS_CARD-400-01 소속명이 너무 김 / " +
                         "BUSINESS_CARD-400-02 소개 300자 초과 / " +
                         "BUSINESS_CARD-400-03 관심사가 공백이거나 너무 김 / " +
                         "BUSINESS_CARD-400-04 관심사 중복 / " +
@@ -40,12 +41,12 @@ interface BusinessCardCommandApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 기수 역할이 없어 권한 없음",
+                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

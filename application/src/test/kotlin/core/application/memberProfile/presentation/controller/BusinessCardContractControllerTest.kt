@@ -6,6 +6,8 @@ import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
 import core.application.common.exception.GlobalExceptionHandler
+import core.application.member.application.service.MemberProfileCardQueryService
+import core.application.member.presentation.controller.MemberProfileCardController
 import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
@@ -61,7 +63,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 
 /**
  * 명함 API 계약 테스트. 컨트롤러와 실제 서비스를 Fake 포트 위에 올려 HTTP 계약을 확인한다.
- * - 경로·메서드·권한이 고정이고, 현재 기수 역할이 없는 사람(P-GUEST-OLD)은 403, 익명은 접근 불가.
+ * - 경로·메서드·권한이 고정이고, 현재 기수 역할이 없는 사람(P-GUEST-OLD)은 403 이다.
+ * - 익명은 로그인 회원 ID 를 쓰는 경로(/me)에서 401, 경로 변수만 쓰는 디퍼 명함 조회에서 403 이다.
  * - 저장은 토큰의 회원 본인 명함에만 반영되고, 요청에 넣은 이름·파트·기수·팀은 반영되지 않는다.
  * - OpenAPI 에 경로·응답·스키마가 의도대로 선언된다.
  */
@@ -113,12 +116,42 @@ class BusinessCardContractControllerTest {
     }
 
     @Test
-    fun `익명은 접근할 수 없다`() {
-        allEndpoints().forEach {
-            val httpStatus = mvc.perform(it).andReturn().response.status
-            assertTrue(httpStatus in listOf(401, 403), "익명 접근이 막히지 않음: $httpStatus")
+    fun `익명이 내 명함 경로를 부르면 401 이다`() {
+        // @CurrentMemberId 해석이 권한 검사보다 먼저 실패한다.
+        listOf(get(MY_CARD), json(put(MY_CARD), FULL_BODY), get(MY_PREVIEW)).forEach {
+            mvc.perform(it).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
         }
         assertThat(fixture.cards.all()).isEmpty()
+    }
+
+    @Test
+    fun `익명이 디퍼 명함 조회를 부르면 프로필 카드 조회와 같이 403 이다`() {
+        // 로그인 회원 ID 를 쓰지 않는 경로라 권한 검사(@PreAuthorize)에서 막힌다.
+        listOf(get("/v1/members/2/profile/business-card"), get("/v3/members/2/profile")).forEach {
+            mvc.perform(it).andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
+        }
+    }
+
+    @Test
+    fun `디퍼 명함 조회의 memberId 형식이 틀리면 400 이다`() {
+        // 문자, Long 범위 초과, 소수
+        listOf("abc", "9223372036854775808", "1.5").forEach { memberId ->
+            mvc.perform(authenticated(get("/v1/members/$memberId/profile/business-card"), READ_MEMBER))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
+        }
+    }
+
+    @Test
+    fun `소속 구분 없이 소속명만 보내도 저장된다`() {
+        mvc.perform(authenticated(json(put(MY_CARD), """{"affiliationName":"디프만","interests":[]}"""), READ_MEMBER))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.affiliationType").isEmpty)
+            .andExpect(jsonPath("$.data.affiliationName").value("디프만"))
+        mvc.perform(authenticated(json(put(MY_CARD), """{"affiliationType":"ENROLLED","interests":[]}"""), READ_MEMBER))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.affiliationType").value("ENROLLED"))
+            .andExpect(jsonPath("$.data.affiliationName").isEmpty)
     }
 
     @Test
@@ -258,7 +291,7 @@ class BusinessCardContractControllerTest {
                 Triple(MY_CARD, "get", listOf("200", "401", "403", "404")),
                 Triple(MY_CARD, "put", listOf("200", "400", "401", "403", "404")),
                 Triple(MY_PREVIEW, "get", listOf("200", "401", "403", "404")),
-                Triple("/v1/members/{memberId}/profile/business-card", "get", listOf("200", "401", "403", "404")),
+                Triple("/v1/members/{memberId}/profile/business-card", "get", listOf("200", "400", "401", "403", "404")),
             )
         operations.forEach { (path, method, statuses) ->
             val operation = paths.path(path).path(method)
@@ -351,6 +384,8 @@ class BusinessCardContractControllerTest {
     @Import(
         BusinessCardQueryController::class,
         BusinessCardCommandController::class,
+        // 익명 응답이 프로필 카드 조회와 같은지 비교하려고 함께 올린다.
+        MemberProfileCardController::class,
         GlobalExceptionHandler::class,
         SwaggerConfig::class,
         SwaggerConvertersConfig::class,
@@ -369,6 +404,10 @@ class BusinessCardContractControllerTest {
 
         @Bean
         fun businessCardCommandService(fixture: BusinessCardTestFixture): BusinessCardCommandService = fixture.commandService
+
+        @Bean
+        fun memberProfileCardQueryService(fixture: BusinessCardTestFixture): MemberProfileCardQueryService =
+            fixture.profileCardQueryService
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())

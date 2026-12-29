@@ -27,12 +27,12 @@ interface BusinessCardQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 기수 역할이 없어 권한 없음",
+                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -56,12 +56,12 @@ interface BusinessCardQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 기수 역할이 없어 권한 없음",
+                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -81,19 +81,26 @@ interface BusinessCardQueryApi {
                 "그 외(존재하지 않음·탈퇴·이전 기수만 소속 등)는 404(MEMBER-404-04). " +
                 "대상이지만 명함을 등록하지 않았으면 404(BUSINESS_CARD-404-01). " +
                 "비어 있는 항목은 null 또는 빈 리스트이며, 소셜 링크는 대상이 마이페이지에 등록한 것만 내려준다. " +
-                "본인 ID 로도 조회할 수 있다.",
+                "본인 ID 로도 조회할 수 있다. " +
+                "이 경로는 로그인 회원 ID 를 쓰지 않아, 토큰 없이 호출하면 401 이 아니라 403(GLOBAL-403-01)이다 " +
+                "(디퍼 프로필 카드 조회와 같다).",
     )
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
+                responseCode = "400",
+                description = "GLOBAL-400-01 memberId 가 숫자가 아니거나 범위를 벗어남",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "토큰이 유효하지 않음(만료·형식 오류)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 기수 역할이 없어 권한 없음",
+                description = "GLOBAL-403-01 로그인하지 않았거나(토큰 없음) read:member 권한 없음(현재 기수 역할 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
