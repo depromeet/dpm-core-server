@@ -1,0 +1,758 @@
+package core.application.coffeeChat.request.application.service
+
+import core.application.common.exception.BusinessException
+import core.application.support.CoffeeChatDeeperTestFixture
+import core.application.support.CoffeeChatRequestTestFixture
+import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
+import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_20
+import core.application.support.CoffeeChatRequestTestFixture.Companion.NOW
+import core.application.support.CoffeeChatRequestTestFixture.Companion.OPEN_CHAT_URL
+import core.application.support.CoffeeChatRequestTestFixture.Companion.REQUEST_KEY
+import core.application.support.CoffeeChatRequestTestFixture.Companion.STORY
+import core.application.support.CoffeeChatRequestTestFixture.Companion.body
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.cohort.vo.CohortId
+import core.domain.member.enums.MemberPart
+import core.domain.member.enums.MemberStatus
+import core.domain.member.vo.MemberId
+import core.domain.notification.inbox.enums.InboxNotificationArea
+import core.domain.notification.inbox.enums.InboxNotificationCategory
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.catchThrowable
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+
+class CoffeeChatRequestCommandServiceTest {
+    private val fixture = CoffeeChatRequestTestFixture()
+    private val service = fixture.commandService
+    private val requester = fixture.deeper(1)
+    private val target = fixture.deeper(2)
+
+    @Test
+    fun `신청하면 대기 상태의 신청과 1회차 제안이 현재 기수로 저장된다`() {
+        val result = service.create(requester, body())
+
+        assertThat(result.created).isTrue()
+        val saved = fixture.requests.all().single()
+        assertThat(saved.requesterId).isEqualTo(requester)
+        assertThat(saved.receiverId).isEqualTo(target)
+        assertThat(saved.cohortId).isEqualTo(CoffeeChatRequestTestFixture.COHORT)
+        assertThat(saved.status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+        assertThat(saved.statusChangedAt).isEqualTo(NOW)
+        assertThat(saved.requestedAt).isEqualTo(NOW)
+        assertThat(saved.story).isEqualTo(STORY)
+        assertThat(saved.openChatUrl.value).isEqualTo(OPEN_CHAT_URL)
+        assertThat(saved.requestKey).isNull()
+        // 최초 회차: 제안자는 신청자, 응답자는 상대, 후보 일시는 보낸 순서 그대로, 응답 기한은 신청 시각 + 7일.
+        assertThat(saved.currentRoundNo).isEqualTo(1)
+        assertThat(saved.responseDueAt).isEqualTo(NOW.plus(Duration.ofDays(7)))
+        assertThat(saved.firstRound.roundNo).isEqualTo(1)
+        assertThat(saved.firstRound.proposerId).isEqualTo(requester)
+        assertThat(saved.firstRound.responderId).isEqualTo(target)
+        assertThat(saved.firstRound.firstProposedAt).isEqualTo(Instant.parse("2027-01-04T10:00:00Z"))
+        assertThat(saved.firstRound.secondProposedAt).isEqualTo(Instant.parse("2027-01-04T11:00:00Z"))
+        assertThat(saved.firstRound.responseDueAt).isEqualTo(saved.responseDueAt)
+    }
+
+    @Test
+    fun `응답에는 신청 완료 화면에 필요한 값이 담긴다`() {
+        val response = service.create(requester, body()).response
+
+        assertThat(response.requestId).isEqualTo(fixture.requests.all().single().requireId().value)
+        assertThat(response.status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+        assertThat(response.requestedAt).isEqualTo(NOW)
+        assertThat(response.responseDueAt).isEqualTo(Instant.parse("2027-01-05T03:00:00Z"))
+        assertThat(response.receiver.memberId).isEqualTo(2L)
+        assertThat(response.receiver.name).isEqualTo("디퍼2")
+        assertThat(response.receiver.part).isEqualTo(MemberPart.SERVER)
+        assertThat(response.firstProposedAt).isEqualTo(Instant.parse("2027-01-04T10:00:00Z"))
+        assertThat(response.secondProposedAt).isEqualTo(Instant.parse("2027-01-04T11:00:00Z"))
+        assertThat(response.place.name).isEqualTo(CoffeeChatRequestTestFixture.PLACE_NAME)
+        assertThat(response.place.address).isEqualTo(CoffeeChatRequestTestFixture.PLACE_ADDRESS)
+        assertThat(response.place.naverMapUrl).isEqualTo(CoffeeChatRequestTestFixture.PLACE_MAP_URL)
+        assertThat(response.story).isEqualTo(STORY)
+        // 오픈채팅 링크는 응답 어디에도 없다.
+        assertThat(response.toString()).doesNotContain("open.kakao.com")
+    }
+
+    @Test
+    fun `후보 일시는 어떤 오프셋으로 보내도 같은 순간으로 저장하고 보낸 순서를 유지한다`() {
+        // 20:00 KST 를 UTC 로, 19:00 KST 를 KST 로 보낸다. 순서는 바꾸지 않는다.
+        service.create(requester, body(firstProposedAt = "2027-01-04T11:00:00Z", secondProposedAt = MONDAY_19))
+
+        val round = fixture.requests.all().single().firstRound
+        assertThat(round.firstProposedAt).isEqualTo(Instant.parse("2027-01-04T11:00:00Z"))
+        assertThat(round.secondProposedAt).isEqualTo(Instant.parse("2027-01-04T10:00:00Z"))
+    }
+
+    @Test
+    fun `두 회원 행을 ID 오름차순으로 잠근 뒤에만 조회하고 저장한다`() {
+        val bigger = fixture.deeper(5)
+
+        // 신청자 ID 가 더 커도 작은 ID 부터 잠근다.
+        service.create(bigger, body(receiverMemberId = 2))
+
+        assertThat(fixture.events.take(2)).containsExactly("lock:2", "lock:5")
+        assertThat(fixture.events.drop(2)).noneMatch { it.startsWith("lock:") }
+        assertThat(fixture.events.last()).isEqualTo("save:5->2")
+        // 판정에 쓰는 조회는 모두 잠금 뒤에 일어난다.
+        assertThat(fixture.deepers.eligibilityChecks).containsExactly(5L, 2L)
+        assertThat(fixture.events.indexOf("history:5->2")).isGreaterThan(1)
+    }
+
+    @Test
+    fun `이야기는 공백만으로 보낼 수 없고 코드포인트 300자까지 받는다`() {
+        listOf("", " ", "\n\t ", "가".repeat(301), "😀".repeat(301)).forEach { story ->
+            assertThat(codeOf { service.create(requester, body(story = story)) })
+                .describedAs("story length=${story.length}")
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-01")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+
+        // 이모지는 UTF-16 으로 두 칸이지만 한 글자로 센다. 300개(600칸)는 통과한다.
+        listOf("a", "가".repeat(300), "😀".repeat(300), "  앞뒤 공백도 그대로 저장한다  ").forEachIndexed { index, story ->
+            val receiver = fixture.deeper(10L + index)
+            fixture.clock.now = NOW.plusSeconds(index.toLong())
+            fixture.requests.all().forEach {
+                fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+            }
+            service.create(requester, body(receiverMemberId = receiver.value, story = story))
+            assertThat(fixture.requests.all().last().story).isEqualTo(story)
+        }
+    }
+
+    @Test
+    fun `두 후보 일시가 같으면 400 이다`() {
+        assertThat(codeOf { service.create(requester, body(firstProposedAt = MONDAY_19, secondProposedAt = MONDAY_19)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-400-04")
+        // 표기가 달라도 같은 순간이면 같은 일시다.
+        assertThat(
+            codeOf {
+                service.create(requester, body(firstProposedAt = MONDAY_19, secondProposedAt = "2027-01-04T10:00:00Z"))
+            },
+        ).isEqualTo("COFFEE_CHAT_REQUEST-400-04")
+    }
+
+    @Test
+    fun `후보 일시 형식이 틀리거나 오프셋이 없으면 400 이다`() {
+        listOf(
+            "2027-01-04T19:00:00",
+            "2027-01-04",
+            "2027-01-04 19:00:00+09:00",
+            "내일 저녁 7시",
+            "",
+            "1767520800",
+            "+10000-01-04T19:00:00+09:00",
+            "2027-01-04T19:00:00+09:00" + " ".repeat(40),
+        ).forEach { text ->
+            assertThat(codeOf { service.create(requester, body(firstProposedAt = text)) })
+                .describedAs(text)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-02")
+            assertThat(codeOf { service.create(requester, body(secondProposedAt = text)) })
+                .describedAs(text)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-02")
+        }
+    }
+
+    @Test
+    fun `후보 일시는 30분 단위여야 하고 초 아래 값이 있으면 안 된다`() {
+        listOf(
+            "2027-01-04T19:10:00+09:00",
+            "2027-01-04T19:29:59+09:00",
+            "2027-01-04T19:00:01+09:00",
+            "2027-01-04T19:00:00.000000001+09:00",
+            "2027-01-04T19:00:00.5+09:00",
+        ).forEach { text ->
+            assertThat(codeOf { service.create(requester, body(firstProposedAt = text)) })
+                .describedAs(text)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-03")
+        }
+    }
+
+    @Test
+    fun `지났거나 지금과 같은 일시는 400 이다`() {
+        // 2026-12-28 은 월요일이라 가능한 시간 안이지만 이미 지났다.
+        assertThat(codeOf { service.create(requester, body(firstProposedAt = "2026-12-28T19:00:00+09:00")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-400-05")
+        // 현재 시각과 정확히 같은 일시도 받지 않는다.
+        fixture.clock.now = Instant.parse("2027-01-04T10:00:00Z")
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-400-05")
+        // 1초 전이면 받는다.
+        fixture.clock.now = Instant.parse("2027-01-04T09:59:59Z")
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `상대의 그 요일 가능한 시간을 벗어난 일시는 409 이다`() {
+        listOf(
+            // 시작 전
+            "2027-01-04T18:30:00+09:00",
+            // 끝난 뒤
+            "2027-01-04T21:30:00+09:00",
+            // 다른 요일(화요일)
+            "2027-01-05T19:00:00+09:00",
+            // 오프셋을 바꿔 KST 로는 화요일 09:00 이 되는 값
+            "2027-01-04T19:00:00-05:00",
+        ).forEach { text ->
+            assertThat(codeOf { service.create(requester, body(firstProposedAt = text)) })
+                .describedAs(text)
+                .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+            assertThat(codeOf { service.create(requester, body(secondProposedAt = text)) })
+                .describedAs(text)
+                .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+    }
+
+    @Test
+    fun `가능한 시간의 시작과 끝 시각은 모두 받는다`() {
+        // 소요 시간과 마지막 신청 가능 시각이 정해지지 않아 끝 시각(21:00)까지 넉넉하게 받는다.
+        service.create(
+            requester,
+            body(firstProposedAt = "2027-01-04T19:00:00+09:00", secondProposedAt = "2027-01-04T21:00:00+09:00"),
+        )
+
+        assertThat(fixture.requests.all()).hasSize(1)
+    }
+
+    @Test
+    fun `24시에 끝나는 줄은 다음 날 0시 시작까지 받는다`() {
+        val nightOwl = fixture.deeper(3, availableTimes = listOf(CoffeeChatDeeperTestFixture.SUNDAY_LAST_SLOT))
+
+        // 일요일 23:30 ~ 24:00 줄: 일요일 23:30 과 월요일 00:00 은 받고 월요일 00:30 은 받지 않는다.
+        assertThat(
+            codeOf {
+                service.create(
+                    requester,
+                    body(
+                        receiverMemberId = nightOwl.value,
+                        firstProposedAt = "2027-01-03T23:30:00+09:00",
+                        secondProposedAt = "2027-01-04T00:30:00+09:00",
+                    ),
+                )
+            },
+        ).isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+        service.create(
+            requester,
+            body(
+                receiverMemberId = nightOwl.value,
+                firstProposedAt = "2027-01-03T23:30:00+09:00",
+                secondProposedAt = "2027-01-04T00:00:00+09:00",
+            ),
+        )
+        assertThat(fixture.requests.all()).hasSize(1)
+    }
+
+    @Test
+    fun `오픈채팅 링크는 https open kakao com 주소만 받는다`() {
+        listOf(
+            "https://evil.example/o/sAbCdEfg",
+            "https://sub.open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com.evil.com/o/sAbCdEfg",
+            "https://open.kakao.com.evil.com",
+            "https://user@open.kakao.com/o/sAbCdEfg",
+            "https://user:pw@open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com@evil.com/o/sAbCdEfg",
+            "https://open.kakao.com\\@evil.com/o/sAbCdEfg",
+            "http://open.kakao.com/o/sAbCdEfg",
+            "//open.kakao.com/o/sAbCdEfg",
+            "https:/open.kakao.com/o/sAbCdEfg",
+            "javascript:alert(1)//open.kakao.com/o/sAbCdEfg",
+            "intent://open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com:443/o/sAbCdEfg",
+            "https://open.kakao.com:8443/o/sAbCdEfg",
+            "https://OPEN.KAKAO.COM/o/sAbCdEfg",
+            "https://Open.Kakao.com/o/sAbCdEfg",
+            "HTTPS://open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com./o/sAbCdEfg",
+            " https://open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com/o/sAbCdEfg ",
+            "https://open.kakao.com/o/sAb CdEfg",
+            "https://open.kakao.com/o/sAbCdEfg\n",
+            "https://open.kakao.com/o/sAbCdEfg\r\nhttps://evil.example",
+            "https://open.kakao.com/o/sAbCdEfg\t",
+            "https://open.kakao.com/o/sAbCdEfg\u0000",
+            "https://open.kakao.com/o/sAbCdEfg\u200B",
+            "https://open.kakao.com/o/오픈채팅",
+            "https://ореn.kakao.com/o/sAbCdEfg",
+            "https://open。kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com/o/sAbCdEfg#@evil.example",
+            "https://open.kakao.com/%zz",
+            "https://open.kakao.com",
+            "https://open.kakao.com/",
+            "https://open.kakao.com/o/" + "a".repeat(231),
+            "",
+        ).forEach { url ->
+            assertThat(codeOf { service.create(requester, body(openChatUrl = url)) })
+                .describedAs(url)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-08")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.events).isEmpty()
+
+        listOf(
+            "https://open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com/me/dpm_core",
+            "https://open.kakao.com/o/" + "a".repeat(230),
+        ).forEachIndexed { index, url ->
+            val receiver = fixture.deeper(20L + index)
+            service.create(requester, body(receiverMemberId = receiver.value, openChatUrl = url))
+            assertThat(fixture.requests.all().last().openChatUrl.value).isEqualTo(url)
+        }
+    }
+
+    @Test
+    fun `장소 링크는 https 주소만 받고 이름과 주소는 비어 있을 수 없다`() {
+        listOf(
+            "http://map.naver.com/p/search/cafe",
+            "https://user@map.naver.com/p/search/cafe",
+            "https://map.naver.com/p/search/커피빈",
+            " https://map.naver.com/p/search/cafe",
+            "https://map.naver.com/p/search/ca fe",
+            "https://map.naver.com/p/search/cafe\n",
+            "javascript:alert(1)",
+            "ftp://map.naver.com/cafe",
+            "https://",
+            "https:///cafe",
+            "map.naver.com/p/search/cafe",
+            "https://map.naver.com/" + "a".repeat(480),
+            "",
+        ).forEach { url ->
+            assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
+                .describedAs(url)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-07")
+        }
+        listOf("", "  ", "가".repeat(101)).forEach { name ->
+            assertThat(codeOf { service.create(requester, body(placeName = name)) })
+                .describedAs("name length=${name.length}")
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-06")
+        }
+        listOf("", "  ", "가".repeat(256)).forEach { address ->
+            assertThat(codeOf { service.create(requester, body(placeAddress = address)) })
+                .describedAs("address length=${address.length}")
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-06")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+
+        // 장소 검색 결과의 링크는 지도가 아닌 업체 홈페이지일 수도 있다. https 면 호스트는 가리지 않는다.
+        service.create(
+            requester,
+            body(placeName = "가".repeat(100), placeAddress = "나".repeat(255), placeMapUrl = "https://www.instagram.com/cafe"),
+        )
+        assertThat(fixture.requests.all().single().place.mapUrl).isEqualTo("https://www.instagram.com/cafe")
+    }
+
+    @Test
+    fun `필수 값이 비어 있으면 GLOBAL-400-01 이다`() {
+        listOf(
+            body(receiverMemberId = null),
+            body(receiverMemberId = 0),
+            body(receiverMemberId = -1),
+            body(story = null),
+            body(firstProposedAt = null),
+            body(secondProposedAt = null),
+            body(placeName = null),
+            body(placeAddress = null),
+            body(placeMapUrl = null),
+            body(openChatUrl = null),
+            body().copy(place = null),
+        ).forEach { request ->
+            assertThat(codeOf { service.create(requester, request) }).isEqualTo("GLOBAL-400-01")
+        }
+        assertThat(fixture.events).isEmpty()
+    }
+
+    @Test
+    fun `본인에게는 신청할 수 없다`() {
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = 1)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-400-10")
+        // 같은 회원 행은 한 번만 잠근다.
+        assertThat(fixture.events.filter { it.startsWith("lock:") }).containsExactly("lock:1")
+    }
+
+    @Test
+    fun `상대가 현재 기수 활동 회원이 아니면 404 이고 없는 회원도 같은 코드다`() {
+        val suspended = fixture.deeper(3)
+        fixture.deepers.loseEligibility(suspended)
+        val withdrawn = fixture.memberRow(4, status = MemberStatus.WITHDRAWN)
+
+        listOf(suspended.value, withdrawn.value, 999L).forEach { receiverId ->
+            assertThat(codeOf { service.create(requester, body(receiverMemberId = receiverId)) })
+                .describedAs("receiver=$receiverId")
+                .isEqualTo("COFFEE_CHAT_REQUEST-404-01")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+    }
+
+    @Test
+    fun `상대가 닫아 두었거나 설정을 저장한 적이 없으면 409 이다`() {
+        val closed = fixture.deeper(3, open = false)
+        val neverSaved = fixture.deeper(4, open = null)
+
+        listOf(closed, neverSaved).forEach { receiver ->
+            assertThat(codeOf { service.create(requester, body(receiverMemberId = receiver.value)) })
+                .isEqualTo("COFFEE_CHAT_REQUEST-409-01")
+        }
+    }
+
+    @Test
+    fun `신청자가 현재 기수 활동 회원이 아니거나 회원 행이 없으면 MEMBER-404-04 다`() {
+        val suspended = fixture.deeper(3)
+        fixture.deepers.loseEligibility(suspended)
+        val softDeleted = fixture.memberRow(4, deletedAt = NOW)
+        val withdrawn = fixture.memberRow(5, status = MemberStatus.WITHDRAWN)
+
+        listOf(suspended, softDeleted, withdrawn, MemberId(999)).forEach { memberId ->
+            assertThat(codeOf { service.create(memberId, body()) })
+                .describedAs("requester=$memberId")
+                .isEqualTo("MEMBER-404-04")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+    }
+
+    @Test
+    fun `자신이 커피챗을 닫아 두어도 다른 사람에게 신청할 수 있다`() {
+        val closedRequester = fixture.deeper(3, open = false)
+
+        assertThat(service.create(closedRequester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `응답을 기다리는 보낸 신청은 3건까지다`() {
+        (3L..5L).forEach { fixture.deeper(it) }
+        (3L..5L).forEach { service.create(requester, body(receiverMemberId = it)) }
+
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-02")
+        assertThat(fixture.requests.all()).hasSize(3)
+
+        // 한 건이 대기에서 벗어나면 다시 보낼 수 있다.
+        val first = fixture.requests.all().first()
+        fixture.requests.changeStatus(first.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+        assertThat(service.create(requester, body()).created).isTrue()
+        // 다른 회원의 한도에는 영향을 주지 않는다.
+        assertThat(service.create(target, body(receiverMemberId = 3)).created).isTrue()
+    }
+
+    @Test
+    fun `받은 신청은 보낸 대기 한도에 들어가지 않는다`() {
+        (3L..5L).forEach {
+            fixture.deeper(it)
+            fixture.existingRequest(requesterId = it, receiverId = 1)
+        }
+
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `같은 상대에게 보낸 신청이 대기 중이면 다시 보낼 수 없다`() {
+        service.create(requester, body())
+
+        assertThat(codeOf { service.create(requester, body(story = "다른 이야기")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-03")
+        assertThat(fixture.requests.all()).hasSize(1)
+    }
+
+    @Test
+    fun `상대가 나에게 보낸 신청이 대기 중이어도 내가 그 상대에게 신청할 수 있다`() {
+        // 교차 신청을 막을지는 기획에서 정해지지 않았다. 지금은 보낸 방향만 본다.
+        fixture.existingRequest(requesterId = 2, receiverId = 1)
+
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `거절된 뒤 7일 동안은 같은 상대에게 다시 신청할 수 없고 7일이 되는 순간부터 가능하다`() {
+        val rejectedAt = NOW.minus(Duration.ofDays(3))
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.REJECTED,
+            requestedAt = rejectedAt.minusSeconds(3600),
+            statusChangedAt = rejectedAt,
+        )
+        val reapplyAvailableAt = rejectedAt.plus(Duration.ofDays(7))
+
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        // 경계 직전
+        fixture.clock.now = reapplyAvailableAt.minusNanos(1_000)
+        assertThat(codeOf { service.create(requester, body(firstProposedAt = "2027-01-11T19:00:00+09:00", secondProposedAt = "2027-01-11T20:00:00+09:00")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        // 다른 상대에게는 그 사이에도 신청할 수 있다.
+        fixture.deeper(3)
+        assertThat(
+            service.create(
+                requester,
+                body(receiverMemberId = 3, firstProposedAt = "2027-01-11T19:00:00+09:00", secondProposedAt = "2027-01-11T20:00:00+09:00"),
+            ).created,
+        ).isTrue()
+        // 정확히 7일이 된 순간부터 가능하다.
+        fixture.clock.now = reapplyAvailableAt
+        assertThat(
+            service.create(
+                requester,
+                body(firstProposedAt = "2027-01-11T19:00:00+09:00", secondProposedAt = "2027-01-11T20:00:00+09:00"),
+            ).created,
+        ).isTrue()
+    }
+
+    @Test
+    fun `만료된 신청의 재신청 제한은 응답 기한부터 7일이다`() {
+        val dueAt = NOW.minus(Duration.ofDays(2))
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.EXPIRED,
+            requestedAt = dueAt.minus(Duration.ofDays(7)),
+            // 배치가 하루 늦게 상태를 바꿨어도 제한은 응답 기한부터 센다.
+            statusChangedAt = dueAt.plus(Duration.ofDays(1)),
+            responseDueAt = dueAt,
+        )
+
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        assertThat(fixture.deepers.eligibilityChecker.check(requester, target).reapplyAvailableAt)
+            .isEqualTo(dueAt.plus(Duration.ofDays(7)))
+    }
+
+    @Test
+    fun `응답 기한이 지난 대기 신청은 만료로 보아 한도에서 빠지고 재신청 제한이 걸린다`() {
+        (3L..5L).forEach { fixture.deeper(it) }
+        val dueAt = NOW.minusSeconds(1)
+        // 상태를 바꾸는 배치가 아직 돌지 않아 저장된 상태는 대기다.
+        (2L..4L).forEach {
+            fixture.existingRequest(
+                requesterId = 1,
+                receiverId = it,
+                requestedAt = dueAt.minus(Duration.ofDays(7)),
+                responseDueAt = dueAt,
+            )
+        }
+
+        // 대기 3건이 모두 기한이 지났으므로 새 상대에게 보낼 수 있다.
+        assertThat(service.create(requester, body(receiverMemberId = 5)).created).isTrue()
+        // 기한이 지난 상대에게는 "대기 중"이 아니라 재신청 제한으로 막힌다.
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        // 응답 기한이 정확히 지금인 신청도 만료다.
+        fixture.deeper(6)
+        fixture.existingRequest(requesterId = 1, receiverId = 6, requestedAt = NOW.minus(Duration.ofDays(7)), responseDueAt = NOW)
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = 6)) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+    }
+
+    @Test
+    fun `확정된 신청은 재신청 제한과 대기 한도에 들어가지 않는다`() {
+        fixture.existingRequest(requesterId = 1, receiverId = 2, status = CoffeeChatRequestStatus.CONFIRMED)
+
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `이전 기수의 대기 거절 만료 신청은 이번 기수 판정에 들어가지 않는다`() {
+        val previous = CoffeeChatRequestTestFixture.PREVIOUS_COHORT
+        (3L..5L).forEach {
+            fixture.deeper(it)
+            fixture.existingRequest(requesterId = 1, receiverId = it, cohortId = previous)
+        }
+        fixture.existingRequest(requesterId = 1, receiverId = 2, cohortId = previous)
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.REJECTED,
+            statusChangedAt = NOW.minusSeconds(10),
+            cohortId = previous,
+        )
+
+        assertThat(service.create(requester, body()).created).isTrue()
+        assertThat(fixture.requests.all().last().cohortId).isEqualTo(CohortId(19))
+    }
+
+    @Test
+    fun `같은 요청 키와 같은 내용으로 다시 보내면 새로 만들지 않고 처음 신청을 돌려준다`() {
+        val first = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        // 대소문자만 다른 키도 같은 키다.
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY.uppercase()))
+
+        assertThat(first.created).isTrue()
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(first.response)
+        assertThat(fixture.requests.all()).hasSize(1)
+        assertThat(fixture.requests.all().single().requestKey!!.value).isEqualTo(REQUEST_KEY)
+        // 알림도 다시 만들지 않는다.
+        assertThat(fixture.inbox.all()).hasSize(2)
+    }
+
+    @Test
+    fun `재전송은 신청의 상태가 바뀌었거나 일시가 지난 뒤에도 같은 신청을 돌려준다`() {
+        val first = service.create(requester, body(requestKey = REQUEST_KEY))
+        val id = fixture.requests.all().single().requireId()
+        (3L..5L).forEach {
+            fixture.deeper(it)
+            fixture.existingRequest(requesterId = 1, receiverId = it)
+        }
+
+        listOf(CoffeeChatRequestStatus.REJECTED, CoffeeChatRequestStatus.EXPIRED, CoffeeChatRequestStatus.CONFIRMED)
+            .forEach { status ->
+                fixture.requests.changeStatus(id, status, NOW.plusSeconds(60))
+                // 후보 일시가 모두 지났고, 상대가 닫았고, 보낸 대기가 3건이어도 재전송은 처음 결과를 돌려준다.
+                fixture.clock.now = Instant.parse("2027-02-01T00:00:00Z")
+                fixture.deepers.setting(target, CoffeeChatRequestTestFixture.COHORT, open = false)
+
+                val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+                assertThat(replayed.created).isFalse()
+                assertThat(replayed.response.requestId).isEqualTo(first.response.requestId)
+                assertThat(replayed.response.status).isEqualTo(status)
+                assertThat(replayed.response.copy(status = CoffeeChatRequestStatus.PENDING)).isEqualTo(first.response)
+            }
+        assertThat(fixture.requests.all()).hasSize(4)
+    }
+
+    @Test
+    fun `같은 요청 키인데 내용이 하나라도 다르면 409 이다`() {
+        fixture.deeper(3)
+        service.create(requester, body(requestKey = REQUEST_KEY))
+
+        listOf(
+            body(requestKey = REQUEST_KEY, receiverMemberId = 3),
+            body(requestKey = REQUEST_KEY, story = "$STORY!"),
+            body(requestKey = REQUEST_KEY, firstProposedAt = "2027-01-04T19:30:00+09:00"),
+            body(requestKey = REQUEST_KEY, secondProposedAt = "2027-01-04T20:30:00+09:00"),
+            // 두 일시의 순서만 바꿔도 다른 내용이다.
+            body(requestKey = REQUEST_KEY, firstProposedAt = MONDAY_20, secondProposedAt = MONDAY_19),
+            body(requestKey = REQUEST_KEY, placeName = "다른 카페"),
+            body(requestKey = REQUEST_KEY, placeAddress = "다른 주소"),
+            body(requestKey = REQUEST_KEY, placeMapUrl = "https://naver.me/other"),
+            body(requestKey = REQUEST_KEY, openChatUrl = "https://open.kakao.com/o/other"),
+        ).forEach { request ->
+            assertThat(codeOf { service.create(requester, request) }).isEqualTo("COFFEE_CHAT_REQUEST-409-06")
+        }
+        assertThat(fixture.requests.all()).hasSize(1)
+        assertThat(fixture.inbox.all()).hasSize(2)
+    }
+
+    @Test
+    fun `요청 키는 신청자마다 따로이고 다른 키로 보내도 대기 제한은 그대로다`() {
+        // 다른 회원이 같은 키를 써도 서로의 신청과 섞이지 않는다.
+        service.create(requester, body(requestKey = REQUEST_KEY))
+        assertThat(service.create(target, body(receiverMemberId = 1, requestKey = REQUEST_KEY)).created).isTrue()
+
+        // 같은 상대에게 다른 키로 다시 보내면 재전송이 아니라 새 신청이므로 중복 제한에 걸린다.
+        assertThat(codeOf { service.create(requester, body(requestKey = "00000000-0000-4000-8000-000000000001")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-03")
+        // 키 없이 보내도 마찬가지다.
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-03")
+        assertThat(fixture.requests.all()).hasSize(2)
+    }
+
+    @Test
+    fun `요청 키는 UUID 형식만 받는다`() {
+        listOf(
+            "",
+            "abc",
+            "3f2a7c1e9b4d4e8aa1c25d6e7f8091ab",
+            "$REQUEST_KEY ",
+            " $REQUEST_KEY",
+            "${REQUEST_KEY}0",
+            "gf2a7c1e-9b4d-4e8a-a1c2-5d6e7f8091ab",
+            "3f2a7c1e-9b4d-4e8a-a1c2-5d6e7f8091a\n",
+            "{$REQUEST_KEY}",
+        ).forEach { key ->
+            assertThat(codeOf { service.create(requester, body(requestKey = key)) })
+                .describedAs(key)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-09")
+        }
+        assertThat(fixture.events).isEmpty()
+    }
+
+    @Test
+    fun `신청하면 상대와 신청자의 알림함에 알림이 한 건씩 생긴다`() {
+        val response = service.create(requester, body()).response
+
+        val notifications = fixture.inbox.all()
+        assertThat(notifications).hasSize(2)
+        val received = notifications.single { it.recipientId == target }
+        val sent = notifications.single { it.recipientId == requester }
+        assertThat(received.type).isEqualTo("REQUEST_RECEIVED")
+        assertThat(received.category).isEqualTo(InboxNotificationCategory.RECEIVED)
+        assertThat(received.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "1"))
+        assertThat(sent.type).isEqualTo("REQUEST_SENT")
+        assertThat(sent.category).isEqualTo(InboxNotificationCategory.SENT)
+        assertThat(sent.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "2"))
+        notifications.forEach {
+            assertThat(it.area).isEqualTo(InboxNotificationArea.COFFEE_CHAT)
+            assertThat(it.target.type).isEqualTo("COFFEE_CHAT_REQUEST")
+            assertThat(it.target.id).isEqualTo(response.requestId)
+            assertThat(it.occurredAt).isEqualTo(NOW)
+            assertThat(it.pushRequested).isFalse()
+            assertThat(it.readAt).isNull()
+        }
+    }
+
+    @Test
+    fun `알림에는 이야기 원문과 오픈채팅 링크와 장소가 들어가지 않는다`() {
+        service.create(requester, body())
+
+        fixture.inbox.all().forEach { notification ->
+            val text = listOf(notification.title, notification.body) + notification.payload.keys + notification.payload.values
+            assertThat(text).noneMatch { it.contains(STORY) || it.contains("이야기 나누고") }
+            assertThat(text).noneMatch { it.contains("open.kakao") || it.contains("http") || it.contains("://") }
+            assertThat(text).noneMatch { it.contains(CoffeeChatRequestTestFixture.PLACE_NAME) }
+        }
+    }
+
+    @Test
+    fun `신청이 거절되면 알림도 신청도 남지 않는다`() {
+        fixture.deeper(3, open = false)
+
+        listOf(
+            body(receiverMemberId = 3),
+            body(story = ""),
+            body(firstProposedAt = "2027-01-05T19:00:00+09:00"),
+            body(receiverMemberId = 1),
+        ).forEach { request -> catchThrowable { service.create(requester, request) } }
+
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+    }
+
+    @Test
+    fun `신청한 뒤 명함 화면의 신청 가능 여부가 같은 판정으로 바뀐다`() {
+        (3L..4L).forEach { fixture.deeper(it) }
+        val card = { targetId: MemberId -> fixture.deepers.queryService.getDeeperCard(requester, targetId).requestEligibility }
+        assertThat(card(target).requestable).isTrue()
+
+        service.create(requester, body())
+
+        assertThat(card(target).requestable).isFalse()
+        assertThat(card(target).blockReason).isEqualTo(CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET)
+        assertThat(card(target).reapplyAvailableAt).isNull()
+        // 다른 상대는 아직 신청할 수 있다.
+        assertThat(card(MemberId(3)).requestable).isTrue()
+
+        (3L..4L).forEach { service.create(requester, body(receiverMemberId = it)) }
+        val fifth = fixture.deeper(5)
+        assertThat(card(fifth).blockReason).isEqualTo(CoffeeChatRequestBlockReason.SENT_PENDING_LIMIT_REACHED)
+        // 이 상대에 대한 사유가 한도보다 먼저 나온다.
+        assertThat(card(target).blockReason).isEqualTo(CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET)
+
+        // 상대가 거절하면 재신청 가능 시각이 함께 나온다.
+        val rejectedAt = NOW.plusSeconds(3600)
+        val toTarget = fixture.requests.all().first { it.receiverId == target }
+        fixture.requests.changeStatus(toTarget.requireId(), CoffeeChatRequestStatus.REJECTED, rejectedAt)
+        fixture.clock.now = rejectedAt
+        assertThat(card(target).blockReason).isEqualTo(CoffeeChatRequestBlockReason.REAPPLY_COOLDOWN)
+        assertThat(card(target).reapplyAvailableAt).isEqualTo(rejectedAt.plus(Duration.ofDays(7)))
+        // 대기가 2건으로 줄어 다른 상대에게는 다시 보낼 수 있다.
+        assertThat(card(fifth).requestable).isTrue()
+        // 상대가 보는 내 명함에는 영향이 없다(보낸 방향만 본다).
+        assertThat(fixture.deepers.queryService.getDeeperCard(target, requester).requestEligibility.requestable).isTrue()
+    }
+
+    private fun codeOf(block: () -> Unit): String {
+        val thrown = catchThrowable { block() }
+        assertThat(thrown).isInstanceOf(BusinessException::class.java)
+        return (thrown as BusinessException).getCode().getCode()
+    }
+}
