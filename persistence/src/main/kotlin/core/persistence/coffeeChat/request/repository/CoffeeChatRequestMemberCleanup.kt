@@ -2,6 +2,7 @@ package core.persistence.coffeeChat.request.repository
 
 import org.jooq.DSLContext
 import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUESTS
+import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUEST_REMINDERS
 import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUEST_ROUNDS
 
 /**
@@ -27,7 +28,10 @@ internal fun DSLContext.deleteCoffeeChatRequestsOfMember(memberId: Long) {
             .fetch(COFFEE_CHAT_REQUESTS.COFFEE_CHAT_REQUEST_ID)
     val requestIds = (sent + received).filterNotNull().distinct().sorted()
     if (requestIds.isEmpty()) return
-    // 자식(회차)부터 지운다.
+    // 자식(처리 기록, 회차)부터 지운다.
+    deleteFrom(COFFEE_CHAT_REQUEST_REMINDERS)
+        .where(COFFEE_CHAT_REQUEST_REMINDERS.COFFEE_CHAT_REQUEST_ID.`in`(requestIds))
+        .execute()
     deleteFrom(COFFEE_CHAT_REQUEST_ROUNDS)
         .where(COFFEE_CHAT_REQUEST_ROUNDS.COFFEE_CHAT_REQUEST_ID.`in`(requestIds))
         .execute()
