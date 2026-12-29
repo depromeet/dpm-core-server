@@ -27,12 +27,16 @@ interface BusinessCardQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
+                description =
+                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -56,12 +60,16 @@ interface BusinessCardQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
+                description =
+                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -95,7 +103,7 @@ interface BusinessCardQueryApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "토큰이 유효하지 않음(만료·형식 오류)",
+                description = "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

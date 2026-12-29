@@ -9,6 +9,11 @@
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포
 --       affiliation_name(100)·관심사 name(100) 길이는 기획 확정값이 아닌 기술적 한도다
 --       회원을 영구 삭제하면 명함·관심사는 외래키 ON DELETE CASCADE 로 함께 삭제된다(별도 삭제 코드 없음)
+--       테이블이 이미 있으면 CREATE TABLE IF NOT EXISTS 가 건너뛰어 외래키가 생기지 않는다
+--       (로컬에서 ddl-auto=update 로 앱을 먼저 띄우면 Hibernate 가 외래키 없는 테이블을 만든다)
+--       이때 VERIFY 의 외래키 조회가 0행이고 회원을 영구 삭제해도 명함이 남는다
+--       로컬에서는 business_card_interests, business_cards 순서로 지운 뒤 이 SQL 을 다시 적용한다
+--       dev·prod 는 ddl-auto=validate 라 테이블이 자동으로 만들어지지 않는다
 -- =============================================================================
 
 -- [1] 명함 테이블 생성 (회원당 1행)
@@ -77,6 +82,6 @@ WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
   AND rc.TABLE_NAME IN ('business_cards', 'business_card_interests')
 ORDER BY rc.TABLE_NAME;
 
--- 기대값: 2행, DELETE_RULE 은 모두 CASCADE
+-- 기대값: 2행, DELETE_RULE 은 모두 CASCADE (0행이면 테이블이 이 SQL 보다 먼저 만들어진 것이다. 헤더 주의 참고)
 --   business_card_interests / fk_business_card_interests_card / business_card_id / business_cards / business_card_id / CASCADE
 --   business_cards          / fk_business_cards_member        / member_id        / members        / member_id        / CASCADE

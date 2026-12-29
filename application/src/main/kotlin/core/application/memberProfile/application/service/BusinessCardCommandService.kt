@@ -18,7 +18,9 @@ import org.springframework.transaction.annotation.Transactional
 /**
  * READ_COMMITTED 로 여는 이유: 기본 격리(REPEATABLE READ)에서는 아직 없는 명함을 잠금 조회하거나 관심사를 지울 때
  * 갭 잠금이 걸려, 서로 다른 회원이 동시에 처음 저장하면 INSERT 끼리 교착(deadlock)이 난다.
- * READ_COMMITTED 에서는 갭 잠금이 없어 서로 다른 회원의 저장이 막히지 않는다.
+ * READ_COMMITTED 에서는 그 잠금 조회와 삭제가 갭 잠금을 걸지 않아 INSERT 끼리의 교착이 나지 않는다.
+ * 서로 다른 회원의 저장이 전혀 기다리지 않는다는 뜻은 아니다. 관심사를 지우고 같은 (명함, 순서)로 다시 넣을 때
+ * 유니크 중복 검사가 잡는 잠금 때문에, 다른 회원의 저장이 앞선 저장의 커밋까지 잠시 기다릴 수 있다.
  * 같은 회원의 동시 저장은 회원 행 잠금으로 한 줄로 세운다.
  */
 @Service

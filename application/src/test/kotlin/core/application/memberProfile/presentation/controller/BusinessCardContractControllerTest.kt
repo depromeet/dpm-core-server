@@ -10,8 +10,10 @@ import core.application.member.application.service.MemberProfileCardQueryService
 import core.application.member.presentation.controller.MemberProfileCardController
 import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.application.memberProfile.application.service.BusinessCardQueryService
+import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.support.BusinessCardTestFixture
+import core.domain.auth.vo.SubjectType
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.socialBadge.aggregate.SocialBadge
@@ -21,6 +23,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springdoc.core.configuration.SpringDocConfiguration
 import org.springdoc.core.properties.SpringDocConfigProperties
 import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration
@@ -120,6 +124,17 @@ class BusinessCardContractControllerTest {
         // @CurrentMemberId 해석이 권한 검사보다 먼저 실패한다.
         listOf(get(MY_CARD), json(put(MY_CARD), FULL_BODY), get(MY_PREVIEW)).forEach {
             mvc.perform(it).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
+        }
+        assertThat(fixture.cards.all()).isEmpty()
+    }
+
+    @Test
+    fun `롤링페이퍼 외부인 토큰으로 내 명함 경로를 부르면 403 JWT-403-1 이다`() {
+        // 회원 전용 해석기(@CurrentMemberId)가 토큰의 주체 유형을 보고 막는다. read:member 권한이 있어도 같다.
+        listOf(get(MY_CARD), json(put(MY_CARD), FULL_BODY), get(MY_PREVIEW)).forEach {
+            mvc.perform(authenticated(it, READ_MEMBER, credentials = EXTERNAL_TOKEN))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("JWT-403-1"))
         }
         assertThat(fixture.cards.all()).isEmpty()
     }
@@ -327,6 +342,18 @@ class BusinessCardContractControllerTest {
         assertTrue(schemas["MyBusinessCardResponse"]["properties"].has("registered"), "registered 없음")
         assertTrue(!schemas["BusinessCardResponse"]["properties"].has("registered"), "다른 디퍼용 응답에 registered 가 있다")
         assertThat(schemas["BusinessCardResponse"]["properties"]["interests"]["items"]["type"].asText()).isEqualTo("string")
+        // null 이 내려갈 수 있는 필드만 nullable 이고, 파트 열거값은 중복 없이 한 번씩만 나온다.
+        listOf("BusinessCardResponse", "MyBusinessCardResponse").forEach { name ->
+            val properties = schemas[name]["properties"]
+            listOf("teamNumber", "part", "affiliationType", "affiliationName", "introduction").forEach { field ->
+                assertTrue(properties[field].path("nullable").asBoolean(false), "$name.$field 가 nullable 이 아니다")
+            }
+            listOf("memberId", "name", "cohort", "interests", "socialBadges").forEach { field ->
+                assertTrue(!properties[field].has("nullable"), "$name.$field 가 nullable 로 표기됐다")
+            }
+            assertThat(properties["part"]["enum"].map { it.asText() }).containsExactly("WEB", "SERVER", "DESIGN", "IOS", "ANDROID")
+            assertThat(properties["affiliationType"]["enum"].map { it.asText() }).containsExactly("EMPLOYED", "ENROLLED")
+        }
         assertThat(schemas["BusinessCardResponse"]["properties"]["socialBadges"]["items"]["\$ref"].asText())
             .endsWith("/SocialBadgeResponse")
     }
@@ -353,11 +380,12 @@ class BusinessCardContractControllerTest {
         request: MockHttpServletRequestBuilder,
         vararg authorities: String,
         actorMemberId: Long = 1,
+        credentials: String? = null,
     ): MockHttpServletRequestBuilder =
         request.requestAttr(
             RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
             SecurityContextImpl(
-                UsernamePasswordAuthenticationToken(actorMemberId.toString(), null, authorities.map(::SimpleGrantedAuthority)),
+                UsernamePasswordAuthenticationToken(actorMemberId.toString(), credentials, authorities.map(::SimpleGrantedAuthority)),
             ),
         )
 
@@ -396,6 +424,12 @@ class BusinessCardContractControllerTest {
     )
     @ImportAutoConfiguration(JacksonAutoConfiguration::class)
     class Config : WebMvcConfigurer {
+        // 토큰의 주체 유형만 알려 주는 대역. EXTERNAL_TOKEN 만 롤링페이퍼 외부인이고 나머지는 회원으로 본다.
+        private val jwtTokenProvider: JwtTokenProvider =
+            mock(JwtTokenProvider::class.java).also {
+                `when`(it.getSubjectType(EXTERNAL_TOKEN)).thenReturn(SubjectType.EXTERNAL_MEMBER)
+            }
+
         @Bean
         fun businessCardTestFixture(): BusinessCardTestFixture = BusinessCardTestFixture()
 
@@ -409,7 +443,7 @@ class BusinessCardContractControllerTest {
         fun memberProfileCardQueryService(fixture: BusinessCardTestFixture): MemberProfileCardQueryService = fixture.profileCardQueryService
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
-            resolvers.add(CurrentMemberIdArgumentResolver())
+            resolvers.add(CurrentMemberIdArgumentResolver(jwtTokenProvider))
         }
 
         @Bean
@@ -424,6 +458,7 @@ class BusinessCardContractControllerTest {
         const val MY_CARD = "/v1/members/me/profile/business-card"
         const val MY_PREVIEW = "/v1/members/me/profile/business-card/preview"
         const val READ_MEMBER = "read:member"
+        const val EXTERNAL_TOKEN = "external-member-token"
         const val FULL_BODY =
             """{"affiliationType":"EMPLOYED","affiliationName":"디프만","introduction":"서버 개발자입니다","interests":["백엔드","커피"]}"""
     }

@@ -19,7 +19,7 @@ interface BusinessCardPersistencePort {
      *
      * 호출 전에 같은 트랜잭션에서 회원 행을 잠그고(MemberProfilePersistencePort.lockProfile) 저장 자격을 확인해야 한다.
      * 이 잠금이 같은 회원의 저장을 한 줄로 세우고, 회원 영구 삭제·활동 정지와의 순서를 정한다.
-     * 서로 다른 회원의 저장이 서로를 막지 않도록 READ_COMMITTED 트랜잭션 안에서 호출한다.
+     * 서로 다른 회원의 최초 저장끼리 교착이 나지 않도록 READ_COMMITTED 트랜잭션 안에서 호출한다.
      */
     fun save(card: BusinessCard): BusinessCard
 }
