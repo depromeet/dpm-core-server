@@ -21,13 +21,13 @@ import org.springframework.transaction.annotation.Transactional
  * 2. 본인에게 신청 → [CoffeeChatRequestBlockReason.SELF]
  * 3. 상대가 현재 기수 활동 회원이 아님 → [CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE]
  * 4. 상대가 이번 기수에 커피챗을 열어 두지 않음 → [CoffeeChatRequestBlockReason.TARGET_CLOSED]
- * 5. 신청 이력에 따른 제한(보낸 대기 3건, 같은 상대 대기 중, 거절·만료 후 7일 이내와 재신청 가능 시각).
- *    [CoffeeChatRequestHistoryQueryUseCase] 구현이 있을 때만 본다. 구현은 신청 생성(#858)에서 추가하며,
- *    그 전에는 이 단계를 건너뛰므로 1 ~ 4 를 통과하면 신청 가능으로 판정한다.
+ * 5. 신청 이력에 따른 제한(같은 상대 대기 중, 거절·만료 후 7일 이내와 재신청 가능 시각, 보낸 대기 3건).
+ *    [CoffeeChatRequestHistoryQueryUseCase] 구현(CoffeeChatRequestHistoryQueryService)이 맡는다.
+ *    그 빈을 올리지 않은 컨텍스트에서는 이 단계를 건너뛰어 1 ~ 4 를 통과하면 신청 가능으로 판정한다.
  *
  * 신청자가 자기 커피챗을 열어 두었는지는 보지 않는다. 본인이 닫아 두어도 다른 사람에게 신청할 수 있다.
  * 상대가 명함을 등록했는지도 여기서는 보지 않는다. 명함 화면은 미등록 상대를 404 로 먼저 돌려보내므로 영향이 없고,
- * 신청 생성에서 미등록 상대를 막을지는 #858 에서 정한다.
+ * 신청 생성(#858)도 미등록 상대를 따로 막지 않는다. 막을지는 기획에서 정해지면 이 판정에 사유를 더한다.
  *
  * 화면 표시용 호출
  * 잠금 없이 읽어도 된다. 결과는 읽은 직후에 바뀔 수 있으므로 신청 생성 때 반드시 다시 판정한다.
@@ -57,7 +57,7 @@ class CoffeeChatRequestEligibilityChecker(
     private val coffeeChatSettingQueryUseCase: CoffeeChatSettingQueryUseCase,
     private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
-    /** 신청 이력 제한 판정. 구현 빈이 없으면(#858 전) null 로 주입된다. */
+    /** 신청 이력 제한 판정. 구현 빈을 올리지 않은 컨텍스트에서는 null 로 주입된다. */
     private val requestHistoryQueryUseCase: CoffeeChatRequestHistoryQueryUseCase?,
 ) {
     /**
