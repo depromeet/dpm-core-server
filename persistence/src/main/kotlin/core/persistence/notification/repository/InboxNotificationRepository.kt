@@ -18,6 +18,8 @@ import org.jooq.dsl.tables.references.INBOX_NOTIFICATIONS
 import org.jooq.dsl.tables.references.MEMBERS
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -29,6 +31,9 @@ import java.time.ZoneOffset
 class InboxNotificationRepository(
     private val dsl: DSLContext,
 ) : InboxNotificationPersistencePort {
+    // 수신자 잠금과 INSERT 가 한 트랜잭션에 있어야 회원 영구 삭제와 순서가 정해진다.
+    // 서비스를 거치지 않고 이 포트를 직접 불러도 트랜잭션 없이는 실행되지 않게 여기서도 강제한다.
+    @Transactional(propagation = Propagation.MANDATORY)
     override fun insertIfAbsent(
         recipientIds: List<MemberId>,
         draft: InboxNotificationDraft,

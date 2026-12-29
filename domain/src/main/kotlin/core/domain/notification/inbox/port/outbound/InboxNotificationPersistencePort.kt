@@ -17,6 +17,8 @@ interface InboxNotificationPersistencePort {
      * 넣기 전에 수신자 회원 행을 회원 ID 오름차순으로 공유 잠금하고, 회원 행이 남아 있는 수신자에게만 넣는다.
      * 이미 영구 삭제된 수신자는 예외 없이 건너뛴다. 탈퇴·소프트 삭제 여부는 보지 않는다.
      * 잠금은 호출한 트랜잭션이 끝날 때까지 유지된다.
+     *
+     * 잠금과 저장이 한 트랜잭션에 있어야 하므로 진행 중인 트랜잭션 안에서만 호출한다. 구현은 트랜잭션이 없으면 실패해야 한다.
      */
     fun insertIfAbsent(
         recipientIds: List<MemberId>,
@@ -58,7 +60,7 @@ interface InboxNotificationPersistencePort {
         readAt: Instant,
     ): Boolean
 
-    /** 수신자 본인의 알림이면서 보관 기간 안에 있는지 확인한다. */
+    /** 수신자 본인의 알림이면서 보관 기간 안에 있는지 확인한다. 행을 잠그지 않는 일반 조회다. */
     fun existsVisible(
         id: InboxNotificationId,
         recipientId: MemberId,
