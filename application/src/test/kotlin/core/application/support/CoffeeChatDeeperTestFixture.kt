@@ -37,7 +37,10 @@ class CoffeeChatDeeperTestFixture(
     val eligibilityChecks = mutableListOf<Long>()
 
     private val eligibleMemberIds = mutableSetOf<Long>()
-    private val cohorts = FakeActiveCohortQueryUseCase(activeCohort)
+
+    /** 활성 기수 조회. 대체 없는 조회와 대체 있는 조회 중 무엇을 불렀는지 [FakeActiveCohortQuery] 가 [cohortQueries] 에 남긴다. */
+    val cohortQueries = mutableListOf<String>()
+    val cohorts = FakeActiveCohortQuery(cohortQueries).apply { activeCohortId = cohortId }
 
     val profiles = FakeMemberProfileCardPersistencePort(activeCohort) { eligibilityChecks += it.value }
     val cards = FakeBusinessCardPersistencePort()
@@ -51,7 +54,8 @@ class CoffeeChatDeeperTestFixture(
     val settingQueryService = CoffeeChatSettingQueryService(settings, cohorts)
     val businessCardQueryService =
         BusinessCardQueryService(cards, socialBadges, MemberProfileCardQueryService(profiles, cohorts))
-    val eligibilityChecker = CoffeeChatRequestEligibilityChecker(settingQueryService, profiles, cohorts, requestHistory)
+    val eligibilityChecker =
+        CoffeeChatRequestEligibilityChecker(settingQueryService, profiles, cards, cohorts, requestHistory)
     val queryService =
         CoffeeChatDeeperQueryService(
             coffeeChatDeeperPersistencePort = deepers,
@@ -78,19 +82,25 @@ class CoffeeChatDeeperTestFixture(
         val id = MemberId(memberId)
         eligibleMemberIds += memberId
         profiles.put(MemberProfileCard(memberId = memberId, name = name, teamNumber = teamNumber, part = part))
-        if (card) {
-            cards.save(
-                BusinessCard.create(
-                    memberId = id,
-                    affiliationType = BusinessCardAffiliationType.EMPLOYED,
-                    affiliationName = "디프만",
-                    introduction = "$name 입니다",
-                    interests = listOf("커피"),
-                ),
-            )
-        }
+        if (card) registerCard(id, name)
         if (open != null) setting(id, cohortId, open, availableTimes)
         return id
+    }
+
+    /** 회원의 명함을 등록한다. 명함 없이 만든 회원([deeper] 의 card = false)이 나중에 등록하는 상황에 쓴다. */
+    fun registerCard(
+        memberId: MemberId,
+        name: String = "디퍼${memberId.value}",
+    ) {
+        cards.save(
+            BusinessCard.create(
+                memberId = memberId,
+                affiliationType = BusinessCardAffiliationType.EMPLOYED,
+                affiliationName = "디프만",
+                introduction = "$name 입니다",
+                interests = listOf("커피"),
+            ),
+        )
     }
 
     /** 회원의 [cohort] 기수 설정을 그대로 넣는다. 이전 기수에 남은 설정을 만들 때도 쓴다. */
@@ -101,6 +111,15 @@ class CoffeeChatDeeperTestFixture(
         availableTimes: List<CoffeeChatAvailableTime> = listOf(MONDAY_EVENING),
     ) {
         settings.save(CoffeeChatSetting.restore(memberId, cohort, open, availableTimes))
+    }
+
+    /**
+     * 활성 기수를 없앤다. 기수 행은 남아 있어 대체가 있는 활성 기수 조회는 여전히 [cohortId] 를 돌려주고,
+     * 회원의 그 기수 활동 자격·명함·설정도 그대로다.
+     */
+    fun deactivateAllCohorts() {
+        cohorts.latestCohortId = cohortId
+        cohorts.activeCohortId = null
     }
 
     /** 명함·설정은 남긴 채 현재 기수 활동 자격만 잃게 한다(활동 정지, 역할 미배정 등). */

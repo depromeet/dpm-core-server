@@ -4,6 +4,7 @@ import core.application.coffeeChat.request.application.exception.CoffeeChatReque
 import core.application.coffeeChat.request.application.exception.CoffeeChatRequestExceptionCode
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestCreateRequest
 import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestCreateResponse
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
@@ -13,6 +14,7 @@ import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.exception.InvalidCoffeeChatRequestException
 import core.domain.coffeeChat.request.port.outbound.CoffeeChatRequestPersistencePort
+import core.domain.coffeeChat.request.service.CoffeeChatAppointmentConflictRule
 import core.domain.coffeeChat.request.service.CoffeeChatProposedTimeRule
 import core.domain.coffeeChat.request.vo.CoffeeChatOpenChatUrl
 import core.domain.coffeeChat.request.vo.CoffeeChatPlace
@@ -46,11 +48,30 @@ import java.time.Clock
  *    재전송은 처음 요청이 이미 통과한 검증을 다시 하지 않는다. 그 사이 일시가 지났거나 신청이 수락·거절됐더라도
  *    같은 신청을 돌려줘야 하기 때문이다.
  * 4. 새로 만드는 경우에만 상대 회원 행이 있는지 본다. 없으면 404.
- * 5. 잠금 뒤에 읽은 값으로 다시 판정한다: 두 일시가 현재보다 뒤인지, 신청 자격과 이력 제한
+ * 5. 잠금 뒤에 읽은 값으로 다시 판정한다: 두 일시가 현재보다 뒤인지, 활성 기수가 있는지, 신청 자격과 이력 제한
  *    ([CoffeeChatRequestEligibilityChecker]: 명함 화면과 같은 판정), 상대의 가능한 시간.
  *    이력 제한(대기 3건, 같은 상대 대기, 거절·만료 뒤 7일)은 기수로 나누지 않고 신청자가 보낸 신청 전체로 따진다.
  *    현재 기수는 신청 자격과 상대의 수신 설정을 볼 때, 그리고 신청에 기수를 남길 때만 쓴다.
  * 6. 신청과 1회차 제안을 저장하고, 같은 트랜잭션에서 두 사람의 알림함에 알림을 기록한다.
+ *
+ * 활성 기수
+ * - 새 신청은 실제 활성 기수에서만 만든다. 활성 기수는 대체 없이 한 번만 읽고([CohortQueryUseCase.findActiveCohortId]),
+ *   그 값을 자격 판정·상대의 가능한 시간 조회·신청에 남기는 기수에 그대로 쓴다. 활성 기수가 없으면 번호가 가장 큰
+ *   이전 기수로 넘어가지 않고 COHORT-404-1 로 끝내며 아무것도 저장하지 않는다.
+ * - 같은 요청 키의 재전송(3번)은 활성 기수를 읽기 전에 끝난다. 활성 기수가 없어졌거나 그 사이 명함·열림 조건이 달라졌어도
+ *   처음 만든 신청을 그대로 돌려준다.
+ *
+ * 명함
+ * - 신청자와 상대 모두 명함을 등록해야 한다. 판정은 [CoffeeChatRequestEligibilityChecker] 가 하고 명함 화면과 같은 사유다.
+ *   신청자 명함 미등록은 COFFEE_CHAT_REQUEST-409-15, 상대 명함 미등록은 상대 자격 없음과 같은 COFFEE_CHAT_REQUEST-404-01 이다.
+ *
+ * 확정된 약속과의 충돌
+ * - 후보 일시 중 하나라도 신청자나 상대의 확정(CONFIRMED)된 약속과 겹치면 만들지 않는다(COFFEE_CHAT_REQUEST-409-16).
+ *   겹침의 기준은 수락 때의 재검사와 같은 [CoffeeChatAppointmentConflictRule] 한 곳이다. 지금은 시작 시각이 같은 경우만 겹침이다.
+ * - 대기·거절·철회·만료된 신청의 후보 일시는 약속이 아니므로 보지 않는다.
+ * - 두 회원 행을 잠근 뒤에 읽는다. 수락도 같은 두 회원 행을 잠그므로, 이 신청이 만들어지는 동안 같은 회원의 다른 신청이
+ *   확정되는 일은 이 조회보다 앞이거나 이 트랜잭션이 끝난 뒤다. 신청 뒤에 생긴 충돌은 수락 때의 재검사(409-12)가 막는다.
+ * - 5번의 다른 판정(자격, 이력 제한, 가능한 시간)을 모두 통과한 뒤 저장 직전에 본다. 이미 거절되던 요청의 오류 코드는 그대로다.
  *
  * 동시성
  * - READ_COMMITTED 로 실행한다. 기본 격리 수준에서는 잠그기 전 첫 조회에 스냅샷이 고정돼,
@@ -125,20 +146,23 @@ class CoffeeChatRequestCommandService(
         if (content.proposedTimes.any { !it.isAfter(now) }) {
             throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.PROPOSED_TIME_NOT_FUTURE)
         }
+        // 활성 기수는 대체 없이 한 번만 읽어 자격 판정·가능한 시간 조회·저장에 같은 값을 쓴다. 없으면 이전 기수로 넘어가지 않는다.
+        val cohortId = cohortQueryUseCase.findActiveCohortId() ?: throw CohortNotFoundException()
         coffeeChatRequestEligibilityChecker
-            .check(requesterId, content.receiverId)
+            .check(requesterId, content.receiverId, cohortId)
             .blockReason
             ?.let { throw CoffeeChatRequestException(it.toExceptionCode()) }
         // 상대 회원 행을 잠근 상태라 여기서 읽는 가능한 시간은 저장할 때까지 바뀌지 않는다.
-        val availableTimes = coffeeChatSettingQueryUseCase.getSetting(content.receiverId).availableTimes
+        val availableTimes = coffeeChatSettingQueryUseCase.getSetting(content.receiverId, cohortId).availableTimes
         if (content.proposedTimes.any { !CoffeeChatProposedTimeRule.isWithinAvailableRange(it, availableTimes) }) {
             throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.OUT_OF_AVAILABLE_TIME)
         }
+        requireNoScheduleConflict(requesterId, content)
 
         val saved =
             coffeeChatRequestPersistencePort.save(
                 CoffeeChatRequest.submit(
-                    cohortId = cohortQueryUseCase.getActiveCohortId(),
+                    cohortId = cohortId,
                     requesterId = requesterId,
                     content = content,
                     requestKey = requestKey,
@@ -150,6 +174,31 @@ class CoffeeChatRequestCommandService(
             response = CoffeeChatRequestCreateResponse.of(saved, receiver, now),
             created = true,
         )
+    }
+
+    /**
+     * 후보 일시가 신청자나 상대의 확정된 약속과 겹치는지 본다. 두 회원 행을 잠근 뒤에만 부른다.
+     * 겹침 여부와 읽을 범위는 [CoffeeChatAppointmentConflictRule] 이 정하고, 여기서는 후보마다 그 규칙을 그대로 적용한다.
+     */
+    private fun requireNoScheduleConflict(
+        requesterId: MemberId,
+        content: CoffeeChatRequestContent,
+    ) {
+        val participants = listOf(requesterId, content.receiverId)
+        val conflicting =
+            content.proposedTimes.any { startAt ->
+                val range = CoffeeChatAppointmentConflictRule.searchRange(startAt)
+                val confirmedStartAts =
+                    coffeeChatRequestPersistencePort.findConfirmedStartAts(
+                        memberIds = participants,
+                        from = range.start,
+                        to = range.endInclusive,
+                    )
+                CoffeeChatAppointmentConflictRule.conflicts(startAt, confirmedStartAts)
+            }
+        if (conflicting) {
+            throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.PROPOSED_TIME_SCHEDULE_CONFLICT)
+        }
     }
 
     /**
@@ -244,6 +293,8 @@ class CoffeeChatRequestCommandService(
     private fun CoffeeChatRequestBlockReason.toExceptionCode(): CoffeeChatRequestExceptionCode =
         when (this) {
             CoffeeChatRequestBlockReason.SELF -> CoffeeChatRequestExceptionCode.SELF_REQUEST
+            CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED ->
+                CoffeeChatRequestExceptionCode.REQUESTER_BUSINESS_CARD_NOT_REGISTERED
             CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE -> CoffeeChatRequestExceptionCode.TARGET_NOT_ELIGIBLE
             CoffeeChatRequestBlockReason.TARGET_CLOSED -> CoffeeChatRequestExceptionCode.TARGET_CLOSED
             CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET ->
