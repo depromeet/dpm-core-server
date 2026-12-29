@@ -9,6 +9,8 @@ import core.application.common.exception.BusinessException
 import core.application.member.application.service.MemberPurgeService
 import core.application.support.MutableClock
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.coffeeChat.talkMenu.port.outbound.CoffeeChatTalkMenuPersistencePort
+import core.domain.coffeeChat.talkMenu.port.outbound.CoffeeChatTalkMenuSelectionPersistencePort
 import core.domain.coffeeChat.talkMenu.vo.CoffeeChatTalkMenuId
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -40,13 +42,14 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 실제 MySQL(배포 DDL)에서 두 당사자의 회원 행 잠금이 같은 약속의 선택·해제와 회원 영구 삭제를 순서대로 세우는지,
- * 기수 잠금이 동시에 온 세트 교체를 순서대로 세우는지 검증한다.
+ * 메뉴 행 잠금이 세트 교체와 선택·해제를 순서대로 세우는지, 기수 잠금이 동시에 온 세트 교체를 순서대로 세우는지 검증한다.
  *
- * - 순서를 고정한 테스트: 한 트랜잭션이 회원 행 잠금을 쥔 채 멈춰 있는 동안 두 번째 요청이 InnoDB 잠금 대기에 들어간 것을 확인하고,
- *   앞 트랜잭션을 끝낸 뒤 두 번째 요청의 결과와 최종 상태를 본다. 순차 실행으로는 통과할 수 없다.
- *   두 번째 요청은 서비스가 선언한 격리 수준으로 실행되므로, 잠금을 기다린 뒤에 앞 트랜잭션의 커밋을 실제로 읽는지도 함께 드러난다.
+ * - 순서를 고정한 테스트: 한 트랜잭션이 잠금(회원 행, 메뉴 행, 기수)을 쥔 채 멈춰 있는 동안 두 번째 요청이 그 테이블의
+ *   InnoDB 잠금 대기에 들어간 것을 확인하고, 앞 트랜잭션을 끝낸 뒤 두 번째 요청의 결과와 최종 상태를 본다.
+ *   순차 실행으로는 통과할 수 없다. 두 번째 요청은 서비스가 선언한 격리 수준으로 실행되므로, 잠금을 기다린 뒤에
+ *   앞 트랜잭션의 커밋을 실제로 읽는지도 함께 드러난다.
  * - 반복 경합 테스트: 여러 스레드가 동시에 요청해도 (약속, 참여자, 메뉴)의 기록이 한 건을 넘지 않고, 지워진 신청을 가리키는
- *   기록이 남지 않으며, 한 기수에 세트가 하나만 온전히 올라가는지 본다.
+ *   기록이 남지 않으며, 세트 교체와 엇갈린 선택·해제가 응답한 그대로만 기록을 바꾸는지 본다.
  *   업무 규칙으로 거절된 요청 외의 실패(교착, 잠금 대기 초과, 유니크·외래키 오류)는 하나도 허용하지 않는다.
  */
 @Tag("mysql-integration")
@@ -65,6 +68,10 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
     @Autowired lateinit var commandService: CoffeeChatTalkMenuCommandService
 
     @Autowired lateinit var purgeService: MemberPurgeService
+
+    @Autowired lateinit var menuPort: CoffeeChatTalkMenuPersistencePort
+
+    @Autowired lateinit var selectionPort: CoffeeChatTalkMenuSelectionPersistencePort
 
     @Autowired lateinit var clock: MutableClock
 
@@ -294,62 +301,205 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
         assertThat(fixture.selectionRows()).containsExactly("$survivorRequest 3 ${menus[0]}")
     }
 
-    // ---------- 세트 교체 ----------
+    // ---------- 세트 교체 대 선택·해제 ----------
 
     @Test
-    fun `두 운영진이 동시에 서로 다른 세트로 바꿔도 한 세트만 온전히 올라가고 메뉴 행이 불어나지 않는다`() {
-        val setA = (1..9).map { "가 메뉴$it" }
-        val setB = (1..9).map { "나 메뉴$it" }
+    fun `세트 교체가 커밋되기 전에 온 내려가는 메뉴의 선택은 메뉴 행에서 기다렸다가 404-01 로 끝나고 기록을 남기지 않는다`() {
+        val replace = holdOpen { replace(ORGANIZER_A, OTHER_SET) }
+        val select = pool.submit(Callable { runCatching { select(requester, menus[0]) } })
+        assertWaitingForLock(select, "선택", MENUS)
+        // 교체가 아직 커밋되지 않아 밖에서는 예전 세트 그대로다. 선택이 기다리지 않고 판정했다면 기록을 남겼을 상태다.
+        assertThat(activeSet()).isEqualTo(positioned(BASE_SET))
+        assertThat(fixture.selectionCount()).isZero()
 
-        repeat(RACE_ROUNDS) { round ->
-            val results =
-                runConcurrently(4) { index ->
-                    if (index % 2 == 0) replace(ORGANIZER_A, setA) else replace(ORGANIZER_B, setB)
-                }
+        assertThat(replace.commit().menus.map { it.content }).containsExactlyElementsOf(OTHER_SET)
 
-            assertThat(outcomes(results, "교체 $round")).containsOnly(DONE)
-            // 각 응답은 기수 잠금을 쥔 채 읽으므로 자기가 올린 세트 그대로다.
-            results.forEachIndexed { index, result ->
-                assertThat(result.getOrThrow().menus.map { it.content })
-                    .describedAs("라운드 $round 요청 $index")
-                    .containsExactlyElementsOf(if (index % 2 == 0) setA else setB)
-            }
-            val active =
-                jdbc.queryForList(
-                    "select concat(display_order, ' ', content) from coffee_chat_talk_menus " +
-                        "where cohort_id = 19 and display_order is not null order by display_order",
-                    String::class.java,
-                )
-            assertThat(active)
-                .describedAs("라운드 $round")
-                .isIn(setA.mapIndexed { i, content -> "${i + 1} $content" }, setB.mapIndexed { i, content -> "${i + 1} $content" })
-            // 처음 넣은 9개와 두 세트 18개. 같은 문구의 메뉴를 다시 쓰므로 반복해도 늘지 않는다.
-            assertThat(fixture.menuCount()).describedAs("라운드 $round").isEqualTo(27)
-        }
+        assertCode(select.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MENU_NOT_FOUND, "선택")
+        assertThat(fixture.selectionCount()).isZero()
+        val board = board(requester)
+        assertThat(board.menus.map { it.content }).containsExactlyElementsOf(OTHER_SET)
+        assertThat(board.selectedCount).isZero()
     }
 
     @Test
-    fun `세트 교체와 선택이 동시에 와도 교착 없이 끝나고 선택 기록은 있는 메뉴만 가리킨다`() {
-        val base = (1..9).map { "메뉴$it" }
-        val other = (1..9).map { "다른 메뉴$it" }
+    fun `세트 교체가 커밋되기 전에 온 남는 메뉴의 선택은 기다렸다가 성공하고 응답에는 바뀐 자리의 그 메뉴가 고른 상태로 있다`() {
+        val replace = holdOpen { replace(ORGANIZER_A, BASE_SET.reversed()) }
+        val select = pool.submit(Callable { runCatching { select(requester, menus[0]) } })
+        assertWaitingForLock(select, "선택", MENUS)
 
+        replace.commit()
+
+        val board = select.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertThat(board.menus.map { it.content }).containsExactlyElementsOf(BASE_SET.reversed())
+        val chosen = board.menus.single { it.menuId == menus[0] }
+        assertThat(chosen.displayOrder).isEqualTo(9)
+        assertThat(chosen.selected).isTrue()
+        assertThat(board.selectedCount).isEqualTo(1)
+        assertThat(fixture.selectionRows()).containsExactly("$requestId 1 ${menus[0]}")
+    }
+
+    @Test
+    fun `세트 교체가 커밋되기 전에 온 내려가는 메뉴의 해제는 메뉴 행에서 기다렸다가 404-01 로 끝나고 기록을 지우지 않는다`() {
+        select(requester, menus[0])
+
+        val replace = holdOpen { replace(ORGANIZER_A, OTHER_SET) }
+        val deselect = pool.submit(Callable { runCatching { select(requester, menus[0], selected = false) } })
+        assertWaitingForLock(deselect, "해제", MENUS)
+
+        replace.commit()
+
+        assertCode(deselect.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MENU_NOT_FOUND, "해제")
+        // 내려간 메뉴의 기록은 그대로 남고 세지 않는다.
+        assertThat(fixture.selectionRows()).containsExactly("$requestId 1 ${menus[0]}")
+        assertThat(board(requester).selectedCount).isZero()
+    }
+
+    @Test
+    fun `선택이 커밋되기 전에 온 세트 교체는 메뉴 행에서 기다렸다가 끝나고 그 기록은 남되 세지 않는다`() {
+        val select = holdOpen { select(requester, menus[0]) }
+        val replace = pool.submit(Callable { runCatching { replace(ORGANIZER_A, OTHER_SET) } })
+        assertWaitingForLock(replace, "세트 교체", MENUS)
+        // 교체가 메뉴 행을 바꾸지 못했으므로 밖에서는 예전 세트 그대로다.
+        assertThat(activeSet()).isEqualTo(positioned(BASE_SET))
+
+        val selected = select.commit()
+        assertThat(selected.menus.single { it.menuId == menus[0] }.selected).isTrue()
+        assertThat(selected.selectedCount).isEqualTo(1)
+
+        val set = replace.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertThat(set.menus.map { it.content }).containsExactlyElementsOf(OTHER_SET)
+        assertThat(fixture.selectionRows()).containsExactly("$requestId 1 ${menus[0]}")
+        val board = board(requester)
+        assertThat(board.menus.map { it.menuId }).doesNotContain(menus[0])
+        assertThat(board.selectedCount).isZero()
+        assertThat(board.totalCount).isEqualTo(9)
+
+        // 같은 문구를 다시 올리면 그 메뉴가 기록과 함께 돌아온다.
+        replace(ORGANIZER_A, BASE_SET)
+        assertThat(board(requester).menus.filter { it.selected }.map { it.menuId }).containsExactly(menus[0])
+    }
+
+    @Test
+    fun `해제가 커밋되기 전에 온 세트 교체는 메뉴 행에서 기다렸다가 끝나고 해제는 그대로 반영된다`() {
+        select(requester, menus[0])
+
+        val deselect = holdOpen { select(requester, menus[0], selected = false) }
+        val replace = pool.submit(Callable { runCatching { replace(ORGANIZER_A, OTHER_SET) } })
+        assertWaitingForLock(replace, "세트 교체", MENUS)
+
+        val deselected = deselect.commit()
+        assertThat(deselected.menus.single { it.menuId == menus[0] }.selected).isFalse()
+
+        replace.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertThat(fixture.selectionCount()).isZero()
+        assertThat(activeSet()).isEqualTo(positioned(OTHER_SET))
+    }
+
+    @Test
+    fun `두 선택이 같은 메뉴를 함께 잠근 뒤 세트 교체가 줄을 서도 선택 기록 저장은 기다리지 않고 교착이 없다`() {
+        // 서비스의 잠금 순서(메뉴 행 공유 잠금 → 선택 기록 저장) 사이에 교체의 배타 잠금 요청이 끼어든 상태를 만든다.
+        // 선택 기록을 넣을 때 외래키 검사가 같은 메뉴 행의 공유 잠금을 다시 구한다. 이미 가진 잠금이라 교체 뒤에 줄을 서지
+        // 않아야 한다. 줄을 선다면 교체와 서로를 기다려 InnoDB 가 한쪽을 교착으로 끝낸다.
+        val otherRequest = fixture.appointment(3, 4)
+        val menuId = CoffeeChatTalkMenuId(menus[0])
+        val mine =
+            holdOpen({ menuPort.lockById(menuId) }) {
+                selectionPort.select(CoffeeChatRequestId(requestId), requester, menuId, NOW)
+            }
+        // 두 번째 선택도 같은 행을 바로 잠근다(공유 잠금). 기다렸다면 holdOpen 이 돌아오지 않는다.
+        val theirs =
+            holdOpen({ menuPort.lockById(menuId) }) {
+                selectionPort.select(CoffeeChatRequestId(otherRequest), MemberId(3), menuId, NOW)
+            }
+        val replace = pool.submit(Callable { runCatching { replace(ORGANIZER_A, OTHER_SET) } })
+        assertWaitingForLock(replace, "세트 교체", MENUS)
+
+        mine.commit()
+        // 한 선택이 끝나도 다른 선택이 잠금을 쥐고 있어 교체는 계속 기다린다.
+        assertWaitingForLock(replace, "세트 교체", MENUS)
+        theirs.commit()
+
+        replace.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertThat(fixture.selectionRows()).containsExactly("$requestId 1 ${menus[0]}", "$otherRequest 3 ${menus[0]}")
+        assertThat(activeSet()).isEqualTo(positioned(OTHER_SET))
+        assertThat(fixture.orphanRows()).isZero()
+    }
+
+    @Test
+    fun `세트 교체와 선택·해제가 계속 엇갈려도 교착 없이 끝나고 성공한 요청만 응답한 그대로 기록을 바꾼다`() {
         repeat(RACE_ROUNDS) { round ->
+            clearSelections()
+            // 짝수 라운드는 고르려는 메뉴가 내려가는 교체, 홀수 라운드는 다시 올라오는 교체다.
+            val retiring = round % 2 == 0
+            // 해제할 기록 한 건을 미리 둔다. 해제가 거절되면 남고, 성공하면 사라진다.
+            fixture.selection(requestId, 2, menus[4])
+
             val results =
                 runConcurrently<Any>(5) { index ->
                     when (index) {
-                        0 -> replace(ORGANIZER_A, if (round % 2 == 0) other else base)
+                        0 -> replace(ORGANIZER_A, if (retiring) OTHER_SET else BASE_SET)
                         1, 2 -> select(requester, menus[index])
-                        else -> select(receiver, menus[index], selected = index == 3)
+                        3 -> select(receiver, menus[index])
+                        else -> select(receiver, menus[index], selected = false)
                     }
                 }
 
             assertThat(results[0].exceptionOrNull()).describedAs("라운드 $round 교체").isNull()
-            // 교체보다 늦게 메뉴를 확인한 선택은 내려간 메뉴라 거절된다.
-            assertThat(outcomes(results.drop(1), "라운드 $round")).isSubsetOf(DONE, MENU_NOT_FOUND)
+            // 메뉴 행을 교체보다 먼저 잠갔는지에 따라 성공 또는 404-01 이다. 그 밖의 실패는 outcomes 가 걸러 낸다.
+            val outcomes = outcomes(results.drop(1), "라운드 $round")
+            assertThat(outcomes).describedAs("라운드 $round").isSubsetOf(DONE, MENU_NOT_FOUND)
+            // 성공한 요청의 응답에는 그 메뉴가 요청한 상태로 들어 있다. 내려간 메뉴에 기록만 남기고 200 을 주지 않는다.
+            (1..4).filter { outcomes[it - 1] == DONE }.forEach { index ->
+                val board = results[index].getOrThrow() as CoffeeChatTalkMenuBoardResponse
+                assertThat(board.menus.single { it.menuId == menus[index] }.selected)
+                    .describedAs("라운드 $round 요청 $index")
+                    .isEqualTo(index != 4)
+            }
+            // 기록은 성공한 선택만 남기고, 거절된 해제의 기록은 그대로다. 거절된 요청은 아무것도 바꾸지 않았다.
+            val expected =
+                listOfNotNull(
+                    "$requestId 1 ${menus[1]}".takeIf { outcomes[0] == DONE },
+                    "$requestId 1 ${menus[2]}".takeIf { outcomes[1] == DONE },
+                    "$requestId 2 ${menus[3]}".takeIf { outcomes[2] == DONE },
+                    "$requestId 2 ${menus[4]}".takeIf { outcomes[3] == MENU_NOT_FOUND },
+                )
+            assertThat(fixture.selectionRows()).describedAs("라운드 $round").containsExactlyElementsOf(expected)
+            assertThat(activeSet())
+                .describedAs("라운드 $round")
+                .isEqualTo(positioned(if (retiring) OTHER_SET else BASE_SET))
             assertThat(fixture.orphanRows()).describedAs("라운드 $round 고아 행").isZero()
-            assertThat(fixture.menuCount("display_order is not null")).isEqualTo(9)
         }
         assertThat(fixture.menuCount()).isEqualTo(18)
+    }
+
+    // ---------- 세트 교체 대 세트 교체 ----------
+
+    @Test
+    fun `첫 교체가 커밋되기 전에 온 두 번째 교체는 기수 잠금에서 기다렸다가 첫 교체의 결과 위에 자기 세트를 올린다`() {
+        val setA = (1..9).map { "가 메뉴$it" }
+        val setB = (1..9).map { "나 메뉴$it" }
+
+        val first = holdOpen { replace(ORGANIZER_A, setA) }
+        val second = pool.submit(Callable { runCatching { replace(ORGANIZER_B, setB) } })
+        assertWaitingForLock(second, "두 번째 교체", COHORTS)
+        // 첫 교체가 아직 커밋되지 않아 밖에서는 예전 세트 그대로다.
+        assertThat(activeSet()).isEqualTo(positioned(BASE_SET))
+        assertThat(fixture.menuCount()).isEqualTo(9)
+
+        assertThat(first.commit().menus.map { it.content }).containsExactlyElementsOf(setA)
+
+        // 두 번째 교체는 기다린 뒤 첫 교체가 올린 세트를 읽고 내린다. 못 읽었다면 같은 자리에 두 메뉴가 올라가 유니크 키에 막힌다.
+        val result = second.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertThat(result.menus.map { it.content }).containsExactlyElementsOf(setB)
+        assertThat(activeSet()).isEqualTo(positioned(setB))
+        // 처음 넣은 9개와 두 세트 18개. 내려간 18개는 행이 남는다.
+        assertThat(fixture.menuCount()).isEqualTo(27)
+        assertThat(fixture.menuCount("display_order is null")).isEqualTo(18)
+
+        // 같은 문구로 되돌리면 메뉴를 다시 쓰므로 행이 늘지 않는다.
+        replace(ORGANIZER_A, setA)
+        assertThat(activeSet()).isEqualTo(positioned(setA))
+        assertThat(fixture.menuCount()).isEqualTo(27)
     }
 
     // ---------- 도우미 ----------
@@ -398,11 +548,31 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
 
     private fun readCommitted(): TransactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 
+    /** 현재 기수의 세트에 올라와 있는 메뉴. "자리 문구" 형식이고 자리 순서다. 커밋된 상태만 보인다. */
+    private fun activeSet(): List<String> =
+        jdbc.queryForList(
+            "select concat(display_order, ' ', content) from coffee_chat_talk_menus " +
+                "where cohort_id = 19 and display_order is not null order by display_order",
+            String::class.java,
+        )
+
+    /** 문구 목록이 1번 자리부터 순서대로 올라갔을 때의 [activeSet] 표기. */
+    private fun positioned(contents: List<String>): List<String> = contents.mapIndexed { index, content -> "${index + 1} $content" }
+
     /**
      * [action] 을 READ_COMMITTED 트랜잭션 안에서 실행한 뒤 커밋하지 않고 멈춰 둔다.
-     * 서비스 메서드는 이 바깥 트랜잭션에 참여하므로, 서비스가 잡은 회원 행 잠금이 [HeldTransaction.commit] 까지 유지된다.
+     * 서비스 메서드는 이 바깥 트랜잭션에 참여하므로, 서비스가 잡은 잠금이 [HeldTransaction.commit] 까지 유지된다.
      */
-    private fun <T : Any> holdOpen(action: () -> T): HeldTransaction<T> {
+    private fun <T : Any> holdOpen(action: () -> T): HeldTransaction<T> = holdOpen(action) { it }
+
+    /**
+     * [action] 을 실행한 뒤 멈춰 두었다가, [HeldTransaction.commit] 이 불리면 같은 트랜잭션에서 [beforeCommit] 을 마저
+     * 실행하고 커밋한다. 한 트랜잭션의 두 단계 사이에 다른 요청을 끼워 넣을 때 쓴다.
+     */
+    private fun <A, T : Any> holdOpen(
+        action: () -> A,
+        beforeCommit: (A) -> T,
+    ): HeldTransaction<T> {
         val acted = CountDownLatch(1)
         val release = CountDownLatch(1)
         val future =
@@ -416,7 +586,7 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
                                 acted.countDown()
                             }
                         check(release.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "앞 트랜잭션을 끝내라는 신호가 오지 않았습니다" }
-                        value
+                        beforeCommit(value)
                     }!!
                 },
             )
@@ -437,30 +607,33 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
     }
 
     /**
-     * 요청이 끝나지 않았고 이 스키마의 members 행 잠금을 기다리고 있음을 확인한다.
+     * 요청이 끝나지 않았고 이 스키마의 [table] 행 잠금을 기다리고 있음을 확인한다.
      * 시간만 재면 단순히 느린 요청과 구분되지 않으므로 InnoDB 가 보고하는 잠금 대기를 직접 본다.
+     * 어느 테이블에서 기다리는지까지 보므로, 메뉴 행 잠금을 기대한 요청이 다른 잠금에서 멈춘 경우와 구분된다.
      */
     private fun assertWaitingForLock(
         request: Future<*>,
         description: String,
+        table: String = MEMBERS,
     ) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (memberRowLockWaiters() < 1 && !request.isDone && System.nanoTime() < deadline) {
+        while (lockWaiters(table) < 1 && !request.isDone && System.nanoTime() < deadline) {
             Thread.sleep(20)
         }
         assertThat(request.isDone).describedAs("$description 요청은 앞 트랜잭션이 끝날 때까지 끝나면 안 된다").isFalse()
-        assertThat(memberRowLockWaiters()).describedAs("$description 요청이 회원 행 잠금 대기 중").isGreaterThanOrEqualTo(1)
+        assertThat(lockWaiters(table)).describedAs("$description 요청이 $table 행 잠금 대기 중").isGreaterThanOrEqualTo(1)
         // 잠금 대기에 들어간 뒤에도 잠시 그대로인지 한 번 더 본다.
         Thread.sleep(LOCK_HOLD_PROOF_MILLIS)
         assertThat(request.isDone).describedAs("$description 요청은 잠금이 풀리기 전에 끝나면 안 된다").isFalse()
     }
 
-    /** 이 스키마의 members 테이블 잠금을 기다리는 요청 수. */
-    private fun memberRowLockWaiters(): Int =
+    /** 이 스키마의 [table] 테이블 잠금을 기다리는 요청 수. */
+    private fun lockWaiters(table: String): Int =
         fixture.count(
             "select count(*) from performance_schema.data_lock_waits w " +
                 "join performance_schema.data_locks l on l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID " +
-                "where l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = 'members'",
+                "where l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = ?",
+            table,
         )
 
     private fun <T> runConcurrently(
@@ -500,6 +673,14 @@ class CoffeeChatTalkMenuConcurrencyMySqlIntegrationTest {
         private const val NOT_FOUND = "COFFEE_CHAT_REQUEST-404-02"
         private const val MEMBER_GONE = "MEMBER-404-04"
         private const val MENU_NOT_FOUND = "COFFEE_CHAT_TALK_MENU-404-01"
+
+        private const val MEMBERS = "members"
+        private const val MENUS = "coffee_chat_talk_menus"
+        private const val COHORTS = "cohorts"
+
+        /** setUp 이 넣는 세트와, 그 메뉴를 모두 내리는 다른 세트. */
+        private val BASE_SET = (1..9).map { "메뉴$it" }
+        private val OTHER_SET = (1..9).map { "다른 메뉴$it" }
 
         // 배포 DDL 로 다시 만드는 일은 클래스마다 한 번만 한다.
         private var deploymentTablesReady = false
