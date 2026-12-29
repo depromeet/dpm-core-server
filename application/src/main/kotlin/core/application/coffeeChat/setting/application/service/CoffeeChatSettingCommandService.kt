@@ -20,6 +20,7 @@ import core.domain.member.enums.MemberStatus
 import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
+import core.domain.memberProfile.businessCard.port.outbound.BusinessCardPersistencePort
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -35,6 +36,15 @@ import org.springframework.transaction.annotation.Transactional
  * - 잠근 뒤의 조회가 앞선 트랜잭션의 커밋을 반드시 보도록 READ_COMMITTED 로 실행한다.
  * - 회원 영구 삭제, 승인·역할·활동 상태 변경도 같은 회원 행을 먼저 잠그므로 이 변경과 순서대로 처리된다.
  *   잠금을 기다리는 사이에 회원이 지워졌거나 자격을 잃었다면 저장하지 않고 MEMBER-404-04 로 끝낸다.
+ *
+ * 명함
+ * - 본인 명함을 등록한 회원만 커피챗을 열 수 있다. 열기를 요청한 두 경로(열어두기 변경으로 켜기, 가능한 시간 교체와
+ *   함께 열기)에서 확인하고, 명함이 없으면 COFFEE_CHAT_SETTING-409-02 로 요청 전체를 거절한다(가능한 시간도 저장하지 않는다).
+ * - 가능한 시간만 저장하는 요청, 닫기, 마지막 가능한 시간 삭제(자동 닫힘 포함)는 명함을 보지 않는다.
+ * - 이미 거절되던 요청의 오류는 그대로다. 가능한 시간이 없어 열 수 없는 요청은 명함이 없어도 COFFEE_CHAT_SETTING-409-01 이다.
+ * - 명함 없이 이미 열려 있는 설정(이 규칙 전에 만들어진 행)은 여기서 고치지 않는다. 그런 회원은 디퍼 목록에 나오지 않고
+ *   신청도 받지 못한다(목록 쿼리와 신청 자격 판정이 명함을 본다). 닫기와 가능한 시간 교체는 그대로 할 수 있다.
+ * - 명함 확인은 회원 행을 잠근 뒤에 한다. 명함 저장과 회원 영구 삭제도 같은 회원 행을 먼저 잠그므로 순서가 정해진다.
  */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -42,10 +52,12 @@ class CoffeeChatSettingCommandService(
     private val coffeeChatSettingPersistencePort: CoffeeChatSettingPersistencePort,
     private val memberProfilePersistencePort: MemberProfilePersistencePort,
     private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
+    private val businessCardPersistencePort: BusinessCardPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
 ) {
     /**
      * 열어두기 값만 바꾼다. 가능한 시간이 한 줄도 없는데 열려고 하면 COFFEE_CHAT_SETTING-409-01.
+     * 명함을 등록하지 않은 회원이 열려고 하면 COFFEE_CHAT_SETTING-409-02. 닫기는 명함을 보지 않는다.
      * 닫아도 이미 진행 중인 신청과 확정된 일정에는 손대지 않는다.
      */
     fun changeOpen(
@@ -54,6 +66,7 @@ class CoffeeChatSettingCommandService(
     ): CoffeeChatSettingResponse {
         val current = lockAndLoad(memberId)
         val changed = translatingDomainErrors { current.changeOpen(isOpen) }
+        if (isOpen) requireBusinessCard(memberId)
         if (changed.isOpen != current.isOpen) {
             coffeeChatSettingPersistencePort.saveOpen(memberId, changed.cohortId, changed.isOpen)
         }
@@ -64,6 +77,8 @@ class CoffeeChatSettingCommandService(
      * 가능한 시간 줄 전체를 요청 목록으로 덮어쓴다.
      * - [isOpen] 이 true 면 같은 트랜잭션에서 함께 연다(첫 시간 등록과 열기를 한 번에 저장).
      * - 빈 목록이면 전부 지우고 함께 닫는다. 이때 열기를 같이 요청하면 COFFEE_CHAT_SETTING-409-01.
+     * - [isOpen] 이 true 인데 명함을 등록하지 않았으면 COFFEE_CHAT_SETTING-409-02 이고 가능한 시간도 저장하지 않는다.
+     *   [isOpen] 이 null 이거나 false 면 명함이 없어도 가능한 시간을 저장한다.
      */
     fun replaceAvailableTimes(
         memberId: MemberId,
@@ -76,6 +91,7 @@ class CoffeeChatSettingCommandService(
         val times = translatingDomainErrors { items.map(::toAvailableTime) }
         val current = lockAndLoad(memberId)
         val replacement = translatingDomainErrors { current.replaceAvailableTimes(times, isOpen) }
+        if (isOpen == true) requireBusinessCard(memberId)
         coffeeChatSettingPersistencePort.save(replacement.setting)
         return CoffeeChatAvailableTimesReplaceResponse.from(replacement)
     }
@@ -93,6 +109,16 @@ class CoffeeChatSettingCommandService(
         memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, cohortId) ?: throw notEligible()
         return coffeeChatSettingPersistencePort.findByMemberIdAndCohortId(memberId, cohortId)
             ?: CoffeeChatSetting.initial(memberId, cohortId)
+    }
+
+    /**
+     * 열기를 요청한 회원이 명함을 등록했는지 확인한다. [lockAndLoad] 로 회원 행을 잠근 뒤에만 부른다.
+     * 열림 상태가 실제로 바뀌는지와 무관하게 "열기를 요청했는가"로 판단한다. 명함 없이 이미 열려 있는 설정에
+     * 열기를 다시 요청해도 같은 오류다.
+     */
+    private fun requireBusinessCard(memberId: MemberId) {
+        businessCardPersistencePort.findByMemberId(memberId)
+            ?: throw CoffeeChatSettingException(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD)
     }
 
     private fun notEligible(): BusinessException = BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)

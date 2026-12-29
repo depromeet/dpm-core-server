@@ -13,6 +13,7 @@ import core.application.support.CoffeeChatSettingTestFixture.Companion.COHORT
 import core.application.support.CoffeeChatSettingTestFixture.Companion.NEXT_COHORT
 import core.application.support.CoffeeChatSettingTestFixture.Companion.line
 import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import core.domain.coffeeChat.setting.vo.CoffeeChatAvailableTime
 import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberStatus
 import core.domain.member.vo.MemberId
@@ -362,7 +363,8 @@ class CoffeeChatSettingCommandServiceTest {
 
         assertThat(fixture.events).containsExactly(
             "lock:1", "cohort", "eligible:1", "find:1", "save:1",
-            "lock:1", "cohort", "eligible:1", "find:1", "saveOpen:1",
+            // 열기 요청만 명함을 확인한다. 회원 행 잠금과 설정 조회 뒤, 저장 앞이다.
+            "lock:1", "cohort", "eligible:1", "find:1", "card:1", "saveOpen:1",
             "lock:1", "cohort", "eligible:1", "find:1", "saveOpen:1",
             "lock:1", "cohort", "eligible:1", "find:1", "save:1",
         )
@@ -475,6 +477,109 @@ class CoffeeChatSettingCommandServiceTest {
         assertThatThrownBy { service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), true) }
             .isInstanceOf(CohortNotFoundException::class.java)
         assertThat(fixture.events.filter { it.startsWith("save") }).isEmpty()
+    }
+
+    @Test
+    fun `명함이 없어도 가능한 시간은 저장하고 닫을 수 있지만 열기는 COFFEE_CHAT_SETTING-409-02 로 거절된다`() {
+        val noCard = fixture.addMember(2L, card = false)
+
+        val saved = service.replaceAvailableTimes(noCard, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = null)
+        assertThat(saved.isOpen).isFalse()
+        assertThat(saved.availableTimes).hasSize(1)
+        // 닫힘을 명시해 보내는 저장과 닫기 요청도 명함을 묻지 않는다.
+        service.replaceAvailableTimes(noCard, listOf(line(listOf(TUESDAY), "19:00", "21:00")), isOpen = false)
+        assertThat(service.changeOpen(noCard, false).isOpen).isFalse()
+        assertThat(fixture.events.filter { it.startsWith("card") }).isEmpty()
+
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) { service.changeOpen(noCard, true) }
+
+        val stored = fixture.stored(noCard)!!
+        assertThat(stored.isOpen).isFalse()
+        assertThat(stored.availableTimes.single().daysOfWeek).containsExactly(TUESDAY)
+    }
+
+    @Test
+    fun `명함 없이 가능한 시간 교체와 함께 열려고 하면 요청 전체가 거절되어 가능한 시간도 바뀌지 않는다`() {
+        val noCard = fixture.addMember(2L, card = false)
+        val neverSaved = fixture.addMember(3L, card = false)
+        service.replaceAvailableTimes(noCard, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = null)
+        fixture.events.clear()
+
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) {
+            service.replaceAvailableTimes(noCard, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = true)
+        }
+        // 회원 행 잠금 → 활성 기수 → 자격 → 설정 조회 → 명함 확인에서 끝난다. 저장소에 쓰지 않는다.
+        assertThat(fixture.events).containsExactly("lock:2", "cohort", "eligible:2", "find:2", "card:2")
+        val stored = fixture.stored(noCard)!!
+        assertThat(stored.isOpen).isFalse()
+        assertThat(stored.availableTimes.single().daysOfWeek).containsExactly(MONDAY)
+
+        // 처음 저장하는 회원이면 설정 행 자체가 생기지 않는다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) {
+            service.replaceAvailableTimes(neverSaved, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = true)
+        }
+        assertThat(fixture.stored(neverSaved)).isNull()
+    }
+
+    @Test
+    fun `명함을 등록하면 거절되던 열기 요청이 그대로 성공한다`() {
+        val member = fixture.addMember(2L, card = false)
+        service.replaceAvailableTimes(member, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = null)
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) { service.changeOpen(member, true) }
+
+        fixture.cards.register(member)
+
+        assertThat(service.changeOpen(member, true).isOpen).isTrue()
+        service.changeOpen(member, false)
+        val reopened = service.replaceAvailableTimes(member, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = true)
+        assertThat(reopened.isOpen).isTrue()
+        assertThat(fixture.stored(member)!!.availableTimes.single().daysOfWeek).containsExactly(FRIDAY)
+    }
+
+    @Test
+    fun `가능한 시간이 없어 거절되던 열기 요청은 명함이 없어도 기존과 같은 COFFEE_CHAT_SETTING-409-01 이다`() {
+        val noCard = fixture.addMember(2L, card = false)
+
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) { service.changeOpen(noCard, true) }
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) {
+            service.replaceAvailableTimes(noCard, emptyList(), isOpen = true)
+        }
+
+        // 이미 거절되는 요청에는 명함을 묻지 않는다.
+        assertThat(fixture.events.filter { it.startsWith("card") }).isEmpty()
+        assertThat(fixture.stored(noCard)).isNull()
+    }
+
+    @Test
+    fun `명함 없이 이미 열려 있는 설정은 시간 교체와 닫기와 마지막 시간 삭제를 막지 않고 다시 여는 요청만 막는다`() {
+        // 명함 없이 열 수 없게 되기 전에 만들어진 행: 명함 없음, 열림, 가능한 시간 한 줄.
+        val legacy = fixture.addMember(2L, card = false)
+        val monday = CoffeeChatAvailableTime.of(setOf(MONDAY), 19 * 60, 21 * 60, null)
+        fixture.settings.save(CoffeeChatSetting.restore(legacy, COHORT, true, listOf(monday)))
+
+        // 열림을 건드리지 않는 시간 교체는 된다. 열림은 그대로 남는다(목록 노출과 신청 수신은 명함 조건이 따로 막는다).
+        val replaced = service.replaceAvailableTimes(legacy, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = null)
+        assertThat(replaced.isOpen).isTrue()
+        assertThat(replaced.autoClosed).isFalse()
+
+        // 이미 열려 있어도 열기를 요청하면 명함이 필요하다. 거절된 요청은 가능한 시간을 바꾸지 않는다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) { service.changeOpen(legacy, true) }
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD) {
+            service.replaceAvailableTimes(legacy, listOf(line(listOf(SATURDAY), "10:00", "11:00")), isOpen = true)
+        }
+        assertThat(fixture.stored(legacy)!!.availableTimes.single().daysOfWeek).containsExactly(FRIDAY)
+        assertThat(fixture.stored(legacy)!!.isOpen).isTrue()
+
+        // 마지막 가능한 시간을 지우면 자동으로 닫힌다.
+        val cleared = service.replaceAvailableTimes(legacy, emptyList(), isOpen = null)
+        assertThat(cleared.isOpen).isFalse()
+        assertThat(cleared.autoClosed).isTrue()
+
+        // 다시 열려 있는 상태를 만들어 닫기도 확인한다.
+        fixture.settings.save(CoffeeChatSetting.restore(legacy, COHORT, true, listOf(monday)))
+        assertThat(service.changeOpen(legacy, false).isOpen).isFalse()
+        assertThat(fixture.stored(legacy)!!.isOpen).isFalse()
+        assertThat(fixture.stored(legacy)!!.availableTimes).hasSize(1)
     }
 
     private fun replace(vararg lines: CoffeeChatAvailableTimeRequest) = service.replaceAvailableTimes(memberId, lines.toList(), isOpen = null)
