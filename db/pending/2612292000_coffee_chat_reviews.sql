@@ -4,7 +4,8 @@
 -- 목적: 일정이 확정된 커피챗에서 참여자가 상대에 대해 남긴 후기 또는 노쇼 접수(coffee_chat_reviews)와,
 --       만난 후기에서 고른 키워드(coffee_chat_review_keywords)를 저장한다.
 --       후기 알림, 명함 통계·요약, 노쇼 후속 처리는 이 스크립트에 없다(정책이 정해진 뒤 따로 더한다).
--- 선행: 2612291500_create_coffee_chat_requests.sql 이후 (후기가 신청 테이블을 외래키로 가리킨다)
+-- 선행: 2612291500_create_coffee_chat_requests.sql (후기가 신청 테이블을 외래키로 가리킨다),
+--       2612291600_coffee_chat_request_responses.sql (VERIFY 가 확정된 약속 일시 confirmed_start_at 을 읽는다) 이후
 -- 후행: 없음
 -- 검증: 파일 하단 VERIFY 섹션 (읽기 전용)
 -- 주의: 애플리케이션이 ddl-auto: validate 이므로 이 스크립트를 먼저 적용한 뒤 배포해야 한다.
@@ -51,6 +52,9 @@
 --   SELECT COUNT(*) FROM information_schema.TABLES
 --   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coffee_chat_requests';
 --   기대값: 1. 0 이면 [1] 의 외래키가 가리킬 테이블이 없어 실패한다. 2612291500 스크립트를 먼저 적용한다.
+--   SELECT COUNT(*) FROM information_schema.COLUMNS
+--   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coffee_chat_requests' AND COLUMN_NAME = 'confirmed_start_at';
+--   기대값: 1. 0 이면 테이블은 만들어지지만 VERIFY 가 실패한다. 2612291600 스크립트를 먼저 적용한다.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -155,9 +159,10 @@ SELECT COUNT(*) AS review_of_non_party_or_unconfirmed
 FROM coffee_chat_reviews v
 JOIN coffee_chat_requests r ON r.coffee_chat_request_id = v.coffee_chat_request_id
 WHERE v.writer_member_id NOT IN (r.requester_member_id, r.receiver_member_id)
+   OR r.status <> 'CONFIRMED'
    OR r.confirmed_start_at IS NULL;
 
--- 기대값: 0 (후기의 작성자는 그 신청의 두 당사자 중 한 명이고, 후기가 있는 신청에는 확정된 약속 일시가 있다)
+-- 기대값: 0 (후기의 작성자는 그 신청의 두 당사자 중 한 명이고, 후기가 있는 신청은 확정 상태이며 확정된 약속 일시가 있다)
 
 SELECT COUNT(*) AS no_show_with_keyword
 FROM coffee_chat_review_keywords k

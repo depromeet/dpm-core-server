@@ -204,17 +204,24 @@ class CoffeeChatReviewMySqlIntegrationTest {
     }
 
     @Test
-    fun `VERIFY 의 점검 조회는 당사자가 아닌 작성자와 확정 일시 없는 신청의 후기와 키워드가 붙은 노쇼를 센다`() {
+    fun `VERIFY 의 점검 조회는 당사자가 아닌 작성자와 확정되지 않은 신청의 후기와 키워드가 붙은 노쇼를 센다`() {
         val confirmed = fixture.appointment(1, 2)
         val pending = fixture.appointment(1, 2, status = "PENDING")
         // 서비스로는 만들 수 없는 행을 직접 넣는다.
         fixture.review(confirmed, writerId = 3)
         fixture.review(pending, writerId = 1)
         fixture.review(confirmed, writerId = 2, type = "NO_SHOW", keywords = listOf("COMFORTABLE", "WELL_PREPARED"))
+        // 확정 일시가 남은 채 상태만 바뀐 신청의 후기도 센다.
+        val noLongerConfirmed = fixture.appointment(1, 2)
+        fixture.review(noLongerConfirmed, writerId = 1)
+        jdbc.update(
+            "update coffee_chat_requests set status = 'WITHDRAWN' where coffee_chat_request_id = ?",
+            noLongerConfirmed,
+        )
 
         val verified = DeploymentSqlSchema.verify(jdbc, REVIEW_SQL)
 
-        assertThat(verified[5].single().values.single().toString()).isEqualTo("2")
+        assertThat(verified[5].single().values.single().toString()).isEqualTo("3")
         assertThat(verified[6].single().values.single().toString()).isEqualTo("2")
     }
 
