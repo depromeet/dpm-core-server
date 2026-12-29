@@ -293,6 +293,7 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
         assertThat(observations).describedAs("관측 횟수").isPositive()
     }
 
+    /** 이 반복 검사는 확률적이다. 결정적 근거는 [CoffeeChatSettingMySqlIntegrationTest] 의 Com_select 단일 문 증명이다. */
     @Test
     fun `조회 포트와 본인 설정 조회는 설정 변경과 겹쳐도 열려 있는데 가능한 시간이 없는 조합을 돌려주지 않는다`() {
         // 저장된 상태는 항상 "열림이면 가능한 시간 한 줄 이상"이다. 조회가 열림 여부와 가능한 시간을 따로 읽으면
@@ -322,7 +323,8 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
                 }
             }
 
-        println("[coffee-chat-setting] 설정 변경 ${SNAPSHOT_ROUNDS * 2}회와 겹친 조회 ${observations * 2}회")
+        // 관측이 변경과 실제로 겹쳤는지는 세지 않는다. 변경이 도는 동안 관측을 몇 번 했는지만 남긴다.
+        println("[coffee-chat-setting] 설정 변경 ${SNAPSHOT_ROUNDS * 2}회가 도는 동안 관측 횟수 $observations")
         assertThat(observations).describedAs("관측 횟수").isGreaterThan(SNAPSHOT_ROUNDS)
     }
 

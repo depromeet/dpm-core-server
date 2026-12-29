@@ -7,10 +7,11 @@ import java.util.Locale
 class CoffeeChatClockTimeTest {
     @Test
     fun `시각 표기는 서버 기본 로케일과 무관하게 입력 파서가 받는 ASCII 숫자 HH mm 이다`() {
-        val original = Locale.getDefault()
+        // 포맷에 쓰이는 FORMAT 카테고리만 바꾸고 그 값만 되돌린다. 전체 기본값을 바꾸면 DISPLAY 카테고리까지 덮어쓴다.
+        val original = Locale.getDefault(Locale.Category.FORMAT)
         try {
             // 숫자를 아라비아-인도 숫자로 쓰는 로케일. 로케일을 고정하지 않으면 "%02d" 가 이 숫자로 찍힌다.
-            Locale.setDefault(Locale.forLanguageTag("ar-SA-u-nu-arab"))
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("ar-SA-u-nu-arab"))
             assertThat("%02d".format(9)).describedAs("기본 로케일이 숫자 표기를 바꾸는 환경인지").isNotEqualTo("09")
 
             assertThat(CoffeeChatClockTime.format(0)).isEqualTo("00:00")
@@ -22,7 +23,7 @@ class CoffeeChatClockTimeTest {
                 assertThat(CoffeeChatClockTime.parse(CoffeeChatClockTime.format(minute))).isEqualTo(minute)
             }
         } finally {
-            Locale.setDefault(original)
+            Locale.setDefault(Locale.Category.FORMAT, original)
         }
     }
 }
