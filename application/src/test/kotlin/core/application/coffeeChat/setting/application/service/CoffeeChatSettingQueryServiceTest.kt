@@ -1,5 +1,7 @@
 package core.application.coffeeChat.setting.application.service
 
+import core.application.cohort.application.exception.CohortExceptionCode
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.member.application.exception.MemberExceptionCode
 import core.application.support.CoffeeChatSettingTestFixture
@@ -125,5 +127,60 @@ class CoffeeChatSettingQueryServiceTest {
         assertThat(service.getSetting(memberId).cohortId).isEqualTo(NEXT_COHORT)
         // 이전 기수 기록은 남아 있다.
         assertThat(fixture.stored(memberId, COHORT)!!.isOpen).isTrue()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 이전 기수에 열어 둔 설정이 남아 있어도 설정 조회는 COHORT-404-1 이고 열림 판정은 닫힘이다`() {
+        fixture.commandService.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        // 기수 행은 남아 있고 활성 기수만 없는 기간. 대체가 있는 조회는 번호가 가장 큰 기수(COHORT)를 돌려준다.
+        fixture.deactivateAllCohorts(latest = COHORT)
+        fixture.events.clear()
+
+        listOf<() -> Any>({ service.getMySetting(memberId) }, { service.getSetting(memberId) }).forEach { read ->
+            assertThatThrownBy { read() }
+                .isInstanceOfSatisfying(CohortNotFoundException::class.java) {
+                    assertThat(it.getCode()).isEqualTo(CohortExceptionCode.COHORT_NOT_FOUND)
+                }
+        }
+        // 판정용 조회는 예외를 던지지 않는다.
+        assertThat(service.isOpen(memberId)).isFalse()
+        assertThat(service.findOpenMemberIds(listOf(memberId))).isEmpty()
+
+        // 대체가 있는 조회를 한 번도 쓰지 않았고 저장소도 읽지 않았다.
+        assertThat(fixture.events).containsExactly("cohort", "cohort", "cohort", "cohort")
+        assertThat(fixture.stored(memberId, COHORT)!!.isOpen).isTrue()
+    }
+
+    @Test
+    fun `기수를 받는 조회는 활성 기수를 다시 읽지 않고 넘겨받은 기수의 설정만 본다`() {
+        fixture.commandService.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        fixture.events.clear()
+
+        assertThat(service.isOpen(memberId, COHORT)).isTrue()
+        val setting = service.getSetting(memberId, COHORT)
+        assertThat(setting.isOpen).isTrue()
+        assertThat(setting.availableTimes).hasSize(1)
+        assertThat(fixture.events).containsExactly("read:1")
+
+        // 다른 기수로 물으면 그 기수 기준이다. 자격도 설정도 없으니 닫힘·빈 목록이다.
+        assertThat(service.isOpen(memberId, NEXT_COHORT)).isFalse()
+        val other = service.getSetting(memberId, NEXT_COHORT)
+        assertThat(other.cohortId).isEqualTo(NEXT_COHORT)
+        assertThat(other.isOpen).isFalse()
+        assertThat(other.availableTimes).isEmpty()
+    }
+
+    @Test
+    fun `기수를 받지 않는 조회는 활성 기수를 대체 없이 한 번 읽어 같은 결과를 낸다`() {
+        fixture.commandService.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        fixture.events.clear()
+
+        assertThat(service.isOpen(memberId)).isEqualTo(service.isOpen(memberId, COHORT))
+        val setting = service.getSetting(memberId)
+        assertThat(setting.cohortId).isEqualTo(COHORT)
+        assertThat(setting.isOpen).isTrue()
+        assertThat(setting.availableTimes).isEqualTo(service.getSetting(memberId, COHORT).availableTimes)
+        assertThat(service.findOpenMemberIds(listOf(memberId))).containsExactly(memberId)
+        assertThat(fixture.events.filter { it.startsWith("cohort") }).containsExactly("cohort", "cohort", "cohort")
     }
 }
