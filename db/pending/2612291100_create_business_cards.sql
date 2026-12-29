@@ -8,6 +8,7 @@
 -- 검증: 파일 하단 VERIFY 섹션
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포
 --       affiliation_name(100)·관심사 name(100) 길이는 기획 확정값이 아닌 기술적 한도다
+--       회원을 영구 삭제하면 명함·관심사는 외래키 ON DELETE CASCADE 로 함께 삭제된다(별도 삭제 코드 없음)
 -- =============================================================================
 
 -- [1] 명함 테이블 생성 (회원당 1행)
@@ -55,12 +56,27 @@ WHERE TABLE_SCHEMA = DATABASE()
 
 -- 기대값: 2
 
-SELECT TABLE_NAME, INDEX_NAME, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_in_index
+SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_in_index
 FROM information_schema.STATISTICS
 WHERE TABLE_SCHEMA = DATABASE()
   AND INDEX_NAME IN ('uq_business_cards_member', 'uq_business_card_interests_card_order')
-GROUP BY TABLE_NAME, INDEX_NAME;
+GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE;
 
--- 기대값: 2행
---   business_cards          / uq_business_cards_member              / member_id
---   business_card_interests / uq_business_card_interests_card_order / business_card_id,display_order
+-- 기대값: 2행, NON_UNIQUE 는 모두 0 (유니크 인덱스)
+--   business_cards          / uq_business_cards_member              / 0 / member_id
+--   business_card_interests / uq_business_card_interests_card_order / 0 / business_card_id,display_order
+
+SELECT rc.TABLE_NAME, rc.CONSTRAINT_NAME, kcu.COLUMN_NAME,
+       rc.REFERENCED_TABLE_NAME, kcu.REFERENCED_COLUMN_NAME, rc.DELETE_RULE
+FROM information_schema.REFERENTIAL_CONSTRAINTS rc
+JOIN information_schema.KEY_COLUMN_USAGE kcu
+  ON kcu.CONSTRAINT_SCHEMA = rc.CONSTRAINT_SCHEMA
+ AND kcu.CONSTRAINT_NAME = rc.CONSTRAINT_NAME
+ AND kcu.TABLE_NAME = rc.TABLE_NAME
+WHERE rc.CONSTRAINT_SCHEMA = DATABASE()
+  AND rc.TABLE_NAME IN ('business_cards', 'business_card_interests')
+ORDER BY rc.TABLE_NAME;
+
+-- 기대값: 2행, DELETE_RULE 은 모두 CASCADE
+--   business_card_interests / fk_business_card_interests_card / business_card_id / business_cards / business_card_id / CASCADE
+--   business_cards          / fk_business_cards_member        / member_id        / members        / member_id        / CASCADE

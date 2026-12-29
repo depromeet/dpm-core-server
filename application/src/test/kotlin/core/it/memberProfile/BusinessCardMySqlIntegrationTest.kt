@@ -5,15 +5,16 @@ import core.application.memberProfile.application.service.BusinessCardCommandSer
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.memberProfile.presentation.request.BusinessCardSaveRequest
 import core.domain.member.enums.MemberPart
-import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.businessCard.aggregate.BusinessCard
 import core.domain.memberProfile.businessCard.enums.BusinessCardAffiliationType
 import core.domain.memberProfile.businessCard.port.outbound.BusinessCardPersistencePort
 import core.domain.memberProfile.socialBadge.enums.SocialBadgeType
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.support.DeploymentSqlSchema
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -25,6 +26,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
@@ -34,6 +36,7 @@ import java.util.concurrent.TimeoutException
 
 /**
  * 명함 저장·조회를 실제 MySQL 에서 검증한다. Fake 로는 확인할 수 없는 것들이다.
+ * 명함 테이블은 Hibernate 가 만든 것이 아니라 배포 SQL(db/pending)로 다시 만들어, 외래키까지 운영과 같은 구조에서 돈다.
  * - 회원당 1행 유니크와 관심사 순서·전체 교체, 컬럼 크기 경계
  * - 같은 회원의 동시 저장(최초·수정)이 오류 없이 한 명함으로 수렴하는지
  * - 조회 대상 기준이 프로필 카드와 같은지(현재 기수 활동 회원), 다기수 회원이 현재 기수 팀으로 보이는지
@@ -53,12 +56,14 @@ class BusinessCardMySqlIntegrationTest {
 
     @Autowired lateinit var cards: BusinessCardPersistencePort
 
-    @Autowired lateinit var members: MemberPersistencePort
-
     @Autowired lateinit var transactionManager: PlatformTransactionManager
 
     @BeforeEach
     fun fixture() {
+        if (deploymentSchema == null) {
+            DeploymentSqlSchema.recreate(jdbc, SQL_FILE, CARD_TABLES)
+            deploymentSchema = jdbc
+        }
         TABLES.forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values ($OLD, '18', false, 0, 0)")
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values ($CURRENT, '19', true, 0, 0)")
@@ -202,7 +207,11 @@ class BusinessCardMySqlIntegrationTest {
 
     @Test
     fun `저장 트랜잭션이 먼저 읽은 뒤 다른 요청이 명함을 만들어도 중복 INSERT 없이 덮어쓴다`() {
-        val tx = TransactionTemplate(transactionManager)
+        // 바깥 트랜잭션이 스냅샷을 잡는 격리 수준이어야 이 회귀가 의미가 있다. DB 기본값에 기대지 않고 명시한다.
+        val tx =
+            TransactionTemplate(transactionManager).apply {
+                isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
+            }
         val executor = Executors.newSingleThreadExecutor()
         try {
             tx.executeWithoutResult {
@@ -303,16 +312,16 @@ class BusinessCardMySqlIntegrationTest {
     }
 
     @Test
-    fun `회원을 영구 삭제하면 그 회원의 명함과 관심사만 지워진다`() {
-        save(DEEPER, BusinessCardAffiliationType.EMPLOYED, "디프만", "소개", listOf("백엔드", "커피"))
-        save(ORGANIZER, BusinessCardAffiliationType.EMPLOYED, "디프만", "소개", listOf("브랜딩"))
+    fun `소속 구분과 소속명은 한쪽만 있어도 컬럼에 그대로 저장된다`() {
+        save(DEEPER, null, "디프만", null, emptyList())
+        assertThat(jdbc.queryForMap("select affiliation_type, affiliation_name from business_cards where member_id = ?", DEEPER))
+            .containsEntry("affiliation_type", null)
+            .containsEntry("affiliation_name", "디프만")
 
-        TransactionTemplate(transactionManager).executeWithoutResult { members.hardDeleteById(MemberId(DEEPER)) }
-
-        assertThat(jdbc.queryForObject("select count(*) from business_cards where member_id = ?", Long::class.java, DEEPER)).isZero()
-        assertThat(count("business_cards")).isOne()
-        assertThat(interestRows(ORGANIZER)).containsExactly(0 to "브랜딩")
-        assertThat(count("business_card_interests")).isOne()
+        save(DEEPER, BusinessCardAffiliationType.ENROLLED, null, null, emptyList())
+        assertThat(jdbc.queryForMap("select affiliation_type, affiliation_name from business_cards where member_id = ?", DEEPER))
+            .containsEntry("affiliation_type", "ENROLLED")
+            .containsEntry("affiliation_name", null)
     }
 
     private fun save(
@@ -475,6 +484,11 @@ class BusinessCardMySqlIntegrationTest {
         private const val WITHDRAWN = 7L
         private const val DELETED = 8L
         private const val CONCURRENCY = 8
+        private const val SQL_FILE = "2612291100_create_business_cards.sql"
+        private val CARD_TABLES = listOf("business_card_interests", "business_cards")
+
+        // 배포 SQL 로 다시 만든 뒤에만 채워진다. 클래스가 끝나면 이 연결로 테이블을 치운다.
+        private var deploymentSchema: JdbcTemplate? = null
 
         private val TABLES =
             listOf(
@@ -494,6 +508,16 @@ class BusinessCardMySqlIntegrationTest {
         @JvmStatic
         @BeforeAll
         fun requireDisposableLocalDatabase() = AttendanceConcurrencyMySqlIntegrationTest.requireDisposableLocalDatabase()
+
+        /**
+         * 외래키가 걸린 테이블을 남겨 두지 않는다. 뒤에 뜨는 다른 통합 테스트 컨텍스트는 Hibernate 가 스키마를 새로 만든다.
+         */
+        @JvmStatic
+        @AfterAll
+        fun dropDeploymentTables() {
+            deploymentSchema?.let { jdbc -> CARD_TABLES.forEach { jdbc.execute("drop table if exists $it") } }
+            deploymentSchema = null
+        }
 
         @JvmStatic
         @DynamicPropertySource
