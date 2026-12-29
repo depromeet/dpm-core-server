@@ -227,6 +227,43 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
     }
 
     @Test
+    fun `대기 2건에서 셋째 신청이 커밋되기 전에 온 넷째 신청은 회원 행에서 기다렸다가 다시 읽어 409 로 거절된다`() {
+        (2L..3L).forEach { fixture.request(requesterId = 1, receiverId = it, requestedAt = NOW.minusSeconds(60)) }
+
+        // 셋째 대기 신청을 만들고 커밋하지 않은 채 멈춘다. 신청자 회원 행 잠금을 쥐고 있다.
+        val third = holdOpen { service.create(requester, body(receiverMemberId = 4)) }
+        val fourth = pool.submit(Callable { runCatching { service.create(requester, body(receiverMemberId = 5)) } })
+        assertWaitingForLock(fourth, "넷째 신청")
+        // 셋째가 아직 커밋되지 않아 밖에서는 대기 2건으로 보인다. 넷째가 기다리지 않고 판정했다면 통과했을 상태다.
+        assertThat(fixture.sentPendingCount(1)).isEqualTo(2)
+
+        assertThat(third.commit().created).isTrue()
+
+        // 넷째는 잠금을 얻은 뒤에 셋째가 커밋한 신청까지 읽어 한도로 거절됐다.
+        assertCode(fourth.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), LIMIT_REACHED, "넷째 신청")
+        assertThat(fixture.sentPendingCount(1)).isEqualTo(3)
+        assertThat(fixture.requestCount("receiver_member_id = 5")).isZero()
+        assertThat(fixture.roundCount()).isEqualTo(3)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
+    fun `같은 상대에게 보낸 첫 신청이 커밋되기 전에 온 둘째 신청은 회원 행에서 기다렸다가 다시 읽어 409 로 거절된다`() {
+        val first = holdOpen { service.create(requester, body()) }
+        val second = pool.submit(Callable { runCatching { service.create(requester, body(story = "다른 이야기")) } })
+        assertWaitingForLock(second, "둘째 신청")
+        // 첫 신청이 아직 커밋되지 않아 밖에서는 신청이 없는 것으로 보인다.
+        assertThat(fixture.requestCount()).isZero()
+
+        assertThat(first.commit().created).isTrue()
+
+        assertCode(second.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), ALREADY_PENDING, "둘째 신청")
+        assertThat(fixture.requestCount("requester_member_id = 1 and receiver_member_id = 2")).isEqualTo(1)
+        assertThat(fixture.roundCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
     fun `상대가 먼저 닫으면 신청은 기다렸다가 409 로 거절되고 아무것도 남기지 않는다`() {
         val close = holdOpen { settingCommands.changeOpen(target, false) }
         val request = pool.submit(Callable { runCatching { service.create(requester, body()) } })
