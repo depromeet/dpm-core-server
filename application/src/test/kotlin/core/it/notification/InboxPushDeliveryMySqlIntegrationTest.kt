@@ -1,0 +1,974 @@
+package core.it.notification
+
+import core.application.member.application.service.MemberPurgeService
+import core.application.notification.inbox.application.service.InboxNotificationCommandService
+import core.application.notification.push.application.service.InboxNotificationPushCommandService
+import core.application.notification.push.application.service.InboxPushAfterCommitDispatcher
+import core.application.notification.push.application.service.InboxPushAsyncDispatcher
+import core.application.notification.push.application.service.InboxPushDeliveryProcessor
+import core.application.notification.push.application.service.InboxPushProcessResult
+import core.application.notification.push.application.service.InboxPushReceiptChecker
+import core.application.notification.push.application.service.InboxPushRecoveryService
+import core.application.support.FakeInboxPushProvider
+import core.application.support.FakeInboxPushSendGuard
+import core.application.support.InboxNotificationFixtures.draft
+import core.application.support.MutableClock
+import core.application.support.TestInboxNotificationType
+import core.domain.authorization.vo.RoleType
+import core.domain.member.vo.MemberId
+import core.domain.notification.aggregate.NotificationToken
+import core.domain.notification.inbox.port.inbound.InboxNotificationCommandUseCase
+import core.domain.notification.port.outbound.NotificationPersistencePort
+import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
+import core.domain.notification.push.vo.InboxPushDeliveryId
+import core.domain.notification.push.vo.InboxPushDeviceToken
+import core.domain.notification.push.vo.InboxPushOptions
+import core.domain.notification.push.vo.InboxPushPolicy
+import core.domain.notification.push.vo.InboxPushReceipt
+import core.domain.notification.push.vo.InboxPushSendResult
+import core.domain.notification.push.vo.InboxPushTicket
+import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.attendance.AttendanceMySqlIntegrationTestApplication
+import core.persistence.member.repository.MemberRepository
+import core.persistence.notification.repository.InboxNotificationRepository
+import core.persistence.notification.repository.InboxPushDeliveryRepository
+import core.persistence.notification.repository.NotificationRepository
+import jakarta.persistence.Column
+import jakarta.persistence.Table
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.mockito.Mockito.`when`
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.transaction.IllegalTransactionStateException
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * 알림함 푸시의 발송 작업 생성·선점·복구·기기별 결과 기록을 실제 MySQL 에서 검증한다.
+ *
+ * 두 테이블은 배포 SQL 의 DDL(외래키 포함)로 만든다. 공급자는 가짜라서 실제 Expo 로는 아무것도 나가지 않는다.
+ * 커밋 직후의 즉시 시도는 운영처럼 @Async 로 다른 스레드에서 실행하며, 테스트가 실행기를 멈추거나 거부하게 할 수 있다.
+ */
+@Tag("mysql-integration")
+@EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
+@SpringBootTest(
+    classes = [AttendanceMySqlIntegrationTestApplication::class],
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+)
+@Import(
+    InboxPushMySqlTestConfig::class,
+    InboxNotificationRepository::class,
+    InboxNotificationCommandService::class,
+    InboxPushDeliveryRepository::class,
+    NotificationRepository::class,
+    InboxNotificationPushCommandService::class,
+    InboxPushAfterCommitDispatcher::class,
+    InboxPushAsyncDispatcher::class,
+    InboxPushDeliveryProcessor::class,
+    InboxPushRecoveryService::class,
+    InboxPushReceiptChecker::class,
+    MemberRepository::class,
+    MemberPurgeService::class,
+)
+class InboxPushDeliveryMySqlIntegrationTest {
+    @Autowired lateinit var jdbc: JdbcTemplate
+
+    @Autowired lateinit var clock: MutableClock
+
+    @Autowired lateinit var pushInbox: InboxNotificationPushCommandUseCase
+
+    @Autowired lateinit var inbox: InboxNotificationCommandUseCase
+
+    @Autowired lateinit var processor: InboxPushDeliveryProcessor
+
+    @Autowired lateinit var recovery: InboxPushRecoveryService
+
+    @Autowired lateinit var receiptChecker: InboxPushReceiptChecker
+
+    @Autowired lateinit var tokens: NotificationPersistencePort
+
+    @Autowired lateinit var provider: FakeInboxPushProvider
+
+    @Autowired lateinit var executor: SwitchableTaskExecutor
+
+    @Autowired lateinit var gatheringGuard: FakeInboxPushSendGuard
+
+    @Autowired lateinit var purge: MemberPurgeService
+
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
+
+    @MockitoBean lateinit var memberAccessService: core.application.member.application.service.access.MemberAccessService
+
+    // 출석용 최소 컨텍스트가 요구하는 빈. 이 시나리오에서는 호출하지 않는다.
+    @MockitoBean lateinit var memberQueries: core.domain.member.port.inbound.MemberQueryUseCase
+
+    @MockitoBean lateinit var feedbackForms: core.application.sessionFeedback.application.service.SessionFeedbackFormCommandService
+
+    @MockitoBean lateinit var roles: core.domain.authorization.port.inbound.RoleQueryUseCase
+
+    @MockitoBean lateinit var notifications: core.domain.notification.port.inbound.SentSessionNotificationCommandUseCase
+
+    private val now = Instant.parse("2026-12-29T03:00:00Z")
+    private val validUntil = now.plus(Duration.ofHours(6))
+    private val me = MemberId(1)
+    private val other = MemberId(2)
+    private lateinit var tx: TransactionTemplate
+
+    @BeforeEach
+    fun fixture() {
+        executor.awaitIdle()
+        executor.mode = SwitchableTaskExecutor.Mode.RUN
+        executor.dropped.set(0)
+        provider.reset()
+        gatheringGuard.sendable = true
+        tx = TransactionTemplate(transactionManager)
+        clock.now = now
+        `when`(memberAccessService.getRoleType(MemberId(ACTOR))).thenReturn(RoleType.Master)
+        jdbc.execute("delete from inbox_push_delivery_devices")
+        jdbc.execute("delete from inbox_push_deliveries")
+        jdbc.execute("delete from inbox_notifications")
+        jdbc.execute("delete from notification_tokens")
+        jdbc.execute("delete from members where member_id in (1, 2, 3)")
+        (1L..3L).forEach { id ->
+            jdbc.update(
+                "insert into members (member_id, name, signup_email, email, part, status, created_at, updated_at) " +
+                    "values (?, '변경 전', ?, ?, 'SERVER', 'ACTIVE', '2020-01-01', '2020-01-01')",
+                id,
+                "push$id@example.com",
+                "push$id@example.com",
+            )
+        }
+    }
+
+    @Test
+    fun `두 테이블은 배포 DDL 의 외래키로 알림 행과 발송 작업에 묶여 있다`() {
+        val foreignKeys =
+            jdbc.queryForList(
+                "select rc.TABLE_NAME, rc.CONSTRAINT_NAME, rc.REFERENCED_TABLE_NAME, rc.DELETE_RULE " +
+                    "from information_schema.REFERENTIAL_CONSTRAINTS rc where rc.CONSTRAINT_SCHEMA = database() " +
+                    "and rc.TABLE_NAME in ('inbox_push_deliveries', 'inbox_push_delivery_devices') order by rc.TABLE_NAME",
+            ).map { row -> listOf("TABLE_NAME", "CONSTRAINT_NAME", "REFERENCED_TABLE_NAME", "DELETE_RULE").map { row[it].toString() } }
+
+        assertThat(foreignKeys).containsExactly(
+            listOf("inbox_push_deliveries", "fk_inbox_push_deliveries_notification", "inbox_notifications", "CASCADE"),
+            listOf("inbox_push_delivery_devices", "fk_inbox_push_delivery_devices_delivery", "inbox_push_deliveries", "CASCADE"),
+        )
+    }
+
+    @Test
+    fun `배포 SQL 의 컬럼은 엔티티 선언과 이름, 타입, NULL 허용 여부가 같다`() {
+        val expected =
+            // application 모듈은 엔티티를 컴파일 시점에 참조하지 않으므로 실행 시점에 이름으로 읽는다.
+            listOf("InboxPushDeliveryEntity", "InboxPushDeliveryDeviceEntity").flatMap { name ->
+                val entity = Class.forName("core.entity.notification.$name")
+                val table = entity.getAnnotation(Table::class.java).name
+                entity.declaredFields.mapNotNull { field ->
+                    val column = field.getAnnotation(Column::class.java) ?: return@mapNotNull null
+                    val type =
+                        when (field.type) {
+                            java.lang.Long.TYPE, java.lang.Long::class.java -> "bigint"
+                            Integer.TYPE, Integer::class.java -> "int"
+                            String::class.java -> "varchar(${column.length})"
+                            Instant::class.java -> "datetime(6)"
+                            else -> error("예상하지 못한 필드 타입: ${field.type}")
+                        }
+                    listOf(table, column.name, type, if (column.nullable) "YES" else "NO")
+                }
+            }
+
+        val actual =
+            jdbc.queryForList(
+                "select TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE from information_schema.COLUMNS " +
+                    "where TABLE_SCHEMA = database() and TABLE_NAME in ('inbox_push_deliveries', 'inbox_push_delivery_devices')",
+            ).map { row -> listOf("TABLE_NAME", "COLUMN_NAME", "COLUMN_TYPE", "IS_NULLABLE").map { row[it].toString() } }
+
+        assertThat(expected).hasSize(21)
+        assertThat(actual).containsExactlyInAnyOrderElementsOf(expected)
+    }
+
+    @Test
+    fun `배포 SQL 을 두 번 더 적용해도 실패하지 않고 구조와 데이터가 그대로다`() {
+        register(me, "token-a")
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        val structureBefore = structure()
+        val deliveriesBefore = deliveries()
+        val devicesBefore = devices()
+
+        repeat(2) { InboxPushMySqlSchema.applyWholeFile(jdbc) }
+
+        assertThat(structure()).isEqualTo(structureBefore)
+        assertThat(deliveries()).isEqualTo(deliveriesBefore).hasSize(1)
+        assertThat(devices()).isEqualTo(devicesBefore).hasSize(1)
+        assertThat(structureBefore.filter { it.startsWith("index:") }).containsExactlyInAnyOrder(
+            "index:inbox_push_deliveries.PRIMARY(inbox_push_delivery_id) unique=true",
+            "index:inbox_push_deliveries.idx_inbox_push_deliveries_status_next_attempt(status,next_attempt_at) unique=false",
+            "index:inbox_push_deliveries.uk_inbox_push_deliveries_notification(inbox_notification_id) unique=true",
+            "index:inbox_push_delivery_devices.PRIMARY(inbox_push_delivery_device_id) unique=true",
+            "index:inbox_push_delivery_devices.idx_inbox_push_delivery_devices_status_receipt(status,receipt_check_after) unique=false",
+            "index:inbox_push_delivery_devices.uk_inbox_push_delivery_devices_delivery_token(inbox_push_delivery_id,device_token_hash) unique=true",
+        )
+    }
+
+    @Test
+    fun `푸시와 함께 기록하면 커밋 뒤에 한 번 보내고 기기별 티켓을 남기며 전송 중에는 트랜잭션과 행 잠금을 쥐지 않는다`() {
+        register(me, "token-a")
+        register(me, "token-b")
+        val duringSend = AtomicReference<Pair<Boolean, Int>>()
+        provider.duringSend = {
+            // 다른 연결에서 발송 작업 행을 바로 잠글 수 있어야 한다. 전송 중에 선점 트랜잭션이 열려 있으면 NOWAIT 가 실패한다.
+            val locked =
+                jdbc.queryForList("select inbox_push_delivery_id from inbox_push_deliveries for update nowait").size
+            duringSend.set(TransactionSynchronizationManager.isActualTransactionActive() to locked)
+        }
+
+        tx.executeWithoutResult {
+            pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(validUntil))
+            // 커밋 전에는 전송을 시작하지 않는다.
+            assertThat(provider.sendRequests).isEmpty()
+        }
+        executor.awaitIdle()
+
+        assertThat(duringSend.get()).isEqualTo(false to 1)
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrder("token-a", "token-b")
+        val delivery = deliveries().single()
+        assertThat(delivery["status"]).isEqualTo("COMPLETED")
+        assertThat(delivery["attempt_count"]).isEqualTo(1)
+        assertThat(delivery["claim_token"]).isNull()
+        assertThat(devices()).hasSize(2).allSatisfy { device ->
+            assertThat(device["status"]).isEqualTo("TICKETED")
+            assertThat(device["attempt_count"]).isEqualTo(1)
+            assertThat(device["ticket_id"].toString()).startsWith("ticket-token-")
+        }
+        // 기기는 토큰 해시로만 남기고 토큰 원문은 저장하지 않는다.
+        assertThat(devices().map { it["device_token_hash"] })
+            .containsExactlyInAnyOrder(InboxPushDeviceToken.hash("token-a"), InboxPushDeviceToken.hash("token-b"))
+        assertThat(recovery.processDue()).isZero()
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `원본 변경이 롤백되면 알림도 발송 작업도 남지 않고 보내지 않는다`() {
+        register(me, "token-a")
+
+        assertThatThrownBy {
+            tx.executeWithoutResult {
+                pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(validUntil))
+                assertThat(deliveries()).hasSize(1)
+                throw IllegalStateException("원본 처리 실패")
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+        executor.awaitIdle()
+
+        assertThat(count("inbox_notifications")).isZero()
+        assertThat(deliveries()).isEmpty()
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `트랜잭션 밖에서 호출하면 실패하고 아무것도 저장하지 않는다`() {
+        assertThatThrownBy {
+            pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(validUntil))
+        }.isInstanceOf(IllegalTransactionStateException::class.java)
+
+        assertThat(count("inbox_notifications")).isZero()
+        assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
+    fun `커밋 직후 서버가 중단돼 즉시 시도가 실행되지 못해도 복구 주기가 한 번만 보낸다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+
+        record(me, "coffee-chat:request:31:requested")
+
+        assertThat(executor.dropped.get()).isEqualTo(1)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(deliveries().single()["status"]).isEqualTo("PENDING")
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sentTokens).containsExactly("token-a")
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+        assertThat(devices().single()["status"]).isEqualTo("TICKETED")
+        assertThat(recovery.processDue()).isZero()
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `실행기가 즉시 시도를 받지 못해도 호출한 트랜잭션은 커밋되고 복구 주기가 보낸다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.REJECT
+
+        tx.executeWithoutResult {
+            jdbc.update("update members set name = '변경 후' where member_id = 1")
+            pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(validUntil))
+        }
+
+        assertThat(jdbc.queryForObject("select name from members where member_id = 1", String::class.java)).isEqualTo("변경 후")
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(recovery.processDue()).isEqualTo(1)
+        assertThat(provider.sentTokens).containsExactly("token-a")
+    }
+
+    @Test
+    fun `같은 사건을 다시 기록해도 발송 작업은 알림마다 하나이고 이미 보낸 기기에 다시 보내지 않는다`() {
+        register(me, "token-a")
+        register(other, "token-o")
+
+        tx.executeWithoutResult {
+            pushInbox.recordAllWithPush(listOf(me, other), pushDraft("gathering:7:cancelled"), InboxPushOptions.immediate(validUntil))
+        }
+        executor.awaitIdle()
+        tx.executeWithoutResult {
+            pushInbox.recordAllWithPush(
+                listOf(other, me, MemberId(3)),
+                pushDraft("gathering:7:cancelled"),
+                InboxPushOptions.immediate(validUntil.plusSeconds(60)),
+            )
+        }
+        executor.awaitIdle()
+        recovery.processDue()
+
+        assertThat(count("inbox_notifications")).isEqualTo(3)
+        assertThat(deliveries()).hasSize(3)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrder("token-a", "token-o")
+        // 먼저 만든 작업의 유효 시간은 다시 기록해도 바뀌지 않는다.
+        assertThat(jdbc.queryForObject("select count(distinct valid_until) from inbox_push_deliveries", Long::class.java)).isEqualTo(2)
+        assertThat(jdbc.queryForObject("select count(distinct inbox_notification_id) from inbox_push_deliveries", Long::class.java)).isEqualTo(3)
+    }
+
+    @Test
+    fun `같은 사건을 동시에 기록해도 발송 작업은 하나만 생기고 한 번만 보낸다`() {
+        register(me, "token-a")
+        val workers = 8
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(workers)
+        try {
+            val futures =
+                (1..workers).map {
+                    pool.submit(
+                        Callable {
+                            start.await()
+                            tx.executeWithoutResult {
+                                pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(validUntil))
+                            }
+                        },
+                    )
+                }
+            start.countDown()
+            futures.forEach { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        executor.awaitIdle()
+        recovery.processDue()
+
+        assertThat(count("inbox_notifications")).isEqualTo(1)
+        assertThat(deliveries()).hasSize(1)
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(devices().single()["attempt_count"]).isEqualTo(1)
+    }
+
+    @Test
+    fun `여러 실행자가 같은 작업을 동시에 처리해도 하나만 선점해 한 번만 보낸다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val id = deliveryId()
+        val workers = 12
+        val start = CountDownLatch(1)
+        // 선점한 실행자가 전송 중인 동안 나머지가 모두 선점을 시도하게 한다.
+        val othersDone = CountDownLatch(workers - 1)
+        provider.duringSend = { othersDone.await(20, TimeUnit.SECONDS) }
+        val pool = Executors.newFixedThreadPool(workers)
+        val results =
+            try {
+                val futures =
+                    (1..workers).map {
+                        pool.submit(
+                            Callable {
+                                start.await()
+                                processor.process(id).also { result ->
+                                    if (result == InboxPushProcessResult.NOT_CLAIMED) othersDone.countDown()
+                                }
+                            },
+                        )
+                    }
+                start.countDown()
+                futures.map { it.get(30, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+        assertThat(results.filter { it == InboxPushProcessResult.SENT }).hasSize(1)
+        assertThat(results.filter { it == InboxPushProcessResult.NOT_CLAIMED }).hasSize(workers - 1)
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deliveries().single()["attempt_count"]).isEqualTo(1)
+        assertThat(devices().single()["attempt_count"]).isEqualTo(1)
+    }
+
+    @Test
+    fun `서로 다른 작업을 여러 실행자가 동시에 처리해도 교착 없이 모두 한 번씩 보낸다`() {
+        val members = listOf(me, other, MemberId(3))
+        members.forEach { member -> (1..3).forEach { register(member, "token-${member.value}-$it") } }
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        (1..20).forEach { round ->
+            tx.executeWithoutResult {
+                pushInbox.recordAllWithPush(members, pushDraft("gathering:$round:cancelled"), InboxPushOptions.immediate(validUntil))
+            }
+        }
+        val ids = jdbc.queryForList("select inbox_push_delivery_id from inbox_push_deliveries", Long::class.java).map(::InboxPushDeliveryId)
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(12)
+        val results =
+            try {
+                // 처리 중 교착이 나면 process 가 예외를 던져 여기서 실패한다.
+                val futures =
+                    ids.map { id ->
+                        pool.submit(
+                            Callable {
+                                start.await()
+                                processor.process(id)
+                            },
+                        )
+                    }
+                start.countDown()
+                futures.map { it.get(60, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+        assertThat(results).hasSize(60).containsOnly(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests).hasSize(60)
+        assertThat(devices()).hasSize(180).allSatisfy { assertThat(it["status"]).isEqualTo("TICKETED") }
+    }
+
+    @Test
+    fun `즉시 시도와 여러 복구 주기가 겹쳐도 작업마다 한 번만 보낸다`() {
+        val members = listOf(me, other, MemberId(3))
+        members.forEach { register(it, "token-${it.value}") }
+        val dedupKeys = (1..5).map { "gathering:$it:cancelled" }
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val recoveries =
+                (1..4).map {
+                    pool.submit(
+                        Callable {
+                            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                            while (System.nanoTime() < deadline) recovery.processDue()
+                        },
+                    )
+                }
+            dedupKeys.forEach { key ->
+                tx.executeWithoutResult {
+                    pushInbox.recordAllWithPush(members, pushDraft(key), InboxPushOptions.immediate(validUntil))
+                }
+            }
+            recoveries.forEach { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        executor.awaitIdle()
+        recovery.processDue()
+
+        assertThat(deliveries()).hasSize(15).allSatisfy { assertThat(it["status"]).isEqualTo("COMPLETED") }
+        assertThat(deliveries()).allSatisfy { assertThat(it["attempt_count"]).isEqualTo(1) }
+        assertThat(provider.sendRequests).hasSize(15)
+        assertThat(provider.sentTokens.groupingBy { it }.eachCount()).isEqualTo(members.associate { "token-${it.value}" to 5 })
+        assertThat(devices()).hasSize(15).allSatisfy { assertThat(it["attempt_count"]).isEqualTo(1) }
+    }
+
+    @Test
+    fun `일부 기기만 실패하면 기기별로 결과를 남기고 무효 토큰은 그 기기만 지우며 재시도는 실패한 기기에만 한다`() {
+        listOf("ok", "gone", "limited").forEach { register(me, it) }
+        register(other, "gone")
+        register(other, "other-device")
+        // gone 은 다른 회원에게도 등록돼 있어 처음부터 대상이 아니다. 무효 판정을 받을 기기는 따로 둔다.
+        register(me, "dead")
+        provider.tickets["dead"] = InboxPushTicket.DeviceNotRegistered
+        provider.tickets["limited"] = InboxPushTicket.Throttled("MessageRateExceeded")
+
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+
+        assertThat(provider.sentTokens).containsExactlyInAnyOrder("ok", "limited", "dead")
+        assertThat(deviceStatus("ok")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("dead")).isEqualTo("TOKEN_INVALID")
+        assertThat(deviceStatus("limited")).isEqualTo("RETRY_WAITING")
+        assertThat(device("limited")["error_code"]).isEqualTo("MessageRateExceeded")
+        assertThat(tokens.findByMemberId(me).map { it.token }).containsExactlyInAnyOrder("ok", "gone", "limited")
+        assertThat(tokens.findByMemberId(other).map { it.token }).containsExactlyInAnyOrder("gone", "other-device")
+        val waiting = deliveries().single()
+        assertThat(waiting["status"]).isEqualTo("PENDING")
+        assertThat(waiting["next_attempt_at"].toString()).startsWith("2026-12-29T03:01")
+
+        // 재시도 시각 전에는 다시 보내지 않는다.
+        assertThat(recovery.processDue()).isZero()
+        provider.tickets.clear()
+        clock.now = now.plus(Duration.ofMinutes(1))
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).hasSize(2)
+        assertThat(provider.sendRequests[1].map { it.token }).containsExactly("limited")
+        assertThat(deviceStatus("limited")).isEqualTo("TICKETED")
+        assertThat(device("limited")["attempt_count"]).isEqualTo(2)
+        assertThat(device("ok")["attempt_count"]).isEqualTo(1)
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+        assertThat(deliveries().single()["attempt_count"]).isEqualTo(2)
+    }
+
+    @Test
+    fun `응답을 받지 못하면 접수 불명으로 남기고 시간이 지나도 자동으로 다시 보내지 않는다`() {
+        register(me, "token-a")
+        provider.sendResult = InboxPushSendResult.Uncertain("RESPONSE_LOST")
+
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+
+        assertThat(deviceStatus("token-a")).isEqualTo("UNCERTAIN")
+        assertThat(device("token-a")["error_code"]).isEqualTo("RESPONSE_LOST")
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+
+        provider.sendResult = null
+        clock.now = now.plus(Duration.ofHours(1))
+        assertThat(recovery.processDue()).isZero()
+        // 같은 사건을 다시 기록해도 마찬가지다.
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deviceStatus("token-a")).isEqualTo("UNCERTAIN")
+    }
+
+    @Test
+    fun `전송 중에 서버가 중단되면 선점이 만료된 뒤 접수 불명으로 정리하고 다시 보내지 않는다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val id = deliveryId()
+        // 요청을 받은 직후 프로세스가 죽은 상황. 결과 기록 단계가 실행되지 않는다.
+        provider.duringSend = { throw ProcessKilled() }
+
+        assertThatThrownBy { processor.process(id) }.isInstanceOf(ProcessKilled::class.java)
+
+        assertThat(deliveries().single()["status"]).isEqualTo("PROCESSING")
+        assertThat(deviceStatus("token-a")).isEqualTo("SENDING")
+        provider.duringSend = null
+
+        // 선점이 살아 있는 동안에는 다른 실행자가 이어받지 않는다.
+        clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE).minusMillis(1)
+        assertThat(recovery.processDue()).isZero()
+
+        clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deviceStatus("token-a")).isEqualTo("UNCERTAIN")
+        assertThat(device("token-a")["error_code"]).isEqualTo("INTERRUPTED")
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `선점이 만료돼 다른 실행자가 이어받은 뒤 늦게 도착한 결과는 기록하지 않는다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val id = deliveryId()
+        provider.duringSend = {
+            provider.duringSend = null
+            clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
+            recovery.processDue()
+        }
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLAIM_LOST)
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deviceStatus("token-a")).isEqualTo("UNCERTAIN")
+        assertThat(device("token-a")["ticket_id"]).isNull()
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `공급자가 요청을 받지 못하면 간격을 두고 다시 보내고 유효 시간을 넘기면 그만둔다`() {
+        register(me, "token-a")
+        provider.sendResult = InboxPushSendResult.Retryable("HTTP_503")
+        val shortValidUntil = now.plus(Duration.ofMinutes(3))
+
+        tx.executeWithoutResult {
+            pushInbox.recordWithPush(me, pushDraft("coffee-chat:request:31:requested"), InboxPushOptions.immediate(shortValidUntil))
+        }
+        executor.awaitIdle()
+
+        assertThat(deviceStatus("token-a")).isEqualTo("RETRY_WAITING")
+        assertThat(device("token-a")["error_code"]).isEqualTo("HTTP_503")
+        assertThat(deliveries().single()["status"]).isEqualTo("PENDING")
+
+        // 1분 뒤 두 번째 시도도 실패한다. 다음 재시도(2분 뒤)는 유효 시간과 같아 더 시도하지 않는다.
+        clock.now = now.plus(Duration.ofMinutes(1))
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).hasSize(2)
+        assertThat(deliveries().single()["status"]).isEqualTo("EXPIRED")
+        assertThat(deviceStatus("token-a")).isEqualTo("EXPIRED")
+        assertThat(device("token-a")["attempt_count"]).isEqualTo(2)
+        clock.now = now.plus(Duration.ofHours(1))
+        assertThat(recovery.processDue()).isZero()
+        assertThat(provider.sendRequests).hasSize(2)
+    }
+
+    @Test
+    fun `유효 시간이 지나도록 처리되지 못한 작업은 보내지 않고 종료한다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+
+        clock.now = validUntil
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(deliveries().single()["status"]).isEqualTo("EXPIRED")
+        assertThat(devices()).isEmpty()
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `예약 발송은 커밋 직후에 보내지 않고 예약 시각이 되면 같은 경로로 보낸다`() {
+        register(me, "token-a")
+        val sendAt = now.plus(Duration.ofMinutes(30))
+
+        tx.executeWithoutResult {
+            pushInbox.recordWithPush(
+                me,
+                pushDraft("coffee-chat:request:31:remind", TestInboxNotificationType.COFFEE_CHAT_REMINDER),
+                InboxPushOptions.scheduled(sendAt = sendAt, validUntil = validUntil),
+            )
+        }
+        executor.awaitIdle()
+
+        assertThat(provider.sendRequests).isEmpty()
+        clock.now = sendAt.minusMillis(1)
+        assertThat(recovery.processDue()).isZero()
+
+        clock.now = sendAt
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        val message = provider.sendRequests.single().single()
+        assertThat(message.token).isEqualTo("token-a")
+        assertThat(message.expiresAt).isEqualTo(validUntil)
+        assertThat(message.data).containsEntry("type", "COFFEE_CHAT_REMINDER").containsEntry("area", "COFFEE_CHAT")
+        assertThat(message.data["inboxNotificationId"])
+            .isEqualTo(jdbc.queryForObject("select inbox_notification_id from inbox_notifications", Long::class.java))
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `기록 뒤 발송 전에 기기 주인이 바뀌면 그 기기에는 보내지 않는다`() {
+        register(me, "token-a")
+        register(me, "token-b")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        // 같은 기기로 다른 회원이 로그인하면 이전 회원의 토큰 행이 지워진다.
+        tx.executeWithoutResult {
+            tokens.deleteByTokenExceptMember("token-a", other)
+            tokens.save(NotificationToken.create(other, "token-a"))
+        }
+
+        recovery.processDue()
+
+        assertThat(provider.sentTokens).containsExactly("token-b")
+        assertThat(devices().map { it["device_token_hash"] }).containsExactly(InboxPushDeviceToken.hash("token-b"))
+    }
+
+    @Test
+    fun `발송 직전 재검사에서 원본이 유효하지 않으면 보내지 않고 취소로 종료한다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        tx.executeWithoutResult {
+            pushInbox.recordWithPush(
+                me,
+                pushDraft("gathering:7:invited", TestInboxNotificationType.GATHERING_INVITED, targetType = "GATHERING", targetId = 7),
+                InboxPushOptions.immediate(validUntil),
+            )
+        }
+        gatheringGuard.sendable = false
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(deliveries().single()["status"]).isEqualTo("CANCELLED")
+        assertThat(gatheringGuard.calls.last().first).isEqualTo(me)
+        assertThat(gatheringGuard.calls.last().second.id).isEqualTo(7L)
+        gatheringGuard.sendable = true
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `푸시를 요청하지 않은 기록에는 발송 작업이 생기지 않는다`() {
+        register(me, "token-a")
+
+        tx.executeWithoutResult { inbox.record(me, draft(occurredAt = now, dedupKey = "coffee-chat:request:31:requested")) }
+        executor.awaitIdle()
+
+        assertThat(count("inbox_notifications")).isEqualTo(1)
+        assertThat(deliveries()).isEmpty()
+        assertThat(recovery.processDue()).isZero()
+        assertThat(provider.sendRequests).isEmpty()
+    }
+
+    @Test
+    fun `영수증은 접수 15분 뒤에 확인해 기기별로 남기고 무효 기기의 토큰만 지우며 푸시를 다시 보내지 않는다`() {
+        listOf("ok", "gone", "failed", "pending").forEach { register(me, it) }
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        provider.receipts["ticket-ok"] = InboxPushReceipt.Accepted
+        provider.receipts["ticket-gone"] = InboxPushReceipt.DeviceNotRegistered
+        provider.receipts["ticket-failed"] = InboxPushReceipt.Failed("MessageRateExceeded")
+
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY).minusMillis(1)
+        assertThat(receiptChecker.checkDue()).isZero()
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY)
+        assertThat(receiptChecker.checkDue()).isEqualTo(4)
+
+        assertThat(provider.receiptRequests.single()).containsExactlyInAnyOrder("ticket-ok", "ticket-gone", "ticket-failed", "ticket-pending")
+        assertThat(deviceStatus("ok")).isEqualTo("PROVIDER_ACCEPTED")
+        assertThat(deviceStatus("gone")).isEqualTo("TOKEN_INVALID")
+        assertThat(deviceStatus("failed")).isEqualTo("PROVIDER_REJECTED")
+        assertThat(device("failed")["error_code"]).isEqualTo("MessageRateExceeded")
+        assertThat(deviceStatus("pending")).isEqualTo("TICKETED")
+        assertThat(tokens.findByMemberId(me).map { it.token }).containsExactlyInAnyOrder("ok", "failed", "pending")
+        assertThat(provider.sendRequests).hasSize(1)
+
+        // 아직 없는 영수증은 다음 확인 시각에 다시 조회하고, 보관 기간이 지나면 그만둔다.
+        assertThat(receiptChecker.checkDue()).isZero()
+        clock.now = clock.now.plus(InboxPushPolicy.RECEIPT_RETRY_INTERVAL)
+        assertThat(receiptChecker.checkDue()).isEqualTo(1)
+        assertThat(provider.receiptRequests.last()).containsExactly("ticket-pending")
+        assertThat(deviceStatus("pending")).isEqualTo("TICKETED")
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_RETENTION).plus(InboxPushPolicy.RECEIPT_RETRY_INTERVAL)
+        assertThat(receiptChecker.checkDue()).isEqualTo(1)
+        assertThat(deviceStatus("pending")).isEqualTo("RECEIPT_MISSING")
+        assertThat(receiptChecker.checkDue()).isZero()
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `영수증 확인이 동시에 실행돼도 같은 티켓을 한 번만 조회한다`() {
+        (1..6).forEach { register(me, "device-$it") }
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY)
+        val workers = 6
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(workers)
+        val checked =
+            try {
+                val futures =
+                    (1..workers).map {
+                        pool.submit(
+                            Callable {
+                                start.await()
+                                receiptChecker.checkDue()
+                            },
+                        )
+                    }
+                start.countDown()
+                futures.map { it.get(30, TimeUnit.SECONDS) }
+            } finally {
+                pool.shutdownNow()
+            }
+
+        assertThat(checked.sum()).isEqualTo(6)
+        assertThat(provider.receiptRequests.flatten()).hasSize(6).doesNotHaveDuplicates()
+    }
+
+    @Test
+    fun `회원을 영구 삭제하면 그 회원의 발송 작업과 기기별 행만 지워지고 다른 회원의 것은 남는다`() {
+        register(me, "token-a")
+        register(other, "token-o1")
+        register(other, "token-o2")
+        tx.executeWithoutResult {
+            pushInbox.recordAllWithPush(listOf(me, other), pushDraft("gathering:7:cancelled"), InboxPushOptions.immediate(validUntil))
+        }
+        record(other, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        // 아직 처리되지 않은 예약 작업도 함께 지워져야 한다.
+        tx.executeWithoutResult {
+            pushInbox.recordAllWithPush(
+                listOf(me, other),
+                pushDraft("gathering:7:remind-d1"),
+                InboxPushOptions.scheduled(sendAt = now.plus(Duration.ofHours(1)), validUntil = validUntil),
+            )
+        }
+        assertThat(deliveriesOf(other)).isEqualTo(3)
+        assertThat(devicesOf(other)).isEqualTo(4)
+
+        purge.purge(other.value, ACTOR)
+
+        assertThat(count("members where member_id = 2")).isZero()
+        assertThat(deliveriesOf(other)).isZero()
+        assertThat(devicesOf(other)).isZero()
+        assertThat(count("inbox_push_deliveries")).isEqualTo(2)
+        assertThat(count("inbox_push_delivery_devices")).isEqualTo(1)
+        assertThat(deliveriesOf(me)).isEqualTo(2)
+        assertThat(devicesOf(me)).isEqualTo(1)
+        // 남은 회원의 예약 작업은 그대로 처리된다.
+        clock.now = now.plus(Duration.ofHours(1))
+        assertThat(recovery.processDue()).isEqualTo(1)
+        assertThat(provider.sendRequests.last().map { it.token }).containsExactly("token-a")
+    }
+
+    @Test
+    fun `전송 중에 회원이 영구 삭제되면 늦게 도착한 결과를 남기지 않고 고아 행도 생기지 않는다`() {
+        register(me, "token-a")
+        register(other, "token-o")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(other, "coffee-chat:request:31:requested")
+        record(me, "coffee-chat:request:32:requested")
+        val id = InboxPushDeliveryId(deliveryIdOf(other))
+        provider.duringSend = {
+            provider.duringSend = null
+            purge.purge(other.value, ACTOR)
+        }
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLAIM_LOST)
+        assertThat(count("inbox_push_deliveries")).isEqualTo(1)
+        assertThat(count("inbox_push_delivery_devices")).isZero()
+        assertThat(deliveriesOf(me)).isEqualTo(1)
+        assertThat(recovery.processDue()).isEqualTo(1)
+        assertThat(provider.sendRequests.last().map { it.token }).containsExactly("token-a")
+    }
+
+    /** 프로세스 중단을 흉내 낸다. 발송 경로가 잡아서 처리하지 못하도록 RuntimeException 이 아닌 Error 로 둔다. */
+    private class ProcessKilled : Error("process killed")
+
+    private fun pushDraft(
+        dedupKey: String,
+        type: TestInboxNotificationType = TestInboxNotificationType.COFFEE_CHAT_REQUEST_RECEIVED,
+        targetType: String = "COFFEE_CHAT_REQUEST",
+        targetId: Long = 31,
+    ) = draft(type = type, targetType = targetType, targetId = targetId, occurredAt = now, dedupKey = dedupKey, pushRequested = true)
+
+    private fun record(
+        recipient: MemberId,
+        dedupKey: String,
+    ) {
+        tx.executeWithoutResult {
+            pushInbox.recordWithPush(recipient, pushDraft(dedupKey), InboxPushOptions.immediate(validUntil))
+        }
+    }
+
+    private fun register(
+        member: MemberId,
+        token: String,
+    ) {
+        tokens.save(NotificationToken.create(member, token))
+    }
+
+    /** 두 테이블의 컬럼·인덱스·외래키를 비교할 수 있는 문자열로 모은다. */
+    private fun structure(): List<String> {
+        val tables = "('inbox_push_deliveries', 'inbox_push_delivery_devices')"
+        val columns =
+            jdbc.queryForList(
+                "select concat('column:', TABLE_NAME, '.', COLUMN_NAME, ' ', COLUMN_TYPE, ' ', IS_NULLABLE, ' ', EXTRA) from information_schema.COLUMNS " +
+                    "where TABLE_SCHEMA = database() and TABLE_NAME in $tables order by TABLE_NAME, ORDINAL_POSITION",
+                String::class.java,
+            )
+        val indexes =
+            jdbc.queryForList(
+                "select concat('index:', TABLE_NAME, '.', INDEX_NAME, '(', group_concat(COLUMN_NAME order by SEQ_IN_INDEX), ') unique=', " +
+                    "if(NON_UNIQUE = 0, 'true', 'false')) from information_schema.STATISTICS " +
+                    "where TABLE_SCHEMA = database() and TABLE_NAME in $tables group by TABLE_NAME, INDEX_NAME, NON_UNIQUE order by TABLE_NAME, INDEX_NAME",
+                String::class.java,
+            )
+        val foreignKeys =
+            jdbc.queryForList(
+                "select concat('fk:', TABLE_NAME, '.', CONSTRAINT_NAME, '->', REFERENCED_TABLE_NAME, ' ', DELETE_RULE) " +
+                    "from information_schema.REFERENTIAL_CONSTRAINTS where CONSTRAINT_SCHEMA = database() and TABLE_NAME in $tables order by TABLE_NAME",
+                String::class.java,
+            )
+        return columns + indexes + foreignKeys
+    }
+
+    private fun deliveries(): List<Map<String, Any?>> = jdbc.queryForList("select * from inbox_push_deliveries order by inbox_push_delivery_id")
+
+    private fun devices(): List<Map<String, Any?>> = jdbc.queryForList("select * from inbox_push_delivery_devices order by inbox_push_delivery_device_id")
+
+    private fun device(token: String): Map<String, Any?> = jdbc.queryForMap("select * from inbox_push_delivery_devices where device_token_hash = ?", InboxPushDeviceToken.hash(token))
+
+    private fun deviceStatus(token: String): String = device(token)["status"].toString()
+
+    private fun deliveryId(): InboxPushDeliveryId = InboxPushDeliveryId(jdbc.queryForObject("select inbox_push_delivery_id from inbox_push_deliveries", Long::class.java)!!)
+
+    private fun deliveryIdOf(member: MemberId): Long =
+        jdbc.queryForObject(
+            "select d.inbox_push_delivery_id from inbox_push_deliveries d " +
+                "join inbox_notifications n on n.inbox_notification_id = d.inbox_notification_id where n.recipient_member_id = ?",
+            Long::class.java,
+            member.value,
+        )!!
+
+    private fun deliveriesOf(member: MemberId): Long =
+        jdbc.queryForObject(
+            "select count(*) from inbox_push_deliveries d " +
+                "join inbox_notifications n on n.inbox_notification_id = d.inbox_notification_id where n.recipient_member_id = ?",
+            Long::class.java,
+            member.value,
+        )!!
+
+    private fun devicesOf(member: MemberId): Long =
+        jdbc.queryForObject(
+            "select count(*) from inbox_push_delivery_devices v " +
+                "join inbox_push_deliveries d on d.inbox_push_delivery_id = v.inbox_push_delivery_id " +
+                "join inbox_notifications n on n.inbox_notification_id = d.inbox_notification_id where n.recipient_member_id = ?",
+            Long::class.java,
+            member.value,
+        )!!
+
+    private fun count(tableAndCondition: String): Long = jdbc.queryForObject("select count(*) from $tableAndCondition", Long::class.java)!!
+
+    companion object {
+        private const val ACTOR = 99L
+
+        @JvmStatic @BeforeAll
+        fun requireDisposableLocalDatabase() = AttendanceConcurrencyMySqlIntegrationTest.requireDisposableLocalDatabase()
+
+        @JvmStatic @BeforeAll
+        fun deploymentSchema(
+            @Autowired jdbc: JdbcTemplate,
+        ) = InboxPushMySqlSchema.recreate(jdbc)
+
+        @JvmStatic @AfterAll
+        fun dropDeploymentSchema(
+            @Autowired jdbc: JdbcTemplate,
+        ) = InboxPushMySqlSchema.drop(jdbc)
+
+        @JvmStatic @DynamicPropertySource
+        fun mysqlProperties(registry: DynamicPropertyRegistry) = AttendanceConcurrencyMySqlIntegrationTest.mysqlProperties(registry)
+    }
+}
