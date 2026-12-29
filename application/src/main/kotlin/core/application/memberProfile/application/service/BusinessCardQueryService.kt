@@ -2,10 +2,12 @@ package core.application.memberProfile.application.service
 
 import core.application.common.exception.BusinessException
 import core.application.member.application.service.MemberProfileCardQueryService
+import core.application.member.presentation.response.MemberProfileCardResponse
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
 import core.application.memberProfile.presentation.response.BusinessCardResponse
 import core.application.memberProfile.presentation.response.MyBusinessCardResponse
 import core.domain.member.vo.MemberId
+import core.domain.memberProfile.businessCard.aggregate.BusinessCard
 import core.domain.memberProfile.businessCard.port.outbound.BusinessCardPersistencePort
 import core.domain.memberProfile.socialBadge.port.outbound.SocialBadgePersistencePort
 import org.springframework.stereotype.Service
@@ -44,14 +46,28 @@ class BusinessCardQueryService(
      * 조회 대상이 아니면 MEMBER-404-04, 대상이지만 명함을 등록하지 않았으면 BUSINESS_CARD-404-01.
      */
     fun getBusinessCard(memberId: MemberId): BusinessCardResponse {
-        val profile = memberProfileCardQueryService.getProfile(memberId)
-        val card =
-            businessCardPersistencePort.findByMemberId(memberId)
-                ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        val (profile, card) = visibleBusinessCard(memberId)
         return BusinessCardResponse.of(
             profile = profile,
             card = card,
             socialBadges = socialBadgePersistencePort.findAllByMemberId(memberId),
         )
+    }
+
+    /**
+     * [memberId] 의 명함이 다른 디퍼에게 보이는지만 확인한다. 판정과 오류는 [getBusinessCard] 와 같다
+     * (조회 대상이 아니면 MEMBER-404-04, 명함을 등록하지 않았으면 BUSINESS_CARD-404-01).
+     * 명함에 딸린 조회(커피챗 지표)가 명함과 같은 접근 규칙을 쓰도록 연다.
+     */
+    fun requireVisibleBusinessCard(memberId: MemberId) {
+        visibleBusinessCard(memberId)
+    }
+
+    private fun visibleBusinessCard(memberId: MemberId): Pair<MemberProfileCardResponse, BusinessCard> {
+        val profile = memberProfileCardQueryService.getProfile(memberId)
+        val card =
+            businessCardPersistencePort.findByMemberId(memberId)
+                ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        return profile to card
     }
 }
