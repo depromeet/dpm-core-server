@@ -107,6 +107,8 @@ class InboxPushDeliveryMySqlIntegrationTest {
 
     @Autowired lateinit var tokens: NotificationPersistencePort
 
+    @Autowired lateinit var deliveryRepository: InboxPushDeliveryRepository
+
     @Autowired lateinit var provider: FakeInboxPushProvider
 
     @Autowired lateinit var executor: SwitchableTaskExecutor
@@ -141,6 +143,7 @@ class InboxPushDeliveryMySqlIntegrationTest {
         executor.dropped.set(0)
         provider.reset()
         gatheringGuard.sendable = true
+        gatheringGuard.failure = null
         tx = TransactionTemplate(transactionManager)
         clock.now = now
         `when`(memberAccessService.getRoleType(MemberId(ACTOR))).thenReturn(RoleType.Master)
@@ -202,7 +205,7 @@ class InboxPushDeliveryMySqlIntegrationTest {
                     "where TABLE_SCHEMA = database() and TABLE_NAME in ('inbox_push_deliveries', 'inbox_push_delivery_devices')",
             ).map { row -> listOf("TABLE_NAME", "COLUMN_NAME", "COLUMN_TYPE", "IS_NULLABLE").map { row[it].toString() } }
 
-        assertThat(expected).hasSize(21)
+        assertThat(expected).hasSize(22)
         assertThat(actual).containsExactlyInAnyOrderElementsOf(expected)
     }
 
@@ -864,6 +867,308 @@ class InboxPushDeliveryMySqlIntegrationTest {
         assertThat(provider.sendRequests.last().map { it.token }).containsExactly("token-a")
     }
 
+    @Test
+    fun `기기가 한 요청 한도를 넘으면 첫 묶음의 응답을 기다리는 동안 주인이 바뀐 둘째 묶음 기기에는 보내지 않는다`() {
+        val all = registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val later = AtomicReference<String>()
+        val devicesDuringFirstRequest = AtomicReference<List<String>>()
+        provider.duringSend = {
+            provider.duringSend = null
+            // 요청 중으로 남은 것은 첫 묶음뿐이다. 둘째 묶음의 기기는 아직 행이 없다.
+            devicesDuringFirstRequest.set(devices().map { it["status"].toString() })
+            val notRequested = all.single { it !in provider.sentTokens }
+            later.set(notRequested)
+            // 전송 중에는 잠금을 쥐지 않으므로 그 기기로 다른 회원이 바로 로그인할 수 있다.
+            tx.executeWithoutResult {
+                tokens.deleteByTokenExceptMember(notRequested, other)
+                tokens.save(NotificationToken.create(other, notRequested))
+            }
+        }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(devicesDuringFirstRequest.get()).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).containsOnly("SENDING")
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(provider.sentTokens).doesNotContain(later.get())
+        assertThat(devices()).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).allSatisfy { assertThat(it["status"]).isEqualTo("TICKETED") }
+        assertThat(devices().map { it["device_token_hash"] }).doesNotContain(InboxPushDeviceToken.hash(later.get()))
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `기기가 한 요청 한도를 넘어도 모두 유효하면 묶음마다 결과를 남기며 기기마다 한 번씩만 보낸다`() {
+        val all = registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val statusesAtSecondRequest = AtomicReference<Map<String, Int>>()
+        provider.duringSend = {
+            if (provider.sendRequests.size == 2) {
+                statusesAtSecondRequest.set(devices().groupingBy { it["status"].toString() }.eachCount())
+            }
+        }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE, 1)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrderElementsOf(all)
+        // 둘째 요청을 보낼 때 첫 묶음의 결과는 이미 커밋돼 있다.
+        assertThat(statusesAtSecondRequest.get()).isEqualTo(mapOf("TICKETED" to InboxPushPolicy.SEND_BATCH_SIZE, "SENDING" to 1))
+        assertThat(devices()).hasSize(all.size).allSatisfy { assertThat(it["status"]).isEqualTo("TICKETED") }
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+        assertThat(deliveries().single()["attempt_count"]).isEqualTo(1)
+    }
+
+    @Test
+    fun `첫 묶음의 응답을 기다리는 동안 유효 시간이 지나면 둘째 묶음은 보내지 않고 만료로 끝낸다`() {
+        registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        provider.duringSend = { clock.now = validUntil }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(devices()).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).allSatisfy { assertThat(it["status"]).isEqualTo("TICKETED") }
+        assertThat(deliveries().single()["status"]).isEqualTo("EXPIRED")
+        assertThat(deliveries().single()["claim_token"]).isNull()
+    }
+
+    @Test
+    fun `첫 묶음의 응답을 기다리는 동안 선점을 잃으면 둘째 묶음은 보내지 않고 이어받은 실행자가 남은 기기에만 보낸다`() {
+        val all = registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        provider.duringSend = {
+            provider.duringSend = null
+            clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
+            recovery.processDue()
+        }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLAIM_LOST)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE, 1)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrderElementsOf(all)
+        val statuses = devices().groupingBy { it["status"].toString() }.eachCount()
+        assertThat(statuses).isEqualTo(mapOf("UNCERTAIN" to InboxPushPolicy.SEND_BATCH_SIZE, "TICKETED" to 1))
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `첫 묶음을 보내다 서버가 중단되면 복구가 그 묶음만 접수 불명으로 두고 아직 요청하지 않은 기기에 보낸다`() {
+        val all = registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        provider.duringSend = {
+            provider.duringSend = null
+            throw ProcessKilled()
+        }
+
+        assertThatThrownBy { processor.process(deliveryId()) }.isInstanceOf(ProcessKilled::class.java)
+
+        assertThat(deliveries().single()["status"]).isEqualTo("PROCESSING")
+        assertThat(devices()).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).allSatisfy { assertThat(it["status"]).isEqualTo("SENDING") }
+
+        clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE, 1)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrderElementsOf(all)
+        val interrupted = devices().filter { it["status"] == "UNCERTAIN" }
+        assertThat(interrupted).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).allSatisfy { assertThat(it["error_code"]).isEqualTo("INTERRUPTED") }
+        assertThat(devices().count { it["status"] == "TICKETED" }).isEqualTo(1)
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `탈퇴했거나 삭제 처리된 수신자의 작업은 토큰이 남아 있어도 보내지 않고 취소로 끝낸다`() {
+        val third = MemberId(3)
+        register(me, "token-withdrawn")
+        register(other, "token-deleted")
+        register(third, "token-active")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        tx.executeWithoutResult {
+            pushInbox.recordAllWithPush(
+                listOf(me, other, third),
+                pushDraft("coffee-chat:request:31:requested"),
+                InboxPushOptions.immediate(validUntil),
+            )
+        }
+        // 탈퇴는 회원 행에 표시만 하고 푸시 토큰은 지우지 않는다.
+        jdbc.update("update members set status = 'WITHDRAWN', deleted_at = '2026-12-29 02:00:00' where member_id = ?", me.value)
+        jdbc.update("update members set deleted_at = '2026-12-29 02:00:00' where member_id = ?", other.value)
+
+        assertThat(recovery.processDue()).isEqualTo(3)
+
+        assertThat(provider.sentTokens).containsExactly("token-active")
+        assertThat(deliveryStatusOf(me)).isEqualTo("CANCELLED")
+        assertThat(deliveryStatusOf(other)).isEqualTo("CANCELLED")
+        assertThat(deliveryStatusOf(third)).isEqualTo("COMPLETED")
+        assertThat(devices().map { it["device_token_hash"] }).containsExactly(InboxPushDeviceToken.hash("token-active"))
+        assertThat(tokens.findByMemberId(me).map { it.token }).containsExactly("token-withdrawn")
+        assertThat(recovery.processDue()).isZero()
+    }
+
+    @Test
+    fun `재시도를 기다리는 동안 수신자가 탈퇴하면 다시 보내지 않고 기기별 행에 이유를 남긴다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        provider.sendResult = InboxPushSendResult.Retryable("HTTP_503")
+        recovery.processDue()
+        provider.sendResult = null
+        jdbc.update("update members set status = 'WITHDRAWN', deleted_at = '2026-12-29 03:00:30' where member_id = ?", me.value)
+        clock.now = now.plus(Duration.ofMinutes(1))
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deliveries().single()["status"]).isEqualTo("CANCELLED")
+        assertThat(deviceStatus("token-a")).isEqualTo("CANCELLED")
+        assertThat(device("token-a")["error_code"]).isEqualTo("RECIPIENT_WITHDRAWN")
+    }
+
+    @Test
+    fun `준비 단계에서 예외가 나는 작업이 한 주기 분량만큼 쌓여도 시각만 미뤄져 뒤의 작업이 다음 주기에 처리된다`() {
+        register(me, "token-a")
+        register(other, "token-b")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        (1..InboxPushPolicy.RECOVERY_BATCH_SIZE).forEach { round ->
+            tx.executeWithoutResult {
+                pushInbox.recordWithPush(
+                    me,
+                    pushDraft("gathering:$round:invited", TestInboxNotificationType.GATHERING_INVITED, "GATHERING", round.toLong()),
+                    InboxPushOptions.immediate(validUntil),
+                )
+            }
+        }
+        record(other, "coffee-chat:request:31:requested")
+        // 모임 영역의 원본 조회가 계속 실패하는 상황.
+        gatheringGuard.failure = IllegalStateException("원본 조회 실패를 흉내 냅니다")
+
+        // 첫 주기는 앞에 쌓인 작업만으로 한 주기 분량을 다 쓴다.
+        assertThat(recovery.processDue()).isEqualTo(InboxPushPolicy.RECOVERY_BATCH_SIZE)
+
+        assertThat(provider.sendRequests).isEmpty()
+        // 선점은 롤백돼 상태와 시도 횟수는 그대로이고, 다음 시도 시각만 미뤄진다.
+        val postponed =
+            count(
+                "inbox_push_deliveries where status = 'PENDING' and attempt_count = 0 and claim_token is null " +
+                    "and next_attempt_at = '2026-12-29 03:01:00'",
+            )
+        assertThat(postponed).isEqualTo(InboxPushPolicy.RECOVERY_BATCH_SIZE.toLong())
+        assertThat(count("inbox_push_deliveries where next_attempt_at = '2026-12-29 03:00:00'")).isEqualTo(1)
+        assertThat(devices()).isEmpty()
+
+        clock.now = now.plus(Duration.ofMinutes(1))
+        recovery.processDue()
+
+        assertThat(provider.sentTokens).containsExactly("token-b")
+        assertThat(deliveryStatusOf(other)).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `다른 실행자가 선점했거나 아직 시각이 안 됐거나 이미 끝난 작업의 시각은 미루지 않는다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        val id = deliveryId()
+        val delay: (Int) -> Duration = { Duration.ofMinutes(10) }
+
+        // 처리할 시각이 된 대기 작업만 미룬다.
+        assertThat(tx.execute { deliveryRepository.postpone(id, now, delay) }).isTrue()
+        assertThat(count("inbox_push_deliveries where status = 'PENDING' and next_attempt_at = '2026-12-29 03:10:00'")).isEqualTo(1)
+        // 아직 시각이 안 된 작업은 그대로 둔다.
+        assertThat(tx.execute { deliveryRepository.postpone(id, now, delay) }).isFalse()
+
+        // 다른 실행자가 선점해 처리 중인(선점이 살아 있는) 작업은 건드리지 않는다.
+        clock.now = now.plus(Duration.ofMinutes(10))
+        val processing = AtomicReference<Pair<Boolean?, String>>()
+        provider.duringSend = {
+            val postponed = tx.execute { deliveryRepository.postpone(id, clock.now, delay) }
+            processing.set(postponed to deliveries().single()["status"].toString())
+        }
+        assertThat(processor.process(id)).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(processing.get()).isEqualTo(false to "PROCESSING")
+
+        // 이미 끝난 작업도 그대로 둔다.
+        clock.now = clock.now.plus(Duration.ofHours(1))
+        assertThat(tx.execute { deliveryRepository.postpone(id, clock.now, delay) }).isFalse()
+        assertThat(deliveries().single()["status"]).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `기기별 행에 요청할 때의 토큰 등록을 남기고 접수 뒤 다시 등록된 토큰은 영수증이 무효여도 지우지 않는다`() {
+        register(me, "kept")
+        register(me, "gone")
+        record(me, "coffee-chat:request:31:requested")
+        executor.awaitIdle()
+        val registrationsAtSend = tokens.findByMemberId(me).associate { it.token to it.id!!.value }
+        assertThat(device("kept")["notification_token_id"]).isEqualTo(registrationsAtSend.getValue("kept"))
+        assertThat(device("gone")["notification_token_id"]).isEqualTo(registrationsAtSend.getValue("gone"))
+
+        // 접수 뒤 로그아웃했다가 같은 토큰으로 다시 로그인하면 등록 행이 새로 생긴다.
+        tx.executeWithoutResult { tokens.deleteByMemberIdAndToken(me, "kept") }
+        register(me, "kept")
+        val registeredAgain = tokens.findByMemberIdAndToken(me, "kept")!!.id!!.value
+        assertThat(registeredAgain).isNotEqualTo(registrationsAtSend.getValue("kept"))
+        provider.receipts["ticket-kept"] = InboxPushReceipt.DeviceNotRegistered
+        provider.receipts["ticket-gone"] = InboxPushReceipt.DeviceNotRegistered
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY)
+
+        assertThat(receiptChecker.checkDue()).isEqualTo(2)
+
+        assertThat(deviceStatus("kept")).isEqualTo("TOKEN_INVALID")
+        assertThat(deviceStatus("gone")).isEqualTo("TOKEN_INVALID")
+        // 보낼 때의 등록이 그대로인 토큰만 지워지고, 그 뒤에 새로 만든 등록은 남는다.
+        assertThat(tokens.findByMemberId(me).map { it.id!!.value }).containsExactly(registeredAgain)
+    }
+
+    @Test
+    fun `요청을 보낸 뒤 같은 토큰을 다시 등록했으면 무효 티켓이 와도 새 등록은 지우지 않고 재시도 때는 그때의 등록을 남긴다`() {
+        register(me, "token-a")
+        register(me, "token-b")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        record(me, "coffee-chat:request:31:requested")
+        provider.tickets["token-a"] = InboxPushTicket.DeviceNotRegistered
+        provider.tickets["token-b"] = InboxPushTicket.Throttled("MessageRateExceeded")
+        provider.duringSend = {
+            provider.duringSend = null
+            tx.executeWithoutResult {
+                tokens.deleteByMemberIdAndToken(me, "token-a")
+                tokens.deleteByMemberIdAndToken(me, "token-b")
+            }
+            register(me, "token-a")
+            register(me, "token-b")
+        }
+
+        recovery.processDue()
+
+        assertThat(deviceStatus("token-a")).isEqualTo("TOKEN_INVALID")
+        assertThat(deviceStatus("token-b")).isEqualTo("RETRY_WAITING")
+        assertThat(tokens.findByMemberId(me).map { it.token }).containsExactlyInAnyOrder("token-a", "token-b")
+        val firstRegistration = device("token-b")["notification_token_id"]
+
+        provider.tickets.clear()
+        clock.now = now.plus(Duration.ofMinutes(1))
+        recovery.processDue()
+
+        assertThat(provider.sendRequests.last().map { it.token }).containsExactly("token-b")
+        assertThat(deviceStatus("token-b")).isEqualTo("TICKETED")
+        assertThat(device("token-b")["attempt_count"]).isEqualTo(2)
+        assertThat(device("token-b")["notification_token_id"])
+            .isEqualTo(tokens.findByMemberIdAndToken(me, "token-b")!!.id!!.value)
+            .isNotEqualTo(firstRegistration)
+        // 다시 보내지 않은 기기의 행은 그대로다.
+        assertThat(device("token-a")["attempt_count"]).isEqualTo(1)
+    }
+
     /** 프로세스 중단을 흉내 낸다. 발송 경로가 잡아서 처리하지 못하도록 RuntimeException 이 아닌 Error 로 둔다. */
     private class ProcessKilled : Error("process killed")
 
@@ -889,6 +1194,17 @@ class InboxPushDeliveryMySqlIntegrationTest {
     ) {
         tokens.save(NotificationToken.create(member, token))
     }
+
+    /** 한 요청에 담을 수 있는 수보다 하나 많은 기기를 [me] 에게 등록한다. */
+    private fun registerOverOneBatch(): List<String> = (1..InboxPushPolicy.SEND_BATCH_SIZE + 1).map { "device-%03d".format(it) }.onEach { register(me, it) }
+
+    private fun deliveryStatusOf(member: MemberId): String =
+        jdbc.queryForObject(
+            "select d.status from inbox_push_deliveries d " +
+                "join inbox_notifications n on n.inbox_notification_id = d.inbox_notification_id where n.recipient_member_id = ?",
+            String::class.java,
+            member.value,
+        )!!
 
     /** 두 테이블의 컬럼·인덱스·외래키를 비교할 수 있는 문자열로 모은다. */
     private fun structure(): List<String> {
