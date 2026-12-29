@@ -14,6 +14,7 @@ import core.domain.notification.inbox.aggregate.InboxNotification
 import core.domain.notification.inbox.enums.InboxNotificationArea
 import core.domain.notification.inbox.enums.InboxNotificationCategory
 import core.domain.notification.inbox.port.inbound.InboxNotificationCommandUseCase
+import core.domain.notification.inbox.port.outbound.InboxNotificationPersistencePort
 import core.domain.notification.inbox.vo.InboxNotificationId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.attendance.AttendanceMySqlIntegrationTestApplication
@@ -66,6 +67,8 @@ class InboxNotificationMySqlIntegrationTest {
     @Autowired lateinit var clock: MutableClock
 
     @Autowired lateinit var inbox: InboxNotificationCommandUseCase
+
+    @Autowired lateinit var port: InboxNotificationPersistencePort
 
     @Autowired lateinit var queries: InboxNotificationQueryService
 
@@ -130,6 +133,16 @@ class InboxNotificationMySqlIntegrationTest {
             .isInstanceOf(IllegalTransactionStateException::class.java)
 
         assertThat(count()).isZero()
+    }
+
+    @Test
+    fun `저장 포트를 트랜잭션 없이 직접 호출해도 실패하고 아무것도 저장하지 않는다`() {
+        assertThatThrownBy { port.insertIfAbsent(listOf(me, other), draft(occurredAt = now, dedupKey = "k"), now) }
+            .isInstanceOf(IllegalTransactionStateException::class.java)
+        assertThat(count()).isZero()
+
+        tx.execute { port.insertIfAbsent(listOf(me, other), draft(occurredAt = now, dedupKey = "k"), now) }
+        assertThat(count()).isEqualTo(2)
     }
 
     @Test
@@ -380,6 +393,44 @@ class InboxNotificationMySqlIntegrationTest {
         assertThat(list(me).notifications.single().readAt).isEqualTo(now.plusSeconds(10))
         assertThat(queries.getUnreadStatus(me).hasUnread).isFalse()
         assertThat(queries.getUnreadStatus(other).hasUnread).isTrue()
+    }
+
+    @Test
+    fun `소유자 트랜잭션이 알림 행을 잠그고 있어도 다른 회원의 읽음 요청은 기다리지 않고 404 를 받는다`() {
+        tx.execute { inbox.record(me, draft(occurredAt = now, dedupKey = "mine")) }
+        val mine = idOf(me)
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            // 소유자가 읽음 처리한 뒤 커밋하지 않고 행 잠금을 쥐고 있다.
+            val owner =
+                executor.submit(
+                    Callable {
+                        tx.executeWithoutResult {
+                            reads.markAsRead(me, mine)
+                            locked.countDown()
+                            check(release.await(20, TimeUnit.SECONDS)) { "소유자 트랜잭션을 풀어주지 않았습니다" }
+                        }
+                    },
+                )
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue()
+
+            // 행 잠금을 기다리면 잠금 대기 제한(기본 50초)까지 끝나지 않는다. 없는 알림과 같이 바로 404 여야 한다.
+            val others = executor.submit(Callable { runCatching { reads.markAsRead(other, mine) }.exceptionOrNull() })
+            assertThat(others.get(5, TimeUnit.SECONDS)).isInstanceOf(InboxNotificationNotFoundException::class.java)
+            assertThat(owner.isDone).isFalse()
+
+            release.countDown()
+            owner.get(20, TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            executor.awaitTermination(10, TimeUnit.SECONDS)
+        }
+
+        assertThat(readAt(mine)).isEqualTo("2026-12-29 03:00:00.000000")
+        assertThat(queries.getUnreadStatus(me).hasUnread).isFalse()
     }
 
     @Test
