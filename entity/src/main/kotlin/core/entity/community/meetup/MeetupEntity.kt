@@ -21,6 +21,10 @@ import java.time.LocalDateTime
     indexes = [
         Index(name = "idx_meetup_active", columnList = "status, deleted_at, meet_at"),
         Index(name = "idx_meetup_host", columnList = "host_member_id, deleted_at"),
+        Index(
+            name = "idx_meetup_reminder_pending",
+            columnList = "status, deleted_at, meet_at, reminder_sent_at",
+        ),
     ],
 )
 class MeetupEntity(
@@ -60,6 +64,8 @@ class MeetupEntity(
     val canceledAt: LocalDateTime? = null,
     @Column(name = "first_join_notified_at", nullable = true)
     val firstJoinNotifiedAt: LocalDateTime? = null,
+    @Column(name = "reminder_sent_at", nullable = true)
+    val reminderSentAt: LocalDateTime? = null,
     // Optimistic lock. 참여/취소/수정 레이스로 이미 커밋된 CANCELED 가 덮이지 않도록 보호한다.
     // Hibernate 가 UPDATE 때 version 을 증가시켜야 하므로 var 로 선언한다(다른 필드는 매퍼로만 재구성).
     @Version

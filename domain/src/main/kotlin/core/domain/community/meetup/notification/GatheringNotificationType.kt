@@ -22,6 +22,9 @@ enum class GatheringNotificationType : InboxNotificationType {
 
     /** 참여자가 참여를 취소함. 개설자에게 현재 인원 안내. */
     GATHERING_PARTICIPANT_CANCELED,
+
+    /** 모임 시작 1시간 전 리마인더. 현재 참여자 전원(개설자 포함). */
+    GATHERING_UPCOMING_REMINDER,
     ;
 
     override val area: InboxNotificationArea = InboxNotificationArea.GATHERING
