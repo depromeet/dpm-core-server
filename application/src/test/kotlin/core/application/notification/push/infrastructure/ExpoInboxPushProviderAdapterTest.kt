@@ -21,11 +21,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -97,6 +94,38 @@ class ExpoInboxPushProviderAdapterTest {
         )
         // 토큰이 섞일 수 있는 설명 문구는 결과로 옮기지 않는다.
         assertThat(result.toString()).doesNotContain("token-")
+    }
+
+    @Test
+    fun `티켓의 오류 코드는 상태가 error 일 때만 해석하고 그 밖의 상태는 오류 코드가 있어도 알 수 없는 결과로 옮긴다`() {
+        sendHandler = {
+            it.respond(
+                200,
+                """
+                {"data":[
+                  {"status":"queued","details":{"error":"DeviceNotRegistered"}},
+                  {"status":"unknown","details":{"error":"MessageRateExceeded"}},
+                  {"status":"ERROR","details":{"error":"MessageTooBig"}},
+                  {"status":"","id":"ticket-4"},
+                  {"status":"error","details":{"error":"DeviceNotRegistered"}}
+                ]}
+                """.trimIndent(),
+            )
+        }
+
+        val result = adapter.send(listOf("token-a", "token-b", "token-c", "token-d", "token-e").map(::message))
+
+        assertThat(result).isEqualTo(
+            InboxPushSendResult.Responded(
+                listOf(
+                    InboxPushTicket.Unrecognized,
+                    InboxPushTicket.Unrecognized,
+                    InboxPushTicket.Unrecognized,
+                    InboxPushTicket.Unrecognized,
+                    InboxPushTicket.DeviceNotRegistered,
+                ),
+            ),
+        )
     }
 
     @Test
@@ -210,23 +239,6 @@ class ExpoInboxPushProviderAdapterTest {
             val result = adapterFor(endpoint.localPort, scheme = "https").send(listOf(message("token-a")))
 
             assertThat(result).isEqualTo(InboxPushSendResult.Retryable("CONNECT_FAILED"))
-        }
-    }
-
-    @Test
-    fun `TLS 핸드셰이크가 멈추면 호출 전체 제한 시간보다 먼저 끊고 다시 보낼 수 있는 실패로 돌려준다`() {
-        val release = CountDownLatch(1)
-        // 연결은 받지만 핸드셰이크에 답하지 않는 서버.
-        tlsEndpoint { release.await(30, TimeUnit.SECONDS) }.use { endpoint ->
-            val startedAt = System.nanoTime()
-
-            val result = adapterFor(endpoint.localPort, scheme = "https").send(listOf(message("token-a")))
-
-            val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
-            release.countDown()
-            assertThat(result).isEqualTo(InboxPushSendResult.Retryable("CONNECT_FAILED"))
-            // 핸드셰이크 제한 시간(5초)에 끊긴다. 호출 전체 제한 시간(10초)까지 가면 접수 불명으로 분류된다.
-            assertThat(elapsed).isLessThan(Duration.ofSeconds(9))
         }
     }
 

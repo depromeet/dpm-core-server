@@ -99,8 +99,11 @@ class FakeInboxPushDeliveryPersistencePort(
     /** 결과 기록 트랜잭션이 실패하는 상황을 흉내 낸다. 남은 횟수만큼 [holdsClaim] 이 예외를 던진다. */
     @Volatile var recordFailures = 0
 
-    /** [holdsClaim] 이 불릴 때마다 먼저 실행한다. 묶음 사이에 벌어지는 일을 끼워 넣을 때 쓴다. */
+    /** [holdsClaim] 이 불릴 때마다 먼저 실행한다. 결과를 기록하기 직전에 벌어지는 일을 끼워 넣을 때 쓴다. */
     @Volatile var beforeHoldsClaim: (() -> Unit)? = null
+
+    /** [renewClaim] 이 불릴 때마다 먼저 실행한다. 묶음 사이에 벌어지는 일을 끼워 넣을 때 쓴다. */
+    @Volatile var beforeRenewClaim: (() -> Unit)? = null
 
     /** 이 작업은 선점할 때 예외를 던진다. */
     val brokenIds = mutableSetOf<InboxPushDeliveryId>()
@@ -205,6 +208,19 @@ class FakeInboxPushDeliveryPersistencePort(
             error("결과 기록 실패를 흉내 냅니다")
         }
         return claimed(id, claimToken) != null
+    }
+
+    @Synchronized
+    override fun renewClaim(
+        id: InboxPushDeliveryId,
+        claimToken: String,
+        now: Instant,
+        claimedUntil: Instant,
+    ): Boolean {
+        beforeRenewClaim?.invoke()
+        val row = claimed(id, claimToken) ?: return false
+        deliveries[id.value] = row.copy(nextAttemptAt = claimedUntil)
+        return true
     }
 
     @Synchronized
@@ -476,6 +492,16 @@ class FakeNotificationTokenPort : NotificationPersistencePort {
     }
 
     @Synchronized
+    override fun deleteByIdAndMemberId(
+        id: NotificationTokenId,
+        memberId: MemberId,
+    ): Int {
+        val row = rows[id.value]?.takeIf { it.memberId == memberId } ?: return 0
+        rows.remove(row.id!!.value)
+        return 1
+    }
+
+    @Synchronized
     override fun deleteByMemberId(memberId: MemberId) {
         rows.values.removeIf { it.memberId == memberId }
     }
@@ -557,12 +583,19 @@ class FakeInboxPushSendGuard(
     /** null 이 아니면 재검사가 이 예외로 끝난다. 원본 조회가 실패하는 상황이다. */
     @Volatile var failure: RuntimeException? = null
 
+    /**
+     * 재검사가 불릴 때마다 먼저 실행한다. 재검사는 준비 트랜잭션 안에서 작업을 읽은 뒤, 토큰을 조회하기 전에 불리므로
+     * 그사이에 벌어지는 일을 끼워 넣을 때 쓴다.
+     */
+    @Volatile var beforeCheck: (() -> Unit)? = null
+
     @Synchronized
     override fun canSend(
         recipientId: MemberId,
         type: String,
         target: InboxNotificationTarget,
     ): Boolean {
+        beforeCheck?.invoke()
         calls += recipientId to target
         failure?.let { throw it }
         return sendable

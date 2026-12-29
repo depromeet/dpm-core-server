@@ -23,9 +23,11 @@ import core.domain.notification.push.vo.InboxPushTicket
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.springframework.transaction.TransactionDefinition
 import java.time.Duration
 import java.time.Instant
 
@@ -573,14 +575,11 @@ class InboxPushDeliveryProcessorTest {
         val all = registerOverOneBatch()
         val id = delivery()
         var takeover: InboxPushProcessResult? = null
-        var claimChecks = 0
-        deliveries.beforeHoldsClaim = {
-            // 첫 확인은 첫 묶음의 결과 기록이고, 둘째 확인이 다음 묶음의 준비다. 그 직전에 선점이 만료돼 넘어간다.
-            if (++claimChecks == 2) {
-                deliveries.beforeHoldsClaim = null
-                clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
-                takeover = processor.process(id)
-            }
+        // 첫 묶음의 결과를 기록한 뒤 다음 묶음을 준비하기 직전에 선점이 만료돼 넘어간다.
+        deliveries.beforeRenewClaim = {
+            deliveries.beforeRenewClaim = null
+            clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE)
+            takeover = processor.process(id)
         }
 
         val result = processor.process(id)
@@ -789,6 +788,179 @@ class InboxPushDeliveryProcessorTest {
 
         assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.TOKEN_INVALID)
         assertThat(tokens.tokensOf(member)).containsExactly("token-a")
+    }
+
+    @Test
+    fun `준비 트랜잭션은 그 시점에 커밋된 내용을 읽도록 READ COMMITTED 로 열고 기록 트랜잭션은 기본 격리 수준으로 연다`() {
+        registerOverOneBatch()
+        val id = delivery()
+
+        processor.process(id)
+
+        val definitions = ArgumentCaptor.forClass(TransactionDefinition::class.java)
+        verify(transactions, times(4)).getTransaction(definitions.capture())
+        // 첫 묶음 선점·준비, 첫 묶음 기록, 둘째 묶음 준비, 둘째 묶음 기록·마무리 순이다.
+        assertThat(definitions.allValues.map { it.isolationLevel }).containsExactly(
+            TransactionDefinition.ISOLATION_READ_COMMITTED,
+            TransactionDefinition.ISOLATION_DEFAULT,
+            TransactionDefinition.ISOLATION_READ_COMMITTED,
+            TransactionDefinition.ISOLATION_DEFAULT,
+        )
+    }
+
+    @Test
+    fun `첫 묶음을 보내는 동안 선점 기한이 지났어도 아무도 이어받지 않았으면 기한을 다시 잡고 둘째 묶음을 보낸다`() {
+        val all = registerOverOneBatch()
+        val id = delivery()
+        val resumedAt = now.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
+        var leaseAtSecondRequest: Instant? = null
+        var takeoverDuringSecondRequest: InboxPushProcessResult? = null
+        provider.duringSend = {
+            if (provider.sendRequests.size == 1) {
+                clock.now = resumedAt
+            } else {
+                provider.duringSend = null
+                leaseAtSecondRequest = deliveries.delivery(id).nextAttemptAt
+                // 기한을 다시 잡았으므로 둘째 묶음을 보내는 동안 다른 실행자가 이어받지 못한다.
+                takeoverDuringSecondRequest = processor.process(id)
+            }
+        }
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(leaseAtSecondRequest).isEqualTo(resumedAt.plus(InboxPushPolicy.CLAIM_LEASE))
+        assertThat(takeoverDuringSecondRequest).isEqualTo(InboxPushProcessResult.NOT_CLAIMED)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE, 1)
+        assertThat(provider.sentTokens).containsExactlyInAnyOrderElementsOf(all)
+        assertThat(deliveries.devices().map { it.status }).containsOnly(InboxPushDeviceStatus.TICKETED)
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+    }
+
+    @Test
+    fun `뒤 묶음 준비가 되풀이해 실패해도 한 기기에 요청하는 횟수는 상한을 넘지 않고 상한에 이른 기기는 그만둔다`() {
+        val all = registerOverOneBatch()
+        // 요청마다 모든 기기가 속도 제한으로 거절돼 재시도 대기로 남는다.
+        all.forEach { provider.tickets[it] = InboxPushTicket.Throttled("MessageRateExceeded") }
+        val guard = FakeInboxPushSendGuard(InboxNotificationArea.COFFEE_CHAT)
+        val guarded = processor(listOf(guard))
+        val id = delivery()
+        // 첫 묶음을 보낸 뒤 둘째 묶음을 준비할 때마다 재검사가 예외로 끝난다. 선점을 풀 때는 작업의 시도 횟수를 따지지 않는다.
+        provider.duringSend = { guard.failure = IllegalStateException("원본 조회 실패를 흉내 냅니다") }
+        repeat(InboxPushPolicy.MAX_ATTEMPTS) {
+            guard.failure = null
+            assertThat(guarded.process(id)).isEqualTo(InboxPushProcessResult.PREPARE_FAILED)
+            clock.now = deliveries.delivery(id).nextAttemptAt
+        }
+        assertThat(provider.sendRequests.map { it.size })
+            .containsOnly(InboxPushPolicy.SEND_BATCH_SIZE)
+            .hasSize(InboxPushPolicy.MAX_ATTEMPTS)
+        assertThat(deliveries.delivery(id).attemptCount).isEqualTo(InboxPushPolicy.MAX_ATTEMPTS)
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.PENDING)
+
+        guard.failure = null
+        guarded.process(id)
+
+        // 상한까지 요청한 첫 묶음의 기기에는 더 보내지 않고, 아직 요청하지 않은 한 대에만 보낸다.
+        assertThat(provider.sendRequests.last()).hasSize(1)
+        val requestsPerToken = provider.sentTokens.groupingBy { it }.eachCount()
+        assertThat(requestsPerToken.values.max()).isEqualTo(InboxPushPolicy.MAX_ATTEMPTS)
+        assertThat(requestsPerToken.keys).containsExactlyInAnyOrderElementsOf(all)
+        val exhausted = deliveries.devices().filter { it.attemptCount == InboxPushPolicy.MAX_ATTEMPTS }
+        assertThat(exhausted).hasSize(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(deliveries.devices()).allSatisfy { device ->
+            assertThat(device.status).isEqualTo(InboxPushDeviceStatus.GAVE_UP)
+            assertThat(device.errorCode).isEqualTo("RETRY_EXHAUSTED")
+            assertThat(device.attemptCount).isLessThanOrEqualTo(InboxPushPolicy.MAX_ATTEMPTS)
+        }
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+    }
+
+    @Test
+    fun `상한까지 요청한 기기만 그만두고 같은 작업의 다른 기기에는 계속 보낸다`() {
+        val all = registerOverOneBatch()
+        val firstBatch = all.sortedBy { InboxPushDeviceToken.hash(it) }.take(InboxPushPolicy.SEND_BATCH_SIZE)
+        val last = (all - firstBatch.toSet()).single()
+        firstBatch.forEach { provider.tickets[it] = InboxPushTicket.Throttled("MessageRateExceeded") }
+        val guard = FakeInboxPushSendGuard(InboxNotificationArea.COFFEE_CHAT)
+        val guarded = processor(listOf(guard))
+        val id = delivery()
+        provider.duringSend = { guard.failure = IllegalStateException("원본 조회 실패를 흉내 냅니다") }
+        repeat(InboxPushPolicy.MAX_ATTEMPTS) {
+            guard.failure = null
+            guarded.process(id)
+            clock.now = deliveries.delivery(id).nextAttemptAt
+        }
+
+        guard.failure = null
+        val result = guarded.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.last().map { it.token }).containsExactly(last)
+        assertThat(device(last).status).isEqualTo(InboxPushDeviceStatus.TICKETED)
+        assertThat(firstBatch.map { device(it).status }).containsOnly(InboxPushDeviceStatus.GAVE_UP)
+        assertThat(firstBatch.map { device(it).errorCode }).containsOnly("RETRY_EXHAUSTED")
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+    }
+
+    @Test
+    fun `공급자가 알 수 없는 상태로 답한 기기는 접수 불명으로 남기고 다시 보내지도 토큰을 지우지도 않는다`() {
+        tokens.register(member, "token-a")
+        tokens.register(member, "token-b")
+        provider.tickets["token-a"] = InboxPushTicket.Unrecognized
+        val id = delivery()
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.UNCERTAIN)
+        assertThat(device("token-a").errorCode).isEqualTo("TICKET_STATUS_UNKNOWN")
+        assertThat(device("token-a").ticketId).isNull()
+        assertThat(device("token-b").status).isEqualTo(InboxPushDeviceStatus.TICKETED)
+        assertThat(tokens.tokensOf(member)).containsExactlyInAnyOrder("token-a", "token-b")
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+
+        clock.now = now.plus(Duration.ofHours(1)).minusSeconds(1)
+        assertThat(processor.process(id)).isEqualTo(InboxPushProcessResult.NOT_CLAIMED)
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `한 응답에서 같은 티켓 ID 가 여러 기기에 붙어 오면 그 기기들은 접수로 남기지 않고 접수 불명으로 둔다`() {
+        listOf("token-a", "token-b", "token-c").forEach { tokens.register(member, it) }
+        provider.tickets["token-a"] = InboxPushTicket.Accepted("ticket-same")
+        provider.tickets["token-b"] = InboxPushTicket.Accepted("ticket-same")
+        val id = delivery()
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        listOf("token-a", "token-b").forEach { token ->
+            assertThat(device(token).status).isEqualTo(InboxPushDeviceStatus.UNCERTAIN)
+            assertThat(device(token).errorCode).isEqualTo("TICKET_ID_DUPLICATED")
+            assertThat(device(token).ticketId).isNull()
+            assertThat(device(token).receiptCheckAfter).isNull()
+        }
+        // ID 가 겹치지 않은 기기는 평소대로 접수로 남긴다.
+        assertThat(device("token-c").status).isEqualTo(InboxPushDeviceStatus.TICKETED)
+        assertThat(device("token-c").ticketId).isEqualTo("ticket-token-c")
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `무효 응답이 온 기기는 요청할 때의 등록 행만 지우고 같은 회원의 다른 기기와 다른 회원의 등록은 남긴다`() {
+        tokens.register(member, "token-a")
+        val kept = tokens.register(member, "token-b")
+        val others = tokens.register(MemberId(2), "token-c")
+        provider.tickets["token-a"] = InboxPushTicket.DeviceNotRegistered
+        val id = delivery()
+
+        processor.process(id)
+
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.TOKEN_INVALID)
+        assertThat(tokens.findByMemberIdIn(listOf(member, MemberId(2))).map { it.id!!.value })
+            .containsExactlyInAnyOrder(kept, others)
     }
 
     @Test
