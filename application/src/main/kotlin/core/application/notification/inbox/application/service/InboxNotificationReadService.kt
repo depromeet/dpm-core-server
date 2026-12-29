@@ -26,6 +26,7 @@ class InboxNotificationReadService(
         memberId: MemberId,
         notificationId: InboxNotificationId,
     ) {
+        // 읽은 시각은 저장 정밀도(마이크로초)에 맞춘다. 보관 기준은 목록·미읽음과 같은 계산을 쓴다.
         val now = clock.instant().truncatedTo(ChronoUnit.MICROS)
         val visibleFrom = InboxNotification.visibleFrom(now)
         if (inboxNotificationPersistencePort.markAsRead(notificationId, memberId, visibleFrom, now)) return

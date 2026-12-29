@@ -1,5 +1,6 @@
 package core.application.notification.inbox.application.service
 
+import core.application.notification.application.exception.InboxNotificationNotFoundException
 import core.application.notification.application.exception.InvalidInboxNotificationQueryException
 import core.application.notification.inbox.presentation.request.InboxNotificationFilter
 import core.application.notification.inbox.presentation.response.InboxNotificationResponse
@@ -149,6 +150,35 @@ class InboxNotificationQueryServiceTest {
         assertThat(list(service = service).notifications).isEmpty()
         assertThat(service.getUnreadStatus(me).hasUnread).isFalse()
         assertThat(service.getUnreadStatus(me).areas.map { it.hasUnread }).containsOnly(false)
+    }
+
+    @Test
+    fun `보관 경계에서 마이크로초보다 작은 차이는 목록과 미읽음과 읽음 처리가 똑같이 버린다`() {
+        val occurredAt = Instant.parse("2026-11-29T03:00:00.000001Z")
+        val boundary = occurredAt.plus(InboxNotification.RETENTION)
+        val service = service()
+        val reads = InboxNotificationReadService(port, clock)
+
+        // 경계에서 500ns, 800ns 지난 시각은 세 경로 모두 경계 시각으로 본다.
+        listOf(500L, 800L).forEach { nanos ->
+            port.clear()
+            record(me, "boundary", occurredAt = occurredAt)
+            clock.now = boundary.plusNanos(nanos)
+
+            assertThat(list(service = service).notifications).`as`("list +${nanos}ns").hasSize(1)
+            assertThat(service.getUnreadStatus(me).hasUnread).`as`("unread +${nanos}ns").isTrue()
+            reads.markAsRead(me, port.all().single().id)
+            assertThat(port.all().single().readAt).`as`("read +${nanos}ns").isEqualTo(boundary)
+        }
+
+        // 1마이크로초가 지나면 세 경로 모두 보관 기간 밖으로 본다.
+        port.clear()
+        record(me, "boundary", occurredAt = occurredAt)
+        clock.now = boundary.plusNanos(1_000)
+        assertThat(list(service = service).notifications).isEmpty()
+        assertThat(service.getUnreadStatus(me).hasUnread).isFalse()
+        assertThatThrownBy { reads.markAsRead(me, port.all().single().id) }
+            .isInstanceOf(InboxNotificationNotFoundException::class.java)
     }
 
     @Test
