@@ -26,8 +26,11 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.autoconfigure.domain.EntityScan
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * 배너 MySQL 통합 테스트 전용 최소 컨텍스트. core.application 밖 패키지라 전체 컴포넌트 스캔을 타지 않는다.
@@ -61,9 +64,33 @@ class CoffeeChatBannerMySqlIntegrationTestApplication {
     @Bean
     fun clock(): MutableClock = MutableClock(Instant.parse("2026-12-29T04:00:00Z"))
 
+    /** 서비스에는 이 시계가 주입된다. 시각은 [clock] 에서 읽는다. */
+    @Bean
+    @Primary
+    fun probedClock(clock: MutableClock): ProbedClock = ProbedClock(clock)
+
     @Bean
     fun imageStoragePort(): FakeImageStoragePort = FakeImageStoragePort()
 
     @Bean
     fun imageStorageProperties(): ImageStorageProperties = ImageStorageProperties()
+}
+
+/**
+ * 서비스가 시각을 읽는 순간에 테스트가 끼어들 수 있게 한 시계.
+ * 배너 등록·수정은 트랜잭션 안에서 시각을 읽으므로, 그때의 연결 상태를 확인하는 데 쓴다.
+ */
+class ProbedClock(
+    private val delegate: Clock,
+) : Clock() {
+    @Volatile var onInstant: (() -> Unit)? = null
+
+    override fun getZone(): ZoneId = delegate.zone
+
+    override fun withZone(zone: ZoneId): Clock = delegate.withZone(zone)
+
+    override fun instant(): Instant {
+        onInstant?.invoke()
+        return delegate.instant()
+    }
 }

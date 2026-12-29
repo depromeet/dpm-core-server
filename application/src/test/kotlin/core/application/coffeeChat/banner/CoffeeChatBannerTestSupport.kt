@@ -45,6 +45,9 @@ class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
     /** 노출 조회에 쓰인 시각과 읽은 후보 수 상한. 조회 시각의 정밀도와 후보 상한을 확인할 때 본다. */
     val visibleQueries = mutableListOf<Pair<Instant, Int>>()
 
+    /** 배너를 ID 로 읽을 때마다 불린다. 다른 대역 호출과의 순서를 확인할 때 쓴다. */
+    var onFindById: () -> Unit = {}
+
     @Synchronized
     override fun save(banner: CoffeeChatBanner): CoffeeChatBanner {
         val id = banner.id?.value ?: sequence.incrementAndGet()
@@ -54,8 +57,10 @@ class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
     }
 
     @Synchronized
-    override fun findById(bannerId: CoffeeChatBannerId): CoffeeChatBanner? =
-        rows[bannerId.value]?.let { copy(it, it.id) }
+    override fun findById(bannerId: CoffeeChatBannerId): CoffeeChatBanner? {
+        onFindById()
+        return rows[bannerId.value]?.let { copy(it, it.id) }
+    }
 
     @Synchronized
     override fun findAllByCohortId(cohortId: CohortId): List<CoffeeChatBanner> =

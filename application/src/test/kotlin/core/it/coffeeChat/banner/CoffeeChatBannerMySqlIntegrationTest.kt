@@ -36,16 +36,18 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 실제 MySQL 에서 노출 기간 경계(DATETIME(6) 마이크로초), 정렬·개수 제한, 기수 필터, 수정 시 보존되는 컬럼을 검증한다.
@@ -63,6 +65,8 @@ class CoffeeChatBannerMySqlIntegrationTest {
     @Autowired lateinit var jdbc: JdbcTemplate
 
     @Autowired lateinit var clock: MutableClock
+
+    @Autowired lateinit var probedClock: ProbedClock
 
     @Autowired lateinit var banners: CoffeeChatBannerPersistencePort
 
@@ -83,6 +87,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
     @BeforeEach
     fun fixture() {
         clock.now = now
+        probedClock.onInstant = null
         storage.calls.clear()
         // DDL 은 암묵적으로 커밋되므로 트랜잭션 밖인 여기서 실행한다
         DeploymentSqlSchema.recreate(jdbc, "2612291300_coffee_chat_banners.sql", listOf("coffee_chat_banners"))
@@ -431,17 +436,87 @@ class CoffeeChatBannerMySqlIntegrationTest {
             .containsExactly("18:18기 운영진 등록")
     }
 
+    @Test
+    fun `기수 전환이 먼저 커밋되면 기다리던 배너 수정은 새 활성 기수 기준으로 거절되고 배너는 바뀌지 않는다`() {
+        val banner = CoffeeChatBannerId(insertBanner(19, displayOrder = 0))
+        jdbc.update("update member_cohort_activities set status = 'ACTIVE' where member_id = ? and cohort_id = 18", PREVIOUS_ORGANIZER.value)
+        val before = bannerRow(banner)
+
+        // 전환 전(19기 활성)이라면 19기 운영진의 수정은 받아들여졌을 요청이다
+        val (formerOrganizer, newOrganizer) =
+            holdThenRelease(
+                holder = { cohortCommandService.activateCohort(CohortId(18)) },
+                waiters =
+                    listOf(
+                        { commandService.update(ORGANIZER, banner, command(text = "19기 운영진 변경")) },
+                        {
+                            commandService.update(
+                                PREVIOUS_ORGANIZER,
+                                banner,
+                                command(text = "18기 운영진 변경", imageId = PREVIOUS_ORGANIZER_IMAGE),
+                            )
+                        },
+                    ),
+            )
+
+        // 잠금을 얻은 뒤의 활성 기수(18기)에서는 운영진이 아니므로 403 이다
+        assertThat(formerOrganizer.exceptionOrNull()).isInstanceOfSatisfying(BusinessException::class.java) {
+            assertThat(it.getCode()).isEqualTo(GlobalExceptionCode.ACCESS_DENIED)
+            assertThat(it.getCode().getCode()).isEqualTo("GLOBAL-403-01")
+        }
+        // 새 활성 기수의 운영진에게 19기 배너는 없는 배너다: 404
+        assertThat(newOrganizer.exceptionOrNull()).isInstanceOfSatisfying(CoffeeChatBannerNotFoundException::class.java) {
+            assertThat(it.getCode().getCode()).isEqualTo("COFFEE_CHAT_BANNER-404-01")
+        }
+        assertThat(bannerRow(banner)).isEqualTo(before)
+    }
+
+    @Test
+    fun `배너 등록과 수정은 READ_COMMITTED 트랜잭션 안에서 실행된다`() {
+        val existing = CoffeeChatBannerId(insertBanner(19, displayOrder = 0))
+        // 연결의 기본 격리 수준은 REPEATABLE READ 다. 서비스가 수준을 지정하지 않으면 트랜잭션 안에서도 이 값이 보인다.
+        assertThat(isolationLevel()).isEqualTo("REPEATABLE-READ")
+
+        val onCreate = connectionStateInService { commandService.create(ORGANIZER, command(text = "등록")) }
+        val onUpdate = connectionStateInService { commandService.update(ORGANIZER, existing, command(text = "변경")) }
+
+        assertThat(onCreate).isNotEmpty().containsOnly("트랜잭션 안 READ-COMMITTED")
+        assertThat(onUpdate).isNotEmpty().containsOnly("트랜잭션 안 READ-COMMITTED")
+        // 트랜잭션이 끝난 연결은 기본 수준으로 돌아간다
+        assertThat(isolationLevel()).isEqualTo("REPEATABLE-READ")
+    }
+
+    /** [action] 을 실행하는 동안 서비스가 시각을 읽는 시점마다, 그 스레드의 트랜잭션 여부와 연결의 격리 수준을 모은다. */
+    private fun connectionStateInService(action: () -> Unit): List<String> {
+        val observed = mutableListOf<String>()
+        probedClock.onInstant = {
+            val transaction = if (TransactionSynchronizationManager.isActualTransactionActive()) "트랜잭션 안" else "트랜잭션 밖"
+            observed += "$transaction ${isolationLevel()}"
+        }
+        try {
+            action()
+        } finally {
+            probedClock.onInstant = null
+        }
+        return observed
+    }
+
+    /** 지금 스레드가 쓰는 연결의 격리 수준. 트랜잭션 안에서는 그 트랜잭션의 연결에서 읽는다. */
+    private fun isolationLevel(): String = jdbc.queryForObject("select @@transaction_isolation", String::class.java)!!
+
+    private fun bannerRow(bannerId: CoffeeChatBannerId): Map<String, Any?> = jdbc.queryForMap("select * from coffee_chat_banners where coffee_chat_banner_id = ?", bannerId.value)
+
     /**
      * [holder] 를 트랜잭션 안에서 실행해 기수 잠금을 잡은 채로 두고, [waiters] 가 모두 그 잠금을 기다리는 것을 확인한 뒤
-     * holder 를 커밋한다. waiters 의 결과를 준 순서대로 돌려준다.
+     * holder 를 커밋한다. waiters 의 결과를 준 순서대로 돌려준다. holder 가 잠금을 잡기 전에 실패하면 그 예외로 바로 실패한다.
      */
     private fun <T> holdThenRelease(
         holder: () -> Unit,
         waiters: List<() -> T>,
     ): List<Result<T>> {
-        val held = CountDownLatch(1)
+        // holder 가 잠금을 잡은 연결의 ID. 잡기 전에 실패하면 그 예외가 담긴다.
+        val holderConnectionId = CompletableFuture<Long>()
         val release = CountDownLatch(1)
-        val connectionId = AtomicLong()
         val pool = Executors.newFixedThreadPool(waiters.size + 1)
         val transaction =
             TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
@@ -452,20 +527,25 @@ class CoffeeChatBannerMySqlIntegrationTest {
                         try {
                             transaction.executeWithoutResult {
                                 holder()
-                                connectionId.set(jdbc.queryForObject("select connection_id()", Long::class.java)!!)
-                                held.countDown()
-                                check(release.await(20, TimeUnit.SECONDS))
+                                holderConnectionId.complete(jdbc.queryForObject("select connection_id()", Long::class.java)!!)
+                                check(release.await(20, TimeUnit.SECONDS)) { "잠금을 풀라는 신호를 받지 못했습니다" }
                             }
-                        } finally {
-                            held.countDown()
+                        } catch (e: Throwable) {
+                            // 이미 연결 ID 를 넘긴 뒤라면 아무 효과가 없고, 이 예외는 아래 holding.get 에서 드러난다
+                            holderConnectionId.completeExceptionally(e)
+                            throw e
                         }
                     },
                 )
-            check(held.await(20, TimeUnit.SECONDS))
-            // holder 가 잠금을 잡기 전에 실패했다면 여기서 원인을 드러낸다
-            if (holding.isDone) holding.get()
+            // 연결 ID 를 받은 경우에만 waiters 를 시작한다
+            val connectionId =
+                try {
+                    holderConnectionId.get(20, TimeUnit.SECONDS)
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
+                }
             val waiting = waiters.map { waiter -> pool.submit(Callable { runCatching { waiter() } }) }
-            awaitLockWaiters(connectionId.get(), waiters.size)
+            awaitLockWaiters(connectionId, waiters.size)
             // 잠금이 풀리기 전에는 어느 쪽도 끝나지 않는다
             assertThat(waiting.none { it.isDone }).isTrue()
             release.countDown()

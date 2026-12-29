@@ -16,6 +16,7 @@ import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.inOrder
 import java.time.Duration
 import java.time.Instant
@@ -267,14 +268,25 @@ class CoffeeChatBannerCommandServiceTest {
     fun `등록과 수정은 권한과 배너를 읽기 전에 기수 잠금부터 잡는다`() {
         val banner = fixture.saveBanner(cohortId, imageId)
         val order = inOrder(fixture.members.memberActivities, fixture.members.memberRoles)
+        // 배너 저장소는 Mockito 대역이 아니라서 잠금과 배너 조회의 순서는 따로 기록해 비교한다
+        val calls = mutableListOf<String>()
+        doAnswer {
+            calls += "기수 잠금"
+            null
+        }.`when`(fixture.members.memberActivities).lockCohorts()
+        fixture.banners.onFindById = { calls += "배너 조회" }
 
         fixture.commandService.create(organizer, fixture.command(imageId))
         order.verify(fixture.members.memberActivities).lockCohorts()
         order.verify(fixture.members.memberRoles).findActiveRoleAssignmentsByMemberId(organizer.value)
+        assertThat(calls).containsExactly("기수 잠금")
 
+        calls.clear()
         fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, text = "변경"))
         order.verify(fixture.members.memberActivities).lockCohorts()
         order.verify(fixture.members.memberRoles).findActiveRoleAssignmentsByMemberId(organizer.value)
+        // 수정할 배너도 잠근 뒤에 읽는다
+        assertThat(calls).containsExactly("기수 잠금", "배너 조회")
     }
 
     @Test
