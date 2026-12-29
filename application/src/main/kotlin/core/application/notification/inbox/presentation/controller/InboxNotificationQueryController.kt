@@ -1,7 +1,7 @@
 package core.application.notification.inbox.presentation.controller
 
 import core.application.common.exception.CustomResponse
-import core.application.common.exception.GlobalExceptionCode
+import core.application.notification.application.exception.NotificationExceptionCode
 import core.application.notification.inbox.application.service.InboxNotificationQueryService
 import core.application.notification.inbox.presentation.request.InboxNotificationFilter
 import core.application.notification.inbox.presentation.response.InboxNotificationUnreadResponse
@@ -49,9 +49,11 @@ class InboxNotificationQueryController(
     ): CustomResponse<InboxNotificationUnreadResponse> =
         CustomResponse.ok(inboxNotificationQueryService.getUnreadStatus(memberId))
 
+    // 파라미터 누락·타입 오류도 size 범위, cursor 오류와 같은 코드로 응답해 클라이언트가 한 가지로 처리하게 한다.
     @ExceptionHandler(MethodArgumentTypeMismatchException::class, MissingServletRequestParameterException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    fun handleInvalidParameter(): CustomResponse<Void> = CustomResponse.error(GlobalExceptionCode.INVALID_INPUT)
+    fun handleInvalidParameter(): CustomResponse<Void> =
+        CustomResponse.error(NotificationExceptionCode.INVALID_INBOX_NOTIFICATION_QUERY)
 
     companion object {
         private const val DEFAULT_PAGE_SIZE = "20"

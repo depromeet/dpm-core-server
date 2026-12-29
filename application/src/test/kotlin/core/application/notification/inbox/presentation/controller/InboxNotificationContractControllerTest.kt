@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
+import core.application.common.exception.CustomResponseStatusAspect
 import core.application.common.exception.GlobalExceptionHandler
 import core.application.notification.inbox.application.service.InboxNotificationQueryService
 import core.application.notification.inbox.application.service.InboxNotificationReadService
@@ -30,6 +31,7 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.EnableAspectJAutoProxy
 import org.springframework.context.annotation.Import
 import org.springframework.core.annotation.AnnotatedElementUtils
 import org.springframework.http.converter.HttpMessageConverter
@@ -175,25 +177,20 @@ class InboxNotificationContractControllerTest {
     }
 
     @Test
-    fun `잘못된 조회 조건은 400 으로 거절한다`() {
+    fun `잘못된 조회 조건은 누락·타입·범위·커서를 가리지 않고 같은 코드의 400 으로 거절한다`() {
         listOf(
             get("/v1/notifications/inbox"),
             get("/v1/notifications/inbox").param("area", "UNKNOWN"),
             get("/v1/notifications/inbox").param("area", "coffee_chat"),
             get("/v1/notifications/inbox").param("area", "COFFEE_CHAT").param("filter", "UNKNOWN"),
             get("/v1/notifications/inbox").param("area", "COFFEE_CHAT").param("size", "many"),
-        ).forEach { request ->
-            mvc.perform(authenticated(request))
-                .andExpect(status().isBadRequest)
-                .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
-        }
-        listOf(
             get("/v1/notifications/inbox").param("area", "COFFEE_CHAT").param("size", "0"),
             get("/v1/notifications/inbox").param("area", "COFFEE_CHAT").param("size", "51"),
             get("/v1/notifications/inbox").param("area", "COFFEE_CHAT").param("cursor", "not-a-cursor"),
         ).forEach { request ->
             mvc.perform(authenticated(request))
                 .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.status").value("BAD_REQUEST"))
                 .andExpect(jsonPath("$.code").value("NOTIFICATION-400-02"))
         }
     }
@@ -219,8 +216,11 @@ class InboxNotificationContractControllerTest {
     fun `본인 알림 읽음 처리는 여러 번 요청해도 성공하고 목록과 미읽음에 반영된다`() {
         record(recipient = 1, dedupKey = "k1")
 
+        // 운영과 같이 응답 상태를 CustomResponse 의 상태로 맞추는 Aspect 를 거쳐 HTTP 204 가 된다.
+        // 204 응답에서 본문이 실제로 비는지는 InboxNotificationReadHttpResponseTest 가 내장 서버로 확인한다.
         repeat(2) {
             mvc.perform(authenticated(patch("/v1/notifications/inbox/1/read")))
+                .andExpect(status().isNoContent)
                 .andExpect(jsonPath("$.code").value("GLOBAL-204-01"))
                 .andExpect(jsonPath("$.data").doesNotExist())
         }
@@ -271,6 +271,8 @@ class InboxNotificationContractControllerTest {
         val read = paths["/v1/notifications/inbox/{notificationId}/read"]["patch"]
         assertThat(read["parameters"].map { it["name"].asText() }).containsExactly("notificationId")
         assertThat(read["responses"].fieldNames().asSequence().toList()).contains("204", "400", "401", "404")
+        assertThat(list["responses"].fieldNames().asSequence().toList()).contains("200", "400", "401")
+        assertThat(list["responses"]["400"]["description"].asText()).contains("NOTIFICATION-400-02")
 
         val schemas = document["components"]["schemas"]
         val item = schemas["InboxNotificationResponse"]["properties"]
@@ -346,7 +348,9 @@ class InboxNotificationContractControllerTest {
     @EnableWebMvc
     @EnableWebSecurity
     @EnableMethodSecurity(proxyTargetClass = true)
+    @EnableAspectJAutoProxy(proxyTargetClass = true)
     @Import(
+        CustomResponseStatusAspect::class,
         InboxNotificationQueryController::class,
         InboxNotificationCommandController::class,
         InboxNotificationQueryService::class,

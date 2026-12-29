@@ -29,7 +29,9 @@ interface InboxNotificationQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "400",
-                description = "area 누락, 정의되지 않은 area·filter, size 범위(1~50) 밖, 해석할 수 없는 cursor",
+                description =
+                    "조회 조건 오류 (NOTIFICATION-400-02): area 누락, 정의되지 않은 area·filter, " +
+                        "숫자가 아니거나 범위(1~50) 밖인 size, 해석할 수 없는 cursor",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
