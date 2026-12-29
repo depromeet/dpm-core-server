@@ -13,7 +13,11 @@
 -- 주의: 애플리케이션이 ddl-auto: validate 이므로 이 스크립트를 먼저 적용한 뒤 배포해야 한다.
 --       컬럼 타입·이름은 CoffeeChatRequestEntity 와 정확히 일치한다.
 --       NULL 허용 컬럼과 인덱스 추가라 이 스크립트만 먼저 적용해도 이전 버전 애플리케이션이 그대로 동작한다.
---       롤백은 애플리케이션만 되돌리면 된다. 컬럼을 지우면 확정 일시와 열람·거절 기록이 사라진다.
+--       [되돌리기] 스키마는 그대로 두고 애플리케이션만 이전 버전으로 되돌릴 수 있는 것은 WITHDRAWN 행이 없을 때뿐이다.
+--         이전 버전은 WITHDRAWN 상태를 읽지 못한다. 철회된 신청과 같은 요청 키로 신청을 다시 보내면 그 행을 읽다가 500 이 난다.
+--         되돌리기 전에 아래 쿼리로 확인하고, 1건이라도 있으면 WITHDRAWN 을 읽을 수 있는 버전(이 변경을 포함한 버전)까지만 되돌린다.
+--           SELECT COUNT(*) FROM coffee_chat_requests WHERE status = 'WITHDRAWN';
+--         컬럼을 지우면 확정 일시와 열람·거절 기록이 사라진다.
 --       [상태] status 에 WITHDRAWN(신청자가 응답 전에 거둠)이 추가된다. 컬럼 타입은 그대로이고 주석만 고친다.
 --         WITHDRAWN 은 재신청 제한(7일)을 걸지 않고 보낸 대기 신청 수에서도 빠진다.
 --         거절(REJECTED)의 재신청 제한은 지금처럼 status_changed_at 부터 센다. 수락·거절·철회 모두 이 값을 함께 바꾼다.
@@ -269,9 +273,12 @@ FROM coffee_chat_requests;
 
 -- =============================================================================
 -- ROLLBACK (필요할 때만, 수동) — 애플리케이션을 이전 버전으로 되돌린 뒤에만 실행한다.
--- 애플리케이션 롤백만으로 충분하므로 보통은 실행하지 않는다. 컬럼을 지우면 확정 일시와 열람·거절 기록이 사라진다.
--- 이전 버전은 WITHDRAWN 상태를 모른다. 되돌리기 전에 WITHDRAWN 행이 있는지 확인한다
--- (이전 버전은 같은 요청 키로 다시 보낸 신청이 WITHDRAWN 이면 읽지 못한다).
+-- 먼저 확인한다(읽기 전용):
+--   SELECT COUNT(*) FROM coffee_chat_requests WHERE status = 'WITHDRAWN';
+--   0 이면 애플리케이션만 이전 버전으로 되돌리면 되고, 아래 DDL 은 보통 실행하지 않는다.
+--   1 이상이면 애플리케이션을 WITHDRAWN 을 읽을 수 있는 버전(이 변경을 포함한 버전)까지만 되돌린다.
+--   이전 버전은 WITHDRAWN 상태를 읽지 못해, 철회된 신청과 같은 요청 키로 신청을 다시 보내면 500 이 난다.
+-- 컬럼을 지우면 확정 일시와 열람·거절 기록이 사라진다. CONFIRMED 행의 확정 일시도 함께 사라진다.
 -- =============================================================================
 -- ALTER TABLE coffee_chat_requests DROP CHECK chk_coffee_chat_requests_reject_detail;
 -- ALTER TABLE coffee_chat_requests DROP CHECK chk_coffee_chat_requests_confirmed_start;
