@@ -33,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.DayOfWeek
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -258,43 +259,73 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
 
     @Test
     fun `여러 열기와 삭제 재등록이 뒤섞여도 커밋된 어느 시점에도 불변식이 깨지지 않는다`() {
-        val violationSeen = AtomicBoolean(false)
-        val sampling = AtomicBoolean(true)
-        val sampler =
-            Thread {
-                while (sampling.get()) {
-                    if (fixture.openWithoutAvailableTime() > 0) violationSeen.set(true)
-                }
-            }.apply { start() }
-
-        try {
-            repeat(MIXED_ROUNDS) { round ->
-                val results =
-                    runConcurrently(MIXED_THREADS) { index ->
-                        when (index % 6) {
-                            0 -> commandService.changeOpen(memberId, true)
-                            1 -> commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
-                            2 -> commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
-                            3 -> commandService.changeOpen(memberId, false)
-                            4 -> commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = null)
-                            else -> commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = false)
+        val observations =
+            observeWhile(
+                observe = {
+                    assertThat(fixture.openWithoutAvailableTime())
+                        .describedAs("실행 도중 가능한 시간 없이 열린 설정이 관측됨")
+                        .isZero()
+                },
+            ) {
+                repeat(MIXED_ROUNDS) { round ->
+                    val results =
+                        runConcurrently(MIXED_THREADS) { index ->
+                            when (index % 6) {
+                                0 -> commandService.changeOpen(memberId, true)
+                                1 -> commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+                                2 -> commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+                                3 -> commandService.changeOpen(memberId, false)
+                                4 -> commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = null)
+                                else -> commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = false)
+                            }
                         }
+
+                    results.forEachIndexed { index, result ->
+                        result.exceptionOrNull()?.let { assertCannotOpen(it, "round $round 요청 $index") }
                     }
-
-                results.forEachIndexed { index, result ->
-                    result.exceptionOrNull()?.let { assertCannotOpen(it, "round $round 요청 $index") }
+                    val setting = queryService.getSetting(memberId)
+                    assertThat(setting.isOpen && setting.availableTimes.isEmpty()).describedAs("round $round 최종 상태").isFalse()
+                    assertThat(setting.availableTimes.size).isIn(0, 1, 2)
+                    assertThat(fixture.settingCount(1)).isEqualTo(1)
                 }
-                val setting = queryService.getSetting(memberId)
-                assertThat(setting.isOpen && setting.availableTimes.isEmpty()).describedAs("round $round 최종 상태").isFalse()
-                assertThat(setting.availableTimes.size).isIn(0, 1, 2)
-                assertThat(fixture.settingCount(1)).isEqualTo(1)
             }
-        } finally {
-            sampling.set(false)
-            sampler.join(10_000)
-        }
 
-        assertThat(violationSeen.get()).describedAs("실행 도중 가능한 시간 없이 열린 설정이 관측됨").isFalse()
+        assertThat(observations).describedAs("관측 횟수").isPositive()
+    }
+
+    /** 이 반복 검사는 확률적이다. 결정적 근거는 [CoffeeChatSettingMySqlIntegrationTest] 의 Com_select 단일 문 증명이다. */
+    @Test
+    fun `조회 포트와 본인 설정 조회는 설정 변경과 겹쳐도 열려 있는데 가능한 시간이 없는 조합을 돌려주지 않는다`() {
+        // 저장된 상태는 항상 "열림이면 가능한 시간 한 줄 이상"이다. 조회가 열림 여부와 가능한 시간을 따로 읽으면
+        // READ_COMMITTED 에서는 그 사이에 커밋된 "마지막 줄 삭제 + 닫힘"이 섞여 저장된 적 없는 조합이 나온다.
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        val observations =
+            observeWhile(
+                observers = SNAPSHOT_OBSERVERS,
+                observe = {
+                    readCommitted().executeWithoutResult {
+                        val setting = queryService.getSetting(memberId)
+                        assertThat(setting.isOpen && setting.availableTimes.isEmpty())
+                            .describedAs("조회 포트가 열림인데 가능한 시간이 없는 설정을 돌려줌")
+                            .isFalse()
+                        val mine = queryService.getMySetting(memberId)
+                        assertThat(mine.isOpen && mine.availableTimes.isEmpty())
+                            .describedAs("본인 설정 조회가 열림인데 가능한 시간이 없는 설정을 돌려줌")
+                            .isFalse()
+                    }
+                },
+            ) {
+                repeat(SNAPSHOT_ROUNDS) {
+                    // 마지막 줄을 지워 함께 닫히게 한 뒤, 다시 등록하면서 연다.
+                    commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+                    commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+                }
+            }
+
+        // 관측이 변경과 실제로 겹쳤는지는 세지 않는다. 변경이 도는 동안 관측을 몇 번 했는지만 남긴다.
+        println("[coffee-chat-setting] 설정 변경 ${SNAPSHOT_ROUNDS * 2}회가 도는 동안 관측 횟수 $observations")
+        assertThat(observations).describedAs("관측 횟수").isGreaterThan(SNAPSHOT_ROUNDS)
     }
 
     @Test
@@ -521,6 +552,52 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
                 "where l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = 'members'",
         )
 
+    /**
+     * [work] 가 도는 동안 [observe] 를 별도 스레드에서 되풀이하고, 관측한 횟수를 돌려준다.
+     * 관측 스레드가 예외(단언 실패, SQL 오류)로 죽거나 제때 멈추지 않으면 그 실패가 그대로 테스트 실패가 된다.
+     */
+    private fun observeWhile(
+        observers: Int = 1,
+        observe: () -> Unit,
+        work: () -> Unit,
+    ): Int {
+        val observing = AtomicBoolean(true)
+        val started = CountDownLatch(observers)
+        val futures =
+            (0 until observers).map {
+                pool.submit(
+                    Callable {
+                        started.countDown()
+                        var count = 0
+                        while (observing.get()) {
+                            observe()
+                            count++
+                        }
+                        count
+                    },
+                )
+            }
+        check(started.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "관측 스레드가 시작되지 않았습니다" }
+        val workFailure = runCatching(work).exceptionOrNull()
+        observing.set(false)
+        val observed =
+            runCatching {
+                futures.sumOf {
+                    try {
+                        // 멈추지 않으면 TimeoutException 이 그대로 나간다.
+                        it.get(WAIT_SECONDS, TimeUnit.SECONDS)
+                    } catch (e: ExecutionException) {
+                        throw e.cause ?: e
+                    }
+                }
+            }
+        if (workFailure != null) {
+            observed.exceptionOrNull()?.let(workFailure::addSuppressed)
+            throw workFailure
+        }
+        return observed.getOrThrow()
+    }
+
     private fun <T> runConcurrently(
         count: Int,
         task: (Int) -> T,
@@ -551,6 +628,8 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
         private const val FIRST_SAVE_ROUNDS = 15
         private const val FIRST_SAVE_THREADS = 8
         private const val PURGE_ROUNDS = 20
+        private const val SNAPSHOT_ROUNDS = 200
+        private const val SNAPSHOT_OBSERVERS = 4
         private const val WAIT_SECONDS = 30L
         private const val LOCK_HOLD_PROOF_MILLIS = 300L
 

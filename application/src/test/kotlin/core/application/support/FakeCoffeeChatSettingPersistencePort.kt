@@ -26,6 +26,16 @@ class FakeCoffeeChatSettingPersistencePort(
     }
 
     @Synchronized
+    override fun findActiveMemberSetting(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): CoffeeChatSetting? {
+        events += "read:${memberId.value}"
+        if (!isCurrentCohortMember(memberId, cohortId)) return null
+        return rows[key(memberId, cohortId)] ?: CoffeeChatSetting.initial(memberId, cohortId)
+    }
+
+    @Synchronized
     override fun saveOpen(
         memberId: MemberId,
         cohortId: CohortId,

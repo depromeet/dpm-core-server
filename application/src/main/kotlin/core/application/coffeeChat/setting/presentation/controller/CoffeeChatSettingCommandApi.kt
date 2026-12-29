@@ -20,7 +20,9 @@ interface CoffeeChatSettingCommandApi {
         description =
             "현재 기수의 커피챗 열어두기 값을 바로 저장한다. " +
                 "현재 기수 활동 회원만 쓸 수 있다. 이전 기수에만 소속된 회원, 가입 승인 대기, 역할 미배정, " +
-                "활동 정지·종료, 탈퇴 회원은 403 또는 404(MEMBER-404-04) 를 받는다. " +
+                "활동 정지·종료 회원은 403 또는 404(MEMBER-404-04) 를 받는다. " +
+                "인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401 이다. " +
+                "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리한다. " +
                 "설정은 기수마다 따로이며 새 기수에서는 닫힘·빈 목록에서 시작한다. " +
                 "가능한 시간이 한 줄도 없으면 열 수 없고 409(COFFEE_CHAT_SETTING-409-01) 를 반환한다. " +
                 "닫으면 새 탐색·신청 대상에서 빠지며, 이미 진행 중인 신청과 확정된 일정은 그대로 유지된다.",
@@ -35,7 +37,9 @@ interface CoffeeChatSettingCommandApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description =
+                    "인증 필요. 인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)도 여기에 해당. " +
+                        "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -65,7 +69,9 @@ interface CoffeeChatSettingCommandApi {
         description =
             "요청 바디의 availableTimes 목록으로 현재 기수의 가능한 시간을 완전히 덮어쓴다. " +
                 "현재 기수 활동 회원만 쓸 수 있다. 이전 기수에만 소속된 회원, 가입 승인 대기, 역할 미배정, " +
-                "활동 정지·종료, 탈퇴 회원은 403 또는 404(MEMBER-404-04) 를 받는다. " +
+                "활동 정지·종료 회원은 403 또는 404(MEMBER-404-04) 를 받는다. " +
+                "인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401 이다. " +
+                "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리한다. " +
                 "설정은 기수마다 따로이며 새 기수에서는 닫힘·빈 목록에서 시작한다. " +
                 "시각은 KST 기준 HH:mm 이며 30분 단위만 받는다. 구간은 시작 시각을 포함하고 끝 시각을 포함하지 않으므로 " +
                 "14:00 에 끝나는 줄과 14:00 에 시작하는 줄은 겹치지 않는다. " +
@@ -90,7 +96,9 @@ interface CoffeeChatSettingCommandApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description =
+                    "인증 필요. 인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)도 여기에 해당. " +
+                        "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

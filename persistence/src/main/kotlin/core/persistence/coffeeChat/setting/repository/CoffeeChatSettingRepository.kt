@@ -8,15 +8,16 @@ import core.entity.coffeeChat.setting.CoffeeChatAvailableTimeEntity
 import core.entity.coffeeChat.setting.CoffeeChatSettingEntity
 import core.persistence.member.repository.currentCohortActiveMemberCondition
 import org.jooq.DSLContext
+import org.jooq.dsl.tables.references.COFFEE_CHAT_AVAILABLE_TIMES
 import org.jooq.dsl.tables.references.COFFEE_CHAT_SETTINGS
 import org.jooq.dsl.tables.references.MEMBERS
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * 커피챗 설정 저장소. 설정과 가능한 시간 줄의 저장·복원은 JPA 로, 회원 자격과 묶어 읽는 열림 여부는 jOOQ 로 처리한다.
+ * 커피챗 설정 저장소. 설정과 가능한 시간 줄의 저장과 변경 경로의 복원은 JPA 로, 회원 자격과 묶어 읽는 조회는 jOOQ 로 처리한다.
  *
- * 열림 여부 조회는 디퍼 프로필 카드·롤링페이퍼와 같은 [currentCohortActiveMemberCondition] 을 한 쿼리에 함께 건다.
+ * 조회는 디퍼 프로필 카드·롤링페이퍼와 같은 [currentCohortActiveMemberCondition] 을 한 쿼리에 함께 건다.
  * jOOQ 조회는 영속성 컨텍스트를 거치지 않으므로, 쓰기 메서드는 끝에서 flush 해 같은 트랜잭션의 뒤따르는 조회가 방금 쓴 값을 보게 한다.
  */
 @Repository
@@ -36,6 +37,54 @@ class CoffeeChatSettingRepository(
                 .findAllBySettingIdOrderBySortOrderAscIdAsc(setting.id)
                 .map { it.toDomain() }
         return CoffeeChatSetting.restore(memberId, cohortId, setting.isOpen, availableTimes)
+    }
+
+    override fun findActiveMemberSetting(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): CoffeeChatSetting? {
+        // 자격·설정 행·가능한 시간을 한 문장으로 읽는다. 문장 하나는 격리 수준과 무관하게 한 시점의 스냅샷을 본다.
+        val rows =
+            dsl
+                .select(
+                    COFFEE_CHAT_SETTINGS.COFFEE_CHAT_SETTING_ID,
+                    COFFEE_CHAT_SETTINGS.IS_OPEN,
+                    COFFEE_CHAT_AVAILABLE_TIMES.COFFEE_CHAT_AVAILABLE_TIME_ID,
+                    COFFEE_CHAT_AVAILABLE_TIMES.DAYS_OF_WEEK_MASK,
+                    COFFEE_CHAT_AVAILABLE_TIMES.START_MINUTE,
+                    COFFEE_CHAT_AVAILABLE_TIMES.END_MINUTE,
+                    COFFEE_CHAT_AVAILABLE_TIMES.MEMO,
+                )
+                .from(MEMBERS)
+                .leftJoin(COFFEE_CHAT_SETTINGS)
+                .on(COFFEE_CHAT_SETTINGS.MEMBER_ID.eq(MEMBERS.MEMBER_ID))
+                .and(COFFEE_CHAT_SETTINGS.COHORT_ID.eq(cohortId.value))
+                .leftJoin(COFFEE_CHAT_AVAILABLE_TIMES)
+                .on(COFFEE_CHAT_AVAILABLE_TIMES.COFFEE_CHAT_SETTING_ID.eq(COFFEE_CHAT_SETTINGS.COFFEE_CHAT_SETTING_ID))
+                .where(currentCohortActiveMemberCondition(cohortId.value))
+                .and(MEMBERS.MEMBER_ID.eq(memberId.value))
+                .orderBy(
+                    COFFEE_CHAT_AVAILABLE_TIMES.SORT_ORDER.asc(),
+                    COFFEE_CHAT_AVAILABLE_TIMES.COFFEE_CHAT_AVAILABLE_TIME_ID.asc(),
+                )
+                .fetch()
+        // 회원 행이 없으면 현재 기수 활동 회원이 아니다.
+        val first = rows.firstOrNull() ?: return null
+        // 활동 회원이지만 이 기수에 저장한 설정이 없다.
+        first[COFFEE_CHAT_SETTINGS.COFFEE_CHAT_SETTING_ID] ?: return CoffeeChatSetting.initial(memberId, cohortId)
+        val availableTimes =
+            rows
+                .filter { it[COFFEE_CHAT_AVAILABLE_TIMES.COFFEE_CHAT_AVAILABLE_TIME_ID] != null }
+                .map {
+                    CoffeeChatAvailableTimeEntity.restore(
+                        daysOfWeekMask = requireNotNull(it[COFFEE_CHAT_AVAILABLE_TIMES.DAYS_OF_WEEK_MASK]),
+                        startMinute = requireNotNull(it[COFFEE_CHAT_AVAILABLE_TIMES.START_MINUTE]),
+                        endMinute = requireNotNull(it[COFFEE_CHAT_AVAILABLE_TIMES.END_MINUTE]),
+                        memo = it[COFFEE_CHAT_AVAILABLE_TIMES.MEMO],
+                    )
+                }
+        val isOpen = first[COFFEE_CHAT_SETTINGS.IS_OPEN] == true
+        return CoffeeChatSetting.restore(memberId, cohortId, isOpen, availableTimes)
     }
 
     @Transactional
