@@ -46,6 +46,7 @@ import java.util.concurrent.TimeoutException
 /**
  * 실제 MySQL 에서 알림함의 트랜잭션 참여, 중복 키 무시, 조건부 읽음 처리, 보관 경계, 커서 정렬을 검증한다.
  * 원본 상태 변경은 회원 이름 변경으로 대신한다.
+ * 회원 영구 삭제와의 순서 보장은 InboxNotificationMemberDeletionMySqlIntegrationTest 에서 검증한다.
  */
 @Tag("mysql-integration")
 @EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
@@ -93,11 +94,17 @@ class InboxNotificationMySqlIntegrationTest {
         tx = TransactionTemplate(transactionManager)
         clock.now = now
         jdbc.execute("delete from inbox_notifications")
-        jdbc.execute("delete from members where member_id = 1")
-        jdbc.update(
-            "insert into members (member_id, name, signup_email, email, part, status, created_at, updated_at) " +
-                "values (1, '변경 전', 'member1@example.com', 'member1@example.com', 'SERVER', 'ACTIVE', '2020-01-01', '2020-01-01')",
-        )
+        // 기록은 회원 행이 남아 있는 수신자에게만 되므로 시나리오에 나오는 수신자를 모두 만들어 둔다.
+        jdbc.execute("delete from members where member_id in (1, 2, 3, 4)")
+        (1L..4L).forEach { id ->
+            jdbc.update(
+                "insert into members (member_id, name, signup_email, email, part, status, created_at, updated_at) " +
+                    "values (?, '변경 전', ?, ?, 'SERVER', 'ACTIVE', '2020-01-01', '2020-01-01')",
+                id,
+                "inbox$id@example.com",
+                "inbox$id@example.com",
+            )
+        }
     }
 
     @Test
@@ -146,6 +153,46 @@ class InboxNotificationMySqlIntegrationTest {
         assertThat(
             jdbc.queryForObject("select cast(occurred_at as char) from inbox_notifications where title = '처음'", String::class.java),
         ).isEqualTo("2026-12-29 03:00:00.000000")
+    }
+
+    @Test
+    fun `영역이 다르면 같은 중복 방지 키로 기록해도 두 알림이 모두 남는다`() {
+        val key = "request:42:received"
+        tx.execute {
+            inbox.record(me, draft(occurredAt = now, dedupKey = key, title = "커피챗"))
+            inbox.record(
+                me,
+                draft(type = TestInboxNotificationType.GATHERING_INVITED, targetType = "GATHERING", occurredAt = now, dedupKey = key, title = "모임"),
+            )
+        }
+        // 같은 영역에 다시 기록하면 영역별로 처음 알림만 남는다.
+        tx.execute {
+            inbox.record(me, draft(occurredAt = now, dedupKey = key, title = "커피챗 재처리"))
+            inbox.record(
+                me,
+                draft(type = TestInboxNotificationType.GATHERING_INVITED, targetType = "GATHERING", occurredAt = now, dedupKey = key, title = "모임 재처리"),
+            )
+        }
+
+        assertThat(jdbc.queryForList("select concat(area, ':', title) from inbox_notifications order by area", String::class.java))
+            .containsExactly("COFFEE_CHAT:커피챗", "GATHERING:모임")
+        assertThat(list(me).notifications.map { it.title }).containsExactly("커피챗")
+        assertThat(list(me, area = InboxNotificationArea.GATHERING).notifications.map { it.title }).containsExactly("모임")
+    }
+
+    @Test
+    fun `회원 행이 없는 수신자는 건너뛰고 호출한 트랜잭션은 그대로 커밋된다`() {
+        tx.execute { status ->
+            changeSource("변경 후")
+            inbox.recordAll(listOf(MemberId(900), me, MemberId(901), other), draft(occurredAt = now, dedupKey = "gathering:7:cancelled"))
+            inbox.record(MemberId(900), draft(occurredAt = now, dedupKey = "gathering:7:remind-d1"))
+            assertThat(status.isRollbackOnly).isFalse()
+        }
+
+        assertThat(sourceName()).isEqualTo("변경 후")
+        assertThat(
+            jdbc.queryForList("select recipient_member_id from inbox_notifications order by recipient_member_id", Long::class.java),
+        ).containsExactly(1L, 2L)
     }
 
     @Test
@@ -283,6 +330,17 @@ class InboxNotificationMySqlIntegrationTest {
         clock.now = occurredAt.plus(InboxNotification.RETENTION)
         assertThat(list(me).notifications).hasSize(1)
         assertThat(queries.getUnreadStatus(me).hasUnread).isTrue()
+
+        // 경계에서 마이크로초보다 작게 지난 시각은 세 경로가 모두 경계 시각으로 본다.
+        // 드라이버가 남은 나노초를 반올림해도 목록·미읽음·읽음 처리의 판단이 갈리지 않아야 한다.
+        listOf(500L, 800L).forEach { nanos ->
+            clock.now = occurredAt.plus(InboxNotification.RETENTION).plusNanos(nanos)
+            assertThat(list(me).notifications).`as`("list +${nanos}ns").hasSize(1)
+            assertThat(queries.getUnreadStatus(me).hasUnread).`as`("unread +${nanos}ns").isTrue()
+            reads.markAsRead(me, id)
+            assertThat(readAt(id)).`as`("read +${nanos}ns").isEqualTo("2026-12-29 03:00:00.000001")
+            jdbc.update("update inbox_notifications set read_at = null where inbox_notification_id = ?", id.value)
+        }
 
         clock.now = occurredAt.plus(InboxNotification.RETENTION).plus(Duration.ofNanos(1_000))
         assertThat(list(me).notifications).isEmpty()
