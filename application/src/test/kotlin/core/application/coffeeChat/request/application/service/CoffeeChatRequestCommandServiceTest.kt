@@ -383,6 +383,53 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
+    fun `장소 링크의 포트는 생략하거나 1 에서 65535 사이의 숫자여야 한다`() {
+        listOf(
+            // 콜론만 있고 숫자가 없다
+            "https://map.naver.com:/cafe",
+            "https://map.naver.com:",
+            "http://map.naver.com:?q=cafe",
+            "https://[2001:db8::1]:/cafe",
+            // 범위 밖
+            "https://map.naver.com:0/cafe",
+            "https://map.naver.com:00000/cafe",
+            "https://map.naver.com:65536/cafe",
+            "https://map.naver.com:99999/cafe",
+            "https://map.naver.com:123456/cafe",
+            "https://[2001:db8::1]:0/cafe",
+            "https://[2001:db8::1]:65536/cafe",
+            // 숫자가 아니다
+            "https://map.naver.com:80a/cafe",
+            "https://map.naver.com:-1/cafe",
+            "https://map.naver.com:+80/cafe",
+            "https://map.naver.com:８０/cafe",
+            "https://map.naver.com:80:80/cafe",
+        ).forEach { url ->
+            assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
+                .describedAs(url)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-07")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.events).isEmpty()
+
+        listOf(
+            "https://map.naver.com/cafe",
+            "https://map.naver.com",
+            "https://map.naver.com:1/cafe",
+            "https://map.naver.com:443/cafe",
+            "https://map.naver.com:65535/cafe",
+            "http://map.naver.com:08080/cafe",
+            "https://[2001:db8::1]/cafe",
+            "https://[2001:db8::1]:65535/cafe",
+        ).forEachIndexed { index, url ->
+            val receiver = fixture.deeper(20L + index)
+            confirmAll()
+            service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
+            assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
+        }
+    }
+
+    @Test
     fun `장소 링크 자리에는 오픈채팅 주소를 넣을 수 없다`() {
         // 오픈채팅 링크는 확정 뒤에만 보여 주는 값이다. 대기 중에도 보이는 장소 링크로 먼저 드러내지 못하게 한다.
         listOf(

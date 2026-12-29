@@ -10,6 +10,8 @@ import java.text.Normalizer
  * 공급자가 준 업체 홈페이지 주소(http 일 수 있다)이거나, 그 값이 없을 때 서버가 상호를 URL 인코딩해 만든 지도 검색 주소다.
  * - 스킴은 http 또는 https 다. 다른 스킴(javascript, intent 등)은 거절한다.
  * - 호스트가 있어야 한다. 사용자 정보(`user@host`)가 있으면 거절한다.
+ * - 포트는 생략할 수 있다. 적었다면 1 ~ 65535 의 숫자여야 한다. `host:` 처럼 콜론만 있고 숫자가 없는 표기,
+ *   0 과 65535 를 넘는 값, 숫자가 아닌 값은 거절한다.
  * - 공백, 제어 문자, 화면에 보이지 않는 서식 문자(방향 전환 문자 등), 짝이 없는 서로게이트가 하나라도 있으면 거절한다.
  *   한글 같은 비 ASCII 문자는 받는다.
  * - 호스트가 오픈채팅 주소([CoffeeChatOpenChatUrl.HOST])면 거절한다. 오픈채팅 링크는 일정이 확정된 뒤에만 보여 주는
@@ -25,7 +27,8 @@ internal object CoffeeChatPlaceMapUrl {
     const val MAX_LENGTH = 1000
     private val SCHEME_PREFIXES = listOf("http://", "https://")
     private val AUTHORITY_END = charArrayOf('/', '\\', '?', '#')
-    private val PORT = Regex("^[0-9]{0,5}$")
+    private val PORT_DIGITS = Regex("^[0-9]{1,5}$")
+    private val PORT_RANGE = 1..65535
 
     fun isAcceptable(raw: String): Boolean {
         if (raw.isEmpty() || raw.hasUnpairedSurrogate() || raw.codePointLength() > MAX_LENGTH) return false
@@ -48,13 +51,16 @@ internal object CoffeeChatPlaceMapUrl {
             val end = authority.indexOf(']')
             if (end <= 1) return null
             val rest = authority.substring(end + 1)
-            if (rest.isNotEmpty() && !(rest.startsWith(':') && PORT.matches(rest.substring(1)))) return null
+            if (rest.isNotEmpty() && !(rest.startsWith(':') && isPort(rest.substring(1)))) return null
             return authority.substring(1, end)
         }
         val colon = authority.indexOf(':')
         if (colon < 0) return authority
-        return authority.substring(0, colon).takeIf { PORT.matches(authority.substring(colon + 1)) }
+        return authority.substring(0, colon).takeIf { isPort(authority.substring(colon + 1)) }
     }
+
+    /** 콜론 뒤에 적힌 포트. 비어 있거나 숫자가 아니거나 1 ~ 65535 밖이면 포트가 아니다. */
+    private fun isPort(text: String): Boolean = PORT_DIGITS.matches(text) && text.toInt() in PORT_RANGE
 
     /**
      * 브라우저가 호스트를 읽는 방식에 맞춰 비교용으로 바꾼다. 전각 문자와 대문자를 ASCII 소문자로 맞추고 끝의 점을 뗀다.

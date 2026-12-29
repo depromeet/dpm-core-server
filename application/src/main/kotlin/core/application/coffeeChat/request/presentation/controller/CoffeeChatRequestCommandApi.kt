@@ -54,7 +54,8 @@ interface CoffeeChatRequestCommandApi {
                         "COFFEE_CHAT_REQUEST-400-04 두 일시가 같음, " +
                         "COFFEE_CHAT_REQUEST-400-05 현재보다 뒤가 아닌 일시, " +
                         "COFFEE_CHAT_REQUEST-400-06 장소 이름(1 ~ 100자)·주소(0 ~ 255자) 오류, " +
-                        "COFFEE_CHAT_REQUEST-400-07 장소 링크가 http·https 주소가 아니거나 오픈채팅 주소임, " +
+                        "COFFEE_CHAT_REQUEST-400-07 장소 링크가 http·https 주소가 아니거나 오픈채팅 주소임" +
+                        "(포트를 적었다면 1 ~ 65535 여야 하며 host: 처럼 비어 있는 포트도 거절), " +
                         "COFFEE_CHAT_REQUEST-400-08 오픈채팅 링크 형식 오류, " +
                         "COFFEE_CHAT_REQUEST-400-09 요청 키가 UUID 가 아님, " +
                         "COFFEE_CHAT_REQUEST-400-10 본인에게 신청",
