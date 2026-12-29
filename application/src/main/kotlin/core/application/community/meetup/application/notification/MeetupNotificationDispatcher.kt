@@ -1,33 +1,35 @@
 package core.application.community.meetup.application.notification
 
 import core.domain.community.meetup.aggregate.Meetup
+import core.domain.community.meetup.event.MeetupNotificationEvent
 import core.domain.member.vo.MemberId
-import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Component
+import java.time.format.DateTimeFormatter
 
 /**
- * 모임 알림 발송 지점(stub).
+ * 모임 알림 발송 지점. 호출자는 트랜잭션 내부에서 이 클래스를 통해 이벤트를 발행하고,
+ * 트랜잭션 커밋 후 리스너가 실제 Expo 푸시를 수행한다.
  *
- * 이 PR 에서는 호출 시점만 로그로 찍는 placeholder 이며, 실제 발송 로직(이벤트 발행 + 리스너)은
- * 후속 PR에서 추가한다. 메서드 시그니처는 후속 PR의 실제 구현과 동일하게 유지해
- * Service 호출부가 변경되지 않도록 한다.
- *
- * 수신자 결정은 **호출부(서비스)** 에서 미리 해 둔 뒤 payload 로 넘긴다.
+ * 수신자 결정은 **호출부(서비스)** 에서 미리 해 둔 뒤 payload 로 넘긴다 — 리스너는 추가 쿼리를 하지 않는다.
  */
 @Component
-class MeetupNotificationDispatcher {
-    private val logger = LoggerFactory.getLogger(javaClass)
-
+class MeetupNotificationDispatcher(
+    private val eventPublisher: ApplicationEventPublisher,
+) {
     /** 첫 참여. 개설자 1인에게 발송. [openChatRegistered] 로 템플릿 분기. */
     fun notifyFirstJoin(
         meetup: Meetup,
         openChatRegistered: Boolean,
     ) {
-        logger.debug(
-            "stub notifyFirstJoin: meetupId={} hostMemberId={} openChatRegistered={}",
-            meetup.id?.value,
-            meetup.hostMemberId.value,
-            openChatRegistered,
+        val meetupId = requireNotNull(meetup.id) { "저장된 모임 id 가 null 일 수 없습니다" }
+        eventPublisher.publishEvent(
+            MeetupNotificationEvent.FirstJoin(
+                meetupId = meetupId.value,
+                title = meetup.title,
+                hostMemberId = meetup.hostMemberId.value,
+                hasOpenChat = openChatRegistered,
+            ),
         )
     }
 
@@ -36,10 +38,14 @@ class MeetupNotificationDispatcher {
         meetup: Meetup,
         recipientMemberIds: Collection<MemberId>,
     ) {
-        logger.debug(
-            "stub notifyOpenChatRegistered: meetupId={} recipients={}",
-            meetup.id?.value,
-            recipientMemberIds.size,
+        if (recipientMemberIds.isEmpty()) return
+        val meetupId = requireNotNull(meetup.id) { "저장된 모임 id 가 null 일 수 없습니다" }
+        eventPublisher.publishEvent(
+            MeetupNotificationEvent.OpenChatRegistered(
+                meetupId = meetupId.value,
+                title = meetup.title,
+                recipientMemberIds = recipientMemberIds.map { it.value },
+            ),
         )
     }
 
@@ -48,10 +54,15 @@ class MeetupNotificationDispatcher {
         meetup: Meetup,
         recipientMemberIds: Collection<MemberId>,
     ) {
-        logger.debug(
-            "stub notifyScheduleOrPlaceChanged: meetupId={} recipients={}",
-            meetup.id?.value,
-            recipientMemberIds.size,
+        if (recipientMemberIds.isEmpty()) return
+        val meetupId = requireNotNull(meetup.id) { "저장된 모임 id 가 null 일 수 없습니다" }
+        eventPublisher.publishEvent(
+            MeetupNotificationEvent.ScheduleChanged(
+                meetupId = meetupId.value,
+                meetAt = meetup.meetAt.format(MEET_AT_FORMATTER),
+                placeName = meetup.place.name,
+                recipientMemberIds = recipientMemberIds.map { it.value },
+            ),
         )
     }
 
@@ -60,10 +71,14 @@ class MeetupNotificationDispatcher {
         meetup: Meetup,
         recipientMemberIds: Collection<MemberId>,
     ) {
-        logger.debug(
-            "stub notifyMeetupCanceled: meetupId={} recipients={}",
-            meetup.id?.value,
-            recipientMemberIds.size,
+        if (recipientMemberIds.isEmpty()) return
+        val meetupId = requireNotNull(meetup.id) { "저장된 모임 id 가 null 일 수 없습니다" }
+        eventPublisher.publishEvent(
+            MeetupNotificationEvent.Canceled(
+                meetupId = meetupId.value,
+                title = meetup.title,
+                recipientMemberIds = recipientMemberIds.map { it.value },
+            ),
         )
     }
 
@@ -73,12 +88,20 @@ class MeetupNotificationDispatcher {
         cancelerName: String,
         currentCount: Int,
     ) {
-        logger.debug(
-            "stub notifyParticipantCanceled: meetupId={} hostMemberId={} currentCount={}/{}",
-            meetup.id?.value,
-            meetup.hostMemberId.value,
-            currentCount,
-            meetup.capacity,
+        val meetupId = requireNotNull(meetup.id) { "저장된 모임 id 가 null 일 수 없습니다" }
+        eventPublisher.publishEvent(
+            MeetupNotificationEvent.ParticipantCanceled(
+                meetupId = meetupId.value,
+                hostMemberId = meetup.hostMemberId.value,
+                name = cancelerName,
+                currentCount = currentCount,
+                capacity = meetup.capacity,
+            ),
         )
+    }
+
+    companion object {
+        /** 모임 알림 본문에 표시되는 일시 포맷(예: "1월 10일 19:00"). */
+        private val MEET_AT_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M월 d일 HH:mm")
     }
 }

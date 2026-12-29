@@ -14,6 +14,8 @@ import core.domain.image.enums.ImageContentType
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.vo.MemberId
+import org.springframework.context.ApplicationEvent
+import org.springframework.context.ApplicationEventPublisher
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -182,6 +184,29 @@ class FakeMeetupParticipantPersistencePort : MeetupParticipantPersistencePort {
                 registered?.store?.values?.any {
                     it.meetupId == meetupId && it.memberId == memberId && it.canceledAt == null
                 } == true
+    }
+}
+
+/**
+ * 테스트용 이벤트 수집기. 발행된 이벤트 순서대로 저장하고 타입별 조회를 돕는다.
+ */
+class RecordingEventPublisher : ApplicationEventPublisher {
+    val events: MutableList<Any> = mutableListOf()
+
+    override fun publishEvent(event: Any) {
+        events.add(event)
+    }
+
+    override fun publishEvent(event: ApplicationEvent) {
+        events.add(event)
+    }
+
+    inline fun <reified T : Any> firstEventOrNull(): T? = events.filterIsInstance<T>().firstOrNull()
+
+    inline fun <reified T : Any> allEventsOf(): List<T> = events.filterIsInstance<T>()
+
+    fun clear() {
+        events.clear()
     }
 }
 

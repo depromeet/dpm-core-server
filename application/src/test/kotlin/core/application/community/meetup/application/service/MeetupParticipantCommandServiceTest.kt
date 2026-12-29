@@ -8,6 +8,7 @@ import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
 import core.domain.community.meetup.aggregate.Meetup
 import core.domain.community.meetup.enums.MeetupCategory
+import core.domain.community.meetup.event.MeetupNotificationEvent
 import core.domain.community.meetup.vo.MeetupId
 import core.domain.community.meetup.vo.MeetupPlace
 import core.domain.member.aggregate.Member
@@ -35,7 +36,8 @@ class MeetupParticipantCommandServiceTest {
         val meetups = FakeMeetupPersistencePort()
         val participants = FakeMeetupParticipantPersistencePort()
         val clock = MutableClock(now)
-        val dispatcher = MeetupNotificationDispatcher()
+        val publisher = RecordingEventPublisher()
+        val dispatcher = MeetupNotificationDispatcher(publisher)
         val memberQuery = FakeMemberQueryUseCase()
         memberQuery.seed(memberA, name = "디퍼A")
         memberQuery.seed(memberB, name = "디퍼B")
@@ -62,7 +64,7 @@ class MeetupParticipantCommandServiceTest {
         participants.save(
             core.domain.community.meetup.aggregate.MeetupParticipant.create(mid, hostId, LocalDateTime.now()),
         )
-        return Fixture(meetups, participants, service, mid)
+        return Fixture(meetups, participants, service, mid, publisher)
     }
 
     @Test
@@ -151,25 +153,42 @@ class MeetupParticipantCommandServiceTest {
     }
 
     @Test
-    fun `첫 참여자가 들어오면 first_join_notified_at 플래그가 세팅된다`() {
+    fun `첫 참여자가 들어오면 FirstJoin 이벤트가 발행된다 (오픈채팅 미등록 분기)`() {
         val f = fixture()
 
         f.service.join(f.meetupId, memberA)
 
-        val meetup = f.meetups.findById(f.meetupId) ?: error("no meetup")
-        assertThat(meetup.firstJoinNotifiedAt).isNotNull
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.FirstJoin>()
+        assertThat(event).isNotNull
+        assertThat(event?.hasOpenChat).isFalse
+        assertThat(event?.hostMemberId).isEqualTo(hostId.value)
     }
 
     @Test
-    fun `두 번째 참여자가 들어와도 first_join_notified_at 은 최초 시각 그대로 유지된다`() {
+    fun `두 번째 참여자가 들어오면 FirstJoin 이벤트는 중복 발행되지 않는다`() {
         val f = fixture()
         f.service.join(f.meetupId, memberA)
-        val firstAt = f.meetups.findById(f.meetupId)?.firstJoinNotifiedAt
+        f.publisher.clear()
 
         f.service.join(f.meetupId, memberB)
 
-        val afterSecond = f.meetups.findById(f.meetupId)?.firstJoinNotifiedAt
-        assertThat(afterSecond).isEqualTo(firstAt)
+        assertThat(f.publisher.allEventsOf<MeetupNotificationEvent.FirstJoin>()).isEmpty()
+    }
+
+    @Test
+    fun `참여자가 취소하면 ParticipantCanceled 이벤트가 발행된다`() {
+        val f = fixture()
+        f.service.join(f.meetupId, memberA)
+        f.publisher.clear()
+
+        f.service.leave(f.meetupId, memberA)
+
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.ParticipantCanceled>()
+        assertThat(event).isNotNull
+        assertThat(event?.hostMemberId).isEqualTo(hostId.value)
+        assertThat(event?.name).isEqualTo("디퍼A")
+        assertThat(event?.currentCount).isEqualTo(1)
+        assertThat(event?.capacity).isEqualTo(3)
     }
 
     private data class Fixture(
@@ -177,6 +196,7 @@ class MeetupParticipantCommandServiceTest {
         val participants: FakeMeetupParticipantPersistencePort,
         val service: MeetupParticipantCommandService,
         val meetupId: MeetupId,
+        val publisher: RecordingEventPublisher,
     )
 }
 

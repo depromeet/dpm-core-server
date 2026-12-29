@@ -10,6 +10,7 @@ import core.application.support.MutableClock
 import core.domain.community.meetup.aggregate.MeetupParticipant
 import core.domain.community.meetup.enums.MeetupCategory
 import core.domain.community.meetup.enums.MeetupStatus
+import core.domain.community.meetup.event.MeetupNotificationEvent
 import core.domain.community.meetup.vo.MeetupId
 import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
@@ -30,9 +31,10 @@ class MeetupCommandServiceTest {
         val participants = FakeMeetupParticipantPersistencePort()
         val images = FakeImagePersistencePort()
         val clock = MutableClock(now)
-        val dispatcher = MeetupNotificationDispatcher()
+        val publisher = RecordingEventPublisher()
+        val dispatcher = MeetupNotificationDispatcher(publisher)
         val service = MeetupCommandService(meetups, participants, images, dispatcher, clock)
-        return Fixture(meetups, participants, images, clock, service)
+        return Fixture(meetups, participants, images, clock, service, publisher)
     }
 
     @Test
@@ -109,7 +111,7 @@ class MeetupCommandServiceTest {
     }
 
     @Test
-    fun `모임 수정 시 일정 변경하면 meetAt 이 갱신된다`() {
+    fun `모임 수정 시 일정 변경하면 ScheduleChanged 이벤트가 발행된다`() {
         val f = fixture()
         val created = f.service.create(hostId, validCreateRequest())
         val mid = MeetupId(created.meetupId)
@@ -120,6 +122,53 @@ class MeetupCommandServiceTest {
         val updated = f.service.update(mid, hostId, MeetupUpdateRequest(meetAt = newMeetAt))
 
         assertThat(updated.meetAt).isEqualTo(newMeetAt)
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.ScheduleChanged>()
+        assertThat(event).isNotNull
+        assertThat(event?.recipientMemberIds).containsExactly(otherId.value)
+    }
+
+    @Test
+    fun `모임 전체 취소 시 Canceled 이벤트가 발행되고 수신자에 개설자는 제외된다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+
+        f.service.cancel(mid, hostId)
+
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.Canceled>()
+        assertThat(event).isNotNull
+        assertThat(event?.recipientMemberIds).containsExactly(otherId.value)
+        assertThat(event?.title).isNotBlank
+    }
+
+    @Test
+    fun `오픈채팅 최초 등록 시 OpenChatRegistered 이벤트가 발행된다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/first"))
+
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.OpenChatRegistered>()
+        assertThat(event).isNotNull
+        assertThat(event?.recipientMemberIds).containsExactly(otherId.value)
+    }
+
+    @Test
+    fun `오픈채팅 재등록 시 OpenChatRegistered 이벤트가 발행되지 않는다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/a"))
+        f.publisher.clear()
+
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/b"))
+
+        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.OpenChatRegistered>()
+        assertThat(event).isNull()
     }
 
     @Test
@@ -255,6 +304,7 @@ class MeetupCommandServiceTest {
         val images: FakeImagePersistencePort,
         val clock: MutableClock,
         val service: MeetupCommandService,
+        val publisher: RecordingEventPublisher,
     )
 }
 
