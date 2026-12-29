@@ -8,7 +8,6 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
@@ -26,11 +25,12 @@ import java.time.ZoneId
  *
  * 2번은 기획에서 확정한 규칙이 아니다. "가능한 시간이 18 ~ 21시일 때 마지막으로 신청할 수 있는 시작 시각"이 아직 정해지지 않아,
  * 소요 시간이 정해지면 따라오는 가장 단순한 규칙(구간 포함)만 구현했다. 답변에 따라 [SlotRule.fitsInAvailableTime] 이 바뀐다.
- * 이 규칙에서 가능한 시간은 줄 하나가 아니라 줄들을 KST 시간축에 이어 붙인 것이다.
+ * 이 규칙에서 가능한 시간은 줄 하나가 아니라 같은 KST 날짜의 줄들을 이어 붙인 것이다.
  * - 같은 요일에서 맞닿은 줄(18:00 ~ 19:00, 19:00 ~ 20:00)은 이어진 한 구간으로 본다. 설정이 맞닿은 줄을 겹침으로 보지 않고
  *   그대로 저장하므로, 줄을 어떻게 나눠 입력했는지에 따라 후보가 달라지지 않게 하기 위해서다.
- * - 24:00 에 끝나는 줄과 다음 날 00:00 에 시작하는 줄도 이어진 것으로 본다. 설정은 자정을 넘는 줄을 받지 않아 밤 시간을
- *   두 줄로 나눠 적을 수밖에 없기 때문이다. 자정을 넘기는 약속을 허용할지는 기획 확인이 필요한 지점이다.
+ * - 약속은 시작한 KST 날짜 안에서 끝나야 한다. 24:00 에 끝나는 줄과 다음 날 00:00 에 시작하는 줄은 이어 붙이지 않는다.
+ *   설정이 자정을 넘는 줄을 받지 않는 것과 같은 기준이다. 끝이 정확히 24:00 인 약속은 후보다.
+ *   자정을 넘기는 약속을 허용할지도 정책 답변에 따라 바뀔 수 있는 지점이다.
  */
 object CoffeeChatAvailableSlotCalculator {
     /** 요일과 날짜, 응답 시각의 기준 시간대. 서머타임이 없어 벽시계 분 계산과 절대 시각 계산이 어긋나지 않는다. */
@@ -40,8 +40,9 @@ object CoffeeChatAvailableSlotCalculator {
      * [month] 의 모든 날짜에 대해 그날 시작할 수 있는 시각을 구한다. 결과는 1일부터 말일까지 날짜순이다.
      * 지난 날짜와 가능한 시간이 없는 요일도 빠뜨리지 않고 빈 후보로 돌려준다.
      *
-     * [occupiedIntervals] 에 그 달과 무관한 구간이 섞여 있어도 된다. 다만 말일 밤의 후보는 다음 달 1일로 넘어갈 수 있으므로
-     * 달의 끝에서 소요 시간만큼 뒤까지 걸치는 점유는 빠뜨리지 않고 넘겨야 한다.
+     * [occupiedIntervals] 에 그 달과 무관한 구간이 섞여 있어도 된다. 그 달(1일 00:00 ~ 다음 달 1일 00:00 KST)과 겹치는
+     * 점유만 골라 쓴다. 약속이 날짜를 넘지 않으므로 호출하는 쪽도 그 달과 겹치는 점유만 넘기면 충분하다.
+     * 전달에 시작해 1일로 넘어오는 점유는 그 달과 겹치는 점유다.
      */
     fun monthlyAvailability(
         availableTimes: List<CoffeeChatAvailableTime>,
@@ -50,7 +51,12 @@ object CoffeeChatAvailableSlotCalculator {
         occupiedIntervals: List<CoffeeChatTimeInterval>,
         policy: CoffeeChatSlotPolicy,
     ): List<CoffeeChatDailyAvailability> {
-        val rule = SlotRule(availableTimes, now, occupiedIntervals, policy)
+        val monthRange =
+            CoffeeChatTimeInterval(
+                startAt = month.atDay(1).atStartOfDay(ZONE).toInstant(),
+                endAt = month.plusMonths(1).atDay(1).atStartOfDay(ZONE).toInstant(),
+            )
+        val rule = SlotRule(availableTimes, now, occupiedIntervals.filter { it.overlaps(monthRange) }, policy)
         return (1..month.lengthOfMonth()).map { dayOfMonth ->
             val date = month.atDay(dayOfMonth)
             CoffeeChatDailyAvailability(
@@ -65,20 +71,22 @@ object CoffeeChatAvailableSlotCalculator {
     }
 
     /**
-     * KST 시각 [startAt] 하나가 지금 신청할 수 있는 시작 시각인지 알려 준다.
+     * 시각 [startAt] 하나가 지금 신청할 수 있는 시작 시각인지 알려 준다.
+     * 절대 시각으로 받아 여기서 KST 날짜와 시각으로 바꾼다. 호출하는 쪽이 시간대를 잘못 맞춰 다른 시각을 검사하는 일을 막는다.
      * [monthlyAvailability] 가 후보로 내놓는 시각과 정확히 같은 시각에만 true 다.
      * 초나 그보다 작은 단위가 붙은 시각은 격자 위에 있지 않으므로 false 다.
      */
     fun isSelectableStart(
         availableTimes: List<CoffeeChatAvailableTime>,
-        startAt: LocalDateTime,
+        startAt: Instant,
         now: Instant,
         occupiedIntervals: List<CoffeeChatTimeInterval>,
         policy: CoffeeChatSlotPolicy,
     ): Boolean {
-        if (startAt.second != 0 || startAt.nano != 0) return false
+        val kstStartAt = startAt.atZone(ZONE)
+        if (kstStartAt.second != 0 || kstStartAt.nano != 0) return false
         return SlotRule(availableTimes, now, occupiedIntervals, policy)
-            .isCandidate(startAt.toLocalDate(), startAt.hour * MINUTES_PER_HOUR + startAt.minute)
+            .isCandidate(kstStartAt.toLocalDate(), kstStartAt.hour * MINUTES_PER_HOUR + kstStartAt.minute)
     }
 
     /** 후보 판정 한 벌. 월 단위 계산과 단건 검증이 이 클래스만 거치므로 두 경로의 규칙이 갈라지지 않는다. */
@@ -106,30 +114,17 @@ object CoffeeChatAvailableSlotCalculator {
         }
 
         /**
-         * 시작부터 소요 시간만큼의 구간이 가능한 시간 안에 온전히 들어가는지.
-         * 시작 시각이 속한 구간을 따라가며 남은 소요 시간을 줄이고, 구간이 24:00 에서 끝나면 다음 날 00:00 구간으로 넘어간다.
-         * 기획에서 마지막 시작 시각 규칙이 정해지면 바뀌는 곳이다(예: 구간의 끝 시각까지 시작을 허용).
+         * 시작부터 소요 시간만큼의 구간이 그날의 이어진 가능한 시간 하나 안에 온전히 들어가는지.
+         * 구간의 끝은 24:00 을 넘지 않으므로 약속도 시작한 날짜 안에서 끝난다. 끝이 구간의 끝과 같은 약속은 들어간 것이다.
+         * 기획에서 마지막 시작 시각 규칙이나 자정 넘김 허용 여부가 정해지면 바뀌는 곳이다(예: 구간의 끝 시각까지 시작을 허용).
          */
         private fun fitsInAvailableTime(
             date: LocalDate,
             startMinute: Int,
-        ): Boolean {
-            var day = date
-            var cursor = startMinute
-            var remaining = policy.durationMinutes
-            while (true) {
-                val window =
-                    windowsByDay
-                        .getValue(day.dayOfWeek)
-                        .firstOrNull { cursor >= it.startMinute && cursor < it.endMinute }
-                        ?: return false
-                remaining -= window.endMinute - cursor
-                if (remaining <= 0) return true
-                if (window.endMinute < CoffeeChatAvailableTime.MINUTES_PER_DAY) return false
-                day = day.plusDays(1)
-                cursor = 0
-            }
-        }
+        ): Boolean =
+            windowsByDay
+                .getValue(date.dayOfWeek)
+                .any { startMinute >= it.startMinute && startMinute + policy.durationMinutes <= it.endMinute }
 
         /** 한 요일의 줄들을 시작 시각순으로 늘어놓고 맞닿거나 겹친 줄을 한 구간으로 합친다. */
         private fun mergedWindows(lines: List<CoffeeChatAvailableTime>): List<Window> {

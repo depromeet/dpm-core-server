@@ -249,25 +249,18 @@ class CoffeeChatAvailableSlotCalculatorTest {
     }
 
     @Test
-    fun `24시에 끝나는 줄과 다음 날 0시에 시작하는 줄은 자정을 넘어 이어진다`() {
-        // 자정을 넘기는 약속을 허용할지는 기획 확인이 필요하다. 지금은 시간축에서 이어진 줄을 한 구간으로 본다.
+    fun `24시에 끝나는 줄과 다음 날 0시에 시작하는 줄은 이어 붙이지 않아 자정을 넘는 약속은 후보가 아니다`() {
+        // 자정을 넘기는 약속을 허용할지는 기획 확인이 필요하다. 지금은 약속이 시작한 KST 날짜 안에서 끝나야 한다.
         val lines = listOf(line("23:00", "24:00", MONDAY), line("00:00", "01:00", TUESDAY))
         val tuesday = firstMonday.plusDays(1)
 
-        assertThat(startsOn(firstMonday, lines, policy(60))).containsExactly("23:00", "23:30")
-        assertThat(startsOn(tuesday, lines, policy(60))).containsExactly("00:00")
-        assertThat(startsOn(firstMonday, lines, policy(90))).containsExactly("23:00", "23:30")
-        assertThat(startsOn(tuesday, lines, policy(90))).isEmpty()
-        assertThat(startsOn(firstMonday, lines, policy(120))).containsExactly("23:00")
-        assertThat(startsOn(firstMonday, lines, policy(150))).isEmpty()
-    }
-
-    @Test
-    fun `다음 날 줄이 0시에 시작하지 않으면 자정을 넘어 이어지지 않는다`() {
-        val lines = listOf(line("23:00", "24:00", MONDAY), line("00:30", "01:30", TUESDAY))
-
+        // 23:00 에 시작해 정확히 24:00 에 끝나는 약속은 후보다. 23:30 에 시작해 00:30 에 끝나는 약속은 아니다.
         assertThat(startsOn(firstMonday, lines, policy(60))).containsExactly("23:00")
-        assertThat(startsOn(firstMonday.plusDays(1), lines, policy(60))).containsExactly("00:30")
+        assertThat(startsOn(tuesday, lines, policy(60))).containsExactly("00:00")
+        assertThat(startsOn(firstMonday, lines, policy(30))).containsExactly("23:00", "23:30")
+        assertThat(startsOn(tuesday, lines, policy(30))).containsExactly("00:00", "00:30")
+        assertThat(startsOn(firstMonday, lines, policy(90))).isEmpty()
+        assertThat(startsOn(tuesday, lines, policy(90))).isEmpty()
     }
 
     @Test
@@ -282,7 +275,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
     }
 
     @Test
-    fun `다음 날 0시에 시작하는 점유는 24시에 끝나는 후보를 막지 않고 자정을 넘는 후보만 막는다`() {
+    fun `다음 날 0시에 시작하는 점유는 24시에 끝나는 후보를 막지 않는다`() {
         val lines = listOf(line("23:00", "24:00", MONDAY), line("00:00", "01:00", TUESDAY))
         val occupied = listOf(occupied("2027-01-05T00:00", "2027-01-05T01:00"))
 
@@ -304,7 +297,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
     }
 
     @Test
-    fun `말일 밤 후보는 다음 달 1일의 줄과 점유까지 보고 정한다`() {
+    fun `말일 밤 후보는 다음 달 1일의 줄이나 점유와 무관하게 말일 안에서만 정한다`() {
         val sundayNight = line("23:00", "24:00", SUNDAY)
         val mondayDawn = line("00:00", "01:00", MONDAY)
         val lastDay = LocalDate.of(2027, 1, 31)
@@ -312,14 +305,55 @@ class CoffeeChatAvailableSlotCalculatorTest {
 
         // 다음 달 1일 0시 점유는 24시에 끝나는 후보와 맞닿을 뿐이다.
         assertThat(startsOn(lastDay, listOf(sundayNight), policy(60), occupied = nextMonthFirstHour)).containsExactly("23:00")
-        // 다음 달 1일 줄과 이어지면 달을 넘는 후보가 생기고, 그 후보는 다음 달 1일 점유에 막힌다.
-        assertThat(startsOn(lastDay, listOf(sundayNight, mondayDawn), policy(60))).containsExactly("23:00", "23:30")
+        // 다음 달 1일 0시에 시작하는 줄이 있어도 달을 넘는 23:30 후보는 생기지 않는다.
+        assertThat(startsOn(lastDay, listOf(sundayNight, mondayDawn), policy(60))).containsExactly("23:00")
         assertThat(startsOn(lastDay, listOf(sundayNight, mondayDawn), policy(60), occupied = nextMonthFirstHour))
             .containsExactly("23:00")
+        assertThat(startsOn(lastDay, listOf(sundayNight, mondayDawn), policy(30))).containsExactly("23:00", "23:30")
 
         val result = monthly(listOf(sundayNight, mondayDawn), policy(60))
         assertThat(result.last().date).isEqualTo(lastDay)
         assertThat(result).hasSize(31)
+    }
+
+    @Test
+    fun `30분 단위가 아닌 소요 시간과 전달 말일에 시작해 월초 자정을 살짝 넘는 점유도 월 계산과 단건 검증이 똑같이 반영한다`() {
+        // 45분은 테스트 입력일 뿐이다. 1월 1일은 금요일이다.
+        val lines = listOf(line("00:00", "02:00", FRIDAY))
+        val newYear = LocalDate.of(2027, 1, 1)
+        val justOverMidnight = CoffeeChatTimeInterval(kst("2026-12-31T23:45"), kst("2027-01-01T00:00").plusNanos(1))
+        val endsAtMidnight = occupied("2026-12-31T23:45", "2027-01-01T00:00")
+
+        fun selectable(
+            startAt: String,
+            occupied: CoffeeChatTimeInterval,
+        ) = calculator.isSelectableStart(lines, kst(startAt), longBefore, listOf(occupied), policy(45))
+
+        // 00:00 ~ 00:45 는 자정을 1ns 넘긴 점유와 겹친다. 01:30 ~ 02:15 는 줄을 넘는다.
+        val overlapped = monthly(lines, policy(45), occupied = listOf(justOverMidnight))
+        assertThat(starts(dayOf(newYear, overlapped))).containsExactly("00:30", "01:00")
+        assertThat(starts(dayOf(newYear.plusDays(7), overlapped))).containsExactly("00:00", "00:30", "01:00")
+        assertThat(selectable("2027-01-01T00:00", justOverMidnight)).isFalse()
+        assertThat(selectable("2027-01-01T00:30", justOverMidnight)).isTrue()
+        assertThat(selectable("2027-01-01T01:00", justOverMidnight)).isTrue()
+        assertThat(selectable("2027-01-01T01:30", justOverMidnight)).isFalse()
+        assertThat(selectable("2027-01-08T00:00", justOverMidnight)).isTrue()
+
+        // 정확히 자정에 끝나는 점유는 그 달과 맞닿을 뿐이라 00:00 후보를 막지 않는다.
+        val touching = monthly(lines, policy(45), occupied = listOf(endsAtMidnight))
+        assertThat(starts(dayOf(newYear, touching))).containsExactly("00:00", "00:30", "01:00")
+        assertThat(selectable("2027-01-01T00:00", endsAtMidnight)).isTrue()
+    }
+
+    @Test
+    fun `30분 단위가 아닌 소요 시간도 그날의 끝을 넘지 않는 시각까지만 후보다`() {
+        val lines = listOf(line("22:00", "24:00", SUNDAY))
+        val lastDay = LocalDate.of(2027, 1, 31)
+
+        // 23:00 ~ 23:45 는 들어가고 23:30 ~ 00:15 는 날짜를 넘는다.
+        assertThat(startsOn(lastDay, lines, policy(45))).containsExactly("22:00", "22:30", "23:00")
+        assertThat(calculator.isSelectableStart(lines, kst("2027-01-31T23:00"), longBefore, emptyList(), policy(45))).isTrue()
+        assertThat(calculator.isSelectableStart(lines, kst("2027-01-31T23:30"), longBefore, emptyList(), policy(45))).isFalse()
     }
 
     @Test
@@ -331,8 +365,8 @@ class CoffeeChatAvailableSlotCalculatorTest {
 
         assertThat(leap).hasSize(29)
         assertThat(leap.last().date).isEqualTo(LocalDate.of(2028, 2, 29))
-        // 2월 29일 화요일 밤 후보는 3월 1일 수요일 줄로 이어진다.
-        assertThat(starts(leap.last())).containsExactly("23:00", "23:30")
+        // 2월 29일 화요일 밤 후보는 3월 1일 수요일 줄로 넘어가지 않는다.
+        assertThat(starts(leap.last())).containsExactly("23:00")
         assertThat(common).hasSize(28)
         assertThat(common.last().date).isEqualTo(LocalDate.of(2027, 2, 28))
     }
@@ -364,7 +398,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
             startAt: String,
             policy: CoffeeChatSlotPolicy = policy(60),
             now: Instant = longBefore,
-        ) = calculator.isSelectableStart(lines, LocalDateTime.parse(startAt), now, emptyList(), policy)
+        ) = calculator.isSelectableStart(lines, kst(startAt), now, emptyList(), policy)
 
         assertThat(selectable("2027-01-04T18:00")).isTrue()
         assertThat(selectable("2027-01-04T20:00")).isTrue()
@@ -383,11 +417,26 @@ class CoffeeChatAvailableSlotCalculatorTest {
     }
 
     @Test
+    fun `단건 검증은 절대 시각을 받아 KST 날짜와 시각으로 바꿔 판단한다`() {
+        val lines = listOf(line("18:00", "21:00", MONDAY))
+
+        fun selectable(startAt: String) = calculator.isSelectableStart(lines, Instant.parse(startAt), longBefore, emptyList(), policy(60))
+
+        // 월요일 18:00 KST 는 UTC 로 같은 날 09:00 이다.
+        assertThat(selectable("2027-01-04T09:00:00Z")).isTrue()
+        assertThat(selectable("2027-01-04T09:00:00.000000001Z")).isFalse()
+        // UTC 로 월요일 18:00 인 시각은 KST 로 화요일 03:00 이다.
+        assertThat(selectable("2027-01-04T18:00:00Z")).isFalse()
+        // UTC 로는 일요일이어도 KST 로 월요일이면 월요일 줄을 쓴다.
+        assertThat(calculator.isSelectableStart(listOf(line("00:00", "01:00", MONDAY)), Instant.parse("2027-01-03T15:00:00Z"), longBefore, emptyList(), policy(60))).isTrue()
+    }
+
+    @Test
     fun `단건 검증은 점유와 맞닿은 시각은 통과시키고 겹치는 시각은 거절한다`() {
         val lines = listOf(line("18:00", "21:00", MONDAY))
         val occupied = listOf(occupied("2027-01-04T19:00", "2027-01-04T20:00"))
 
-        fun selectable(startAt: String) = calculator.isSelectableStart(lines, LocalDateTime.parse(startAt), longBefore, occupied, policy(60))
+        fun selectable(startAt: String) = calculator.isSelectableStart(lines, kst(startAt), longBefore, occupied, policy(60))
 
         assertThat(selectable("2027-01-04T18:00")).isTrue()
         assertThat(selectable("2027-01-04T18:30")).isFalse()
@@ -409,7 +458,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
                     val inMonthly = startAt.toLocalTime() in day.startTimes
 
                     assertThat(
-                        calculator.isSelectableStart(SCENARIO_LINES, startAt, SCENARIO_NOW, SCENARIO_OCCUPIED, policy),
+                        calculator.isSelectableStart(SCENARIO_LINES, startAt.atZone(KST).toInstant(), SCENARIO_NOW, SCENARIO_OCCUPIED, policy),
                     ).describedAs("$policy $startAt").isEqualTo(inMonthly)
                     if (inMonthly) candidates++ else rejected++
                 }
@@ -437,7 +486,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
         }
     }
 
-    /** 계산기와 다른 방식의 대조용 판정: 약속이 차지하는 모든 분이 어떤 줄 안에 있고 어떤 점유에도 들지 않아야 한다. */
+    /** 계산기와 다른 방식의 대조용 판정: 약속이 차지하는 모든 분이 시작한 날짜의 어떤 줄 안에 있고 어떤 점유에도 들지 않아야 한다. */
     private fun expectedByMinute(
         date: LocalDate,
         minuteOfDay: Int,
@@ -450,7 +499,8 @@ class CoffeeChatAvailableSlotCalculatorTest {
             val at = start.plusMinutes(offset.toLong())
             val minute = at.hour * 60 + at.minute
             val instant = at.atZone(KST).toInstant()
-            SCENARIO_LINES.any { at.dayOfWeek in it.daysOfWeek && minute >= it.startMinute && minute < it.endMinute } &&
+            at.toLocalDate() == date &&
+                SCENARIO_LINES.any { at.dayOfWeek in it.daysOfWeek && minute >= it.startMinute && minute < it.endMinute } &&
                 SCENARIO_OCCUPIED.none { !instant.isBefore(it.startAt) && instant.isBefore(it.endAt) }
         }
     }
@@ -488,7 +538,7 @@ class CoffeeChatAvailableSlotCalculatorTest {
         private val KST = ZoneId.of("Asia/Seoul")
         private val HALF_HOUR_GRID = 0 until 24 * 60 step 30
 
-        /** 여러 요일 줄, 같은 날 맞닿은 줄, 떨어진 줄, 자정을 넘어 이어지는 줄, 월초·월말에 걸리는 줄을 섞었다. */
+        /** 여러 요일 줄, 같은 날 맞닿은 줄, 떨어진 줄, 자정을 사이에 두고 맞닿은 줄, 월초·월말에 걸리는 줄을 섞었다. */
         private val SCENARIO_LINES =
             listOf(
                 line("18:00", "21:00", MONDAY, WEDNESDAY),
