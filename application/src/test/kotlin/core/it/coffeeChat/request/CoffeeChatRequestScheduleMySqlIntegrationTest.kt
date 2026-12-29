@@ -372,6 +372,53 @@ class CoffeeChatRequestScheduleMySqlIntegrationTest {
     }
 
     @Test
+    fun `안내와 리마인드 후보는 기한 안의 대기 신청 가운데 이번 회차에 그 종류를 아직 처리하지 않은 것이다`() {
+        val old = NOW.minus(Duration.ofHours(48))
+        val fresh = fixture.request(requesterId = 1, receiverId = 2, requestedAt = old)
+        val done = fixture.request(requesterId = 1, receiverId = 3, requestedAt = old)
+        val otherKind = fixture.request(requesterId = 1, receiverId = 4, requestedAt = old)
+        val otherRound = fixture.request(requesterId = 1, receiverId = 5, requestedAt = old)
+        fixture.request(requesterId = 2, receiverId = 3, status = "CONFIRMED", requestedAt = old)
+        fixture.request(requesterId = 2, receiverId = 4, status = "REJECTED", requestedAt = old)
+        fixture.request(requesterId = 2, receiverId = 5, status = "WITHDRAWN", requestedAt = old)
+        // 응답 기한이 바로 지금인 신청은 만료 대상이지 리마인드 대상이 아니다.
+        fixture.request(requesterId = 3, receiverId = 4, requestedAt = NOW.minus(Duration.ofDays(7)))
+        val lastMoment = fixture.request(requesterId = 3, receiverId = 5, requestedAt = NOW.minus(Duration.ofDays(7)).plus(MICRO))
+        fixture.reminder(done, "RESPONSE_REMINDER", NOW.minusSeconds(60))
+        fixture.reminder(otherKind, "NO_RESPONSE_NOTICE", NOW.minusSeconds(60))
+        // 다른 회차의 기록은 이번 회차의 처리를 막지 않는다.
+        fixture.reminder(otherRound, "RESPONSE_REMINDER", NOW.minusSeconds(60), roundNo = 2)
+
+        assertThat(responseReminderCandidates()).containsExactly(fresh, otherKind, otherRound, lastMoment)
+        val noticeCandidates =
+            reminderPort
+                .findPendingCandidates(
+                    kind = CoffeeChatReminderKind.NO_RESPONSE_NOTICE,
+                    requestedUntil = NOW.minus(Duration.ofHours(24)),
+                    nudgedAfter = null,
+                    now = NOW,
+                    afterId = null,
+                    limit = 10,
+                ).map { it.requestId.value }
+        assertThat(noticeCandidates).containsExactly(fresh, done, otherRound, lastMoment)
+    }
+
+    @Test
+    fun `만남 리마인드 후보에 확정이 아닌 신청은 들어가지 않는다`() {
+        val confirmed = fixture.request(requesterId = 1, receiverId = 2, status = "CONFIRMED", requestedAt = NOW)
+        fixture.request(requesterId = 3, receiverId = 4, requestedAt = NOW)
+        fixture.request(requesterId = 3, receiverId = 5, status = "REJECTED", requestedAt = NOW)
+        // 확정이 풀렸는데 약속 시각이 남아 있는 행도 읽지 않는다.
+        val released = fixture.request(requesterId = 4, receiverId = 5, status = "CONFIRMED", requestedAt = NOW)
+        jdbc.update("update coffee_chat_requests set status = 'WITHDRAWN' where coffee_chat_request_id = ?", released)
+        val now = FIRST_PROPOSED_AT.minus(Duration.ofHours(2))
+
+        val found = reminderPort.findMeetingCandidates(now, now.plus(Duration.ofHours(28)), null, 10)
+
+        assertThat(found.map { it.party.requestId.value }).containsExactly(confirmed)
+    }
+
+    @Test
     fun `만남 리마인드 후보는 약속이 지금보다 뒤이고 28시간 안인 확정 신청이다`() {
         val id =
             fixture.request(

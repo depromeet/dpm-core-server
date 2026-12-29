@@ -466,7 +466,11 @@ class CoffeeChatRequestScheduleServiceTest {
     fun `잠금을 기다리는 동안 확정 상태가 아니게 됐으면 만남 리마인드를 남기지 않는다`() {
         val request = confirmed()
         fixture.clock.now = EVE_AT
-        whenLocked { fixture.requests.changeStatus(request.requireId(), CoffeeChatRequestStatus.WITHDRAWN, EVE_AT) }
+        // 약속 시각은 남아 있고 상태만 바뀐 경우다(예: 확정 취소). 상태가 바뀐 시각이 리마인드 시각보다 앞이라
+        // 확정 시각 비교로는 걸러지지 않고, 확정 상태 재확인만 이 알림을 막는다.
+        whenLocked {
+            fixture.requests.changeStatus(request.requireId(), CoffeeChatRequestStatus.WITHDRAWN, EVE_AT.minusSeconds(1))
+        }
 
         assertThat(service.remindMeeting()).isZero()
 
@@ -489,6 +493,31 @@ class CoffeeChatRequestScheduleServiceTest {
         fixture.clock.now = EVE_AT
 
         assertThat(service.remindMeeting()).isZero()
+    }
+
+    @Test
+    fun `처리 기록이 이미 있으면 후보로 넘어와도 알림과 푸시를 다시 남기지 않는다`() {
+        val waiting = fixture.existingRequest(requesterId = 1, receiverId = 2, requestedAt = hours(-48))
+        val meeting = confirmed()
+        val waitingCandidate = CoffeeChatReminderCandidate(waiting.requireId(), requester, receiver)
+        val meetingCandidate = CoffeeChatReminderCandidate(meeting.requireId(), requester, receiver)
+        // 다른 실행이 방금 처리를 끝냈다. 후보는 그 전에 읽혔다.
+        fixture.reminders.put(waiting.requireId(), CoffeeChatReminderKind.NO_RESPONSE_NOTICE, NOW)
+        fixture.reminders.put(waiting.requireId(), CoffeeChatReminderKind.RESPONSE_REMINDER, NOW)
+        fixture.reminders.put(meeting.requireId(), CoffeeChatReminderKind.MEETING_EVE, EVE_AT)
+        fixture.reminders.put(meeting.requireId(), CoffeeChatReminderKind.MEETING_DAY, DAY_AT)
+        val processor = fixture.scheduleProcessor
+
+        assertThat(processor.noticeNoResponse(waitingCandidate)).isFalse()
+        assertThat(processor.remindResponse(waitingCandidate)).isFalse()
+        fixture.clock.now = EVE_AT
+        assertThat(processor.remindMeeting(meetingCandidate, CoffeeChatReminderKind.MEETING_EVE)).isFalse()
+        fixture.clock.now = DAY_AT
+        assertThat(processor.remindMeeting(meetingCandidate, CoffeeChatReminderKind.MEETING_DAY)).isFalse()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.pushCalls).isEmpty()
+        assertThat(fixture.reminders.all()).hasSize(4)
     }
 
     @Test
