@@ -68,6 +68,7 @@ import org.springframework.web.context.WebApplicationContext
 import org.springframework.web.method.support.HandlerMethodArgumentResolver
 import org.springframework.web.servlet.config.annotation.EnableWebMvc
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
+import java.net.URLEncoder
 
 /**
  * 커피챗 신청 API 의 경로·권한·JSON 필드 이름·오류 코드·OpenAPI 스펙이 의도와 다르게 바뀌는 것을 막는다.
@@ -209,7 +210,35 @@ class CoffeeChatRequestContractControllerTest {
         mvc.perform(authenticated(json(body(requestKey = REQUEST_KEY, story = "다른 이야기"))))
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value("COFFEE_CHAT_REQUEST-409-06"))
+        // 같은 키로 없는 상대를 적어 보내도 404 가 아니라 409 다. 키가 없으면 404 다.
+        expectError(body(requestKey = REQUEST_KEY, receiverMemberId = "999"), 409, "COFFEE_CHAT_REQUEST-409-06")
+        expectError(body(receiverMemberId = "999"), 404, "COFFEE_CHAT_REQUEST-404-01")
         assertThat(fixture.requests.all()).hasSize(1)
+    }
+
+    @Test
+    fun `장소 검색 결과의 값을 그대로 보내면 201 이고 보낸 값 그대로 돌려준다`() {
+        // 장소 검색 응답의 세 형태: 공급자의 http 링크, 상호를 URL 인코딩한 대체 주소, 주소가 빈 장소.
+        (3L..4L).forEach { fixture.deeper(it) }
+        val encodedName = URLEncoder.encode("카페 & 베이커리 #1", Charsets.UTF_8)
+        val searchResults =
+            listOf(
+                Triple("커피빈 강남역점", "서울 강남구 강남대로 396", "http://www.coffeebean.co.kr"),
+                Triple("카페 & 베이커리 #1", "서울 강남구 테헤란로 1", "https://map.naver.com/p/search/$encodedName"),
+                Triple("이름만 있는 장소", "", "https://map.naver.com/p/search/이름만있는장소"),
+            )
+
+        searchResults.forEachIndexed { index, (name, address, mapUrl) ->
+            val requestBody =
+                body(receiverMemberId = (2 + index).toString(), placeName = name, placeAddress = address, placeMapUrl = mapUrl)
+
+            val place = data(authenticated(json(requestBody)), expectedStatus = 201)["place"]
+
+            assertThat(place["name"].asText()).isEqualTo(name)
+            assertThat(place["address"].asText()).isEqualTo(address)
+            assertThat(place["naverMapUrl"].asText()).isEqualTo(mapUrl)
+        }
+        assertThat(fixture.requests.all().map { it.place.address }).containsExactly("서울 강남구 강남대로 396", "서울 강남구 테헤란로 1", "")
     }
 
     @Test
@@ -224,8 +253,19 @@ class CoffeeChatRequestContractControllerTest {
             body(first = MONDAY_19, second = MONDAY_19) to "COFFEE_CHAT_REQUEST-400-04",
             body(first = "2026-12-28T19:00:00+09:00") to "COFFEE_CHAT_REQUEST-400-05",
             body(placeName = " ") to "COFFEE_CHAT_REQUEST-400-06",
-            body(placeAddress = "") to "COFFEE_CHAT_REQUEST-400-06",
-            body(placeMapUrl = "http://map.naver.com/p/search/cafe") to "COFFEE_CHAT_REQUEST-400-07",
+            body(placeAddress = "가".repeat(256)) to "COFFEE_CHAT_REQUEST-400-06",
+            body(placeMapUrl = "ftp://map.naver.com/p/search/cafe") to "COFFEE_CHAT_REQUEST-400-07",
+            body(placeMapUrl = "https://user@map.naver.com/p/search/cafe") to "COFFEE_CHAT_REQUEST-400-07",
+            body(placeMapUrl = "https://map.naver.com/p/search/ca fe") to "COFFEE_CHAT_REQUEST-400-07",
+            body(placeMapUrl = "https://map.naver.com/" + "a".repeat(979)) to "COFFEE_CHAT_REQUEST-400-07",
+            // 오픈채팅 주소는 장소 링크 자리에 넣을 수 없다.
+            body(placeMapUrl = OPEN_CHAT_URL) to "COFFEE_CHAT_REQUEST-400-07",
+            body(placeMapUrl = "https://OPEN.KAKAO.COM/o/sAbCdEfg") to "COFFEE_CHAT_REQUEST-400-07",
+            // JSON 의 \ud83d 는 짝이 없는 서로게이트다. 저장하기 전에 필드별 오류로 거절한다.
+            body(story = "안녕하세요\\ud83d") to "COFFEE_CHAT_REQUEST-400-01",
+            body(placeName = "카페\\ud83d") to "COFFEE_CHAT_REQUEST-400-06",
+            body(placeAddress = "\\ude00서울") to "COFFEE_CHAT_REQUEST-400-06",
+            body(placeMapUrl = "https://map.naver.com/p/search/\\ud83d") to "COFFEE_CHAT_REQUEST-400-07",
             body(openChatUrl = "https://open.kakao.com.evil.com/o/sAbCdEfg") to "COFFEE_CHAT_REQUEST-400-08",
             body(openChatUrl = "http://open.kakao.com/o/sAbCdEfg") to "COFFEE_CHAT_REQUEST-400-08",
             body(openChatUrl = "https://user@open.kakao.com/o/sAbCdEfg") to "COFFEE_CHAT_REQUEST-400-08",
@@ -371,6 +411,11 @@ class CoffeeChatRequestContractControllerTest {
             .contains("인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)")
             .contains("계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리")
 
+        // 재전송 응답에서 지금 값으로 나가는 것(상태, 상대의 이름·파트)과 이력 제한의 범위를 사실대로 적는다.
+        assertThat(operation["description"].asText())
+            .contains("receiver 의 이름·파트는 지금의 프로필")
+            .contains("기수와 무관하게 내가 보낸 신청 전체")
+
         val schemas = document["components"]["schemas"]
         val request = schemas["CoffeeChatRequestCreateRequest"]
         assertThat(request["properties"].fieldNames().asSequence().toList())
@@ -395,6 +440,9 @@ class CoffeeChatRequestContractControllerTest {
             .containsExactlyInAnyOrder("name", "address", "naverMapUrl")
         assertThat(schemas["CoffeeChatRequestPlaceRequest"]["required"].map { it.asText() })
             .containsExactlyInAnyOrder("name", "address", "naverMapUrl")
+        assertThat(schemas["CoffeeChatRequestPlaceRequest"]["properties"]["address"]["description"].asText()).contains("0 ~ 255자")
+        assertThat(schemas["CoffeeChatRequestPlaceRequest"]["properties"]["naverMapUrl"]["description"].asText())
+            .contains("http 또는 https", "1000자 이하", "open.kakao.com")
 
         val response = schemas["CoffeeChatRequestCreateResponse"]["properties"]
         assertThat(response.fieldNames().asSequence().toList())

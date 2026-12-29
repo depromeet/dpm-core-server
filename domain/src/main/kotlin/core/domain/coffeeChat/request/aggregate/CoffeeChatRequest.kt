@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit
 /**
  * 커피챗 신청 한 건. 신청자가 상대에게 이야기·장소·오픈채팅 링크와 함께 후보 일시 두 개를 제안한 기록이다.
  *
- * - 신청은 만들어진 기수에 속한다([cohortId]). 대기 한도·중복·재신청 제한은 같은 기수의 신청끼리만 따진다.
+ * - 신청이 만들어진 기수를 함께 남긴다([cohortId]). 대기 한도·중복·재신청 제한은 기수로 나누지 않고 회원 기준으로 따진다.
  * - 일정 제안은 회차([CoffeeChatProposalRound])로 따로 쌓는다. 이 객체는 최초 회차([firstRound])와
  *   지금 응답을 기다리는 회차의 번호·기한([currentRoundNo], [responseDueAt])을 함께 들고 있다.
  * - [statusChangedAt] 은 지금 상태가 된 시각이다. 거절된 신청의 재신청 제한은 이 시각부터 센다.

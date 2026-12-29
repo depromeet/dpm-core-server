@@ -29,8 +29,8 @@ import java.time.Instant
     ],
     indexes = [
         Index(
-            name = "idx_coffee_chat_requests_requester_cohort_status",
-            columnList = "requester_member_id, cohort_id, status, receiver_member_id",
+            name = "idx_coffee_chat_requests_requester_status_receiver",
+            columnList = "requester_member_id, status, receiver_member_id",
         ),
         Index(
             name = "idx_coffee_chat_requests_receiver_cohort_status",
@@ -59,7 +59,7 @@ class CoffeeChatRequestEntity(
     val placeName: String,
     @Column(name = "place_address", nullable = false, length = 255)
     val placeAddress: String,
-    @Column(name = "place_map_url", nullable = false, length = 500)
+    @Column(name = "place_map_url", nullable = false, length = 1000)
     val placeMapUrl: String,
     @Column(name = "open_chat_url", nullable = false, length = 255)
     val openChatUrl: String,

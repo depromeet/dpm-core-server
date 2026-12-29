@@ -20,7 +20,7 @@ data class CoffeeChatRequestEligibilityResponse(
                 "ALREADY_PENDING_TO_TARGET: 이 상대에게 보낸 신청이 응답 대기 중, " +
                 "REAPPLY_COOLDOWN: 이 상대에게 보낸 신청이 거절·만료된 뒤 7일이 지나지 않음, " +
                 "SENT_PENDING_LIMIT_REACHED: 보낸 대기 신청이 이미 3건. " +
-                "대기·거절·만료는 현재 기수에 보낸 신청만 따지고, 응답 기한이 지난 대기 신청은 만료로 본다. " +
+                "대기·거절·만료는 기수와 무관하게 내가 보낸 신청 전체로 따지고, 응답 기한이 지난 대기 신청은 만료로 본다. " +
                 "값이 늘어날 수 있으므로 모르는 값은 신청할 수 없음으로 처리한다",
         nullable = true,
     )

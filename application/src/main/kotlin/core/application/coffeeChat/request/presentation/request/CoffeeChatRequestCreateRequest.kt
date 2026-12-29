@@ -15,7 +15,8 @@ data class CoffeeChatRequestCreateRequest(
     @field:Schema(
         description =
             "상대에게 전할 이야기. 1 ~ 300자이며 공백만으로는 보낼 수 없다. " +
-                "글자 수는 유니코드 코드포인트로 센다(이모지 한 개는 대개 한 글자). 앞뒤 공백을 다듬지 않고 그대로 저장한다",
+                "글자 수는 유니코드 코드포인트로 센다(이모지 한 개는 대개 한 글자). 앞뒤 공백을 다듬지 않고 그대로 저장한다. " +
+                "짝이 없는 서로게이트가 있으면 400 이다",
         example = "서버 개발 커리어에 대해 이야기 나누고 싶어요.",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
@@ -25,7 +26,7 @@ data class CoffeeChatRequestCreateRequest(
         description =
             "첫 번째 후보 일시(커피챗 시작 시각). UTC 오프셋을 포함한 ISO-8601 문자열이다(예: +09:00 또는 Z). " +
                 "오프셋이 없는 값은 400 이다. 현재보다 뒤여야 하고 KST 기준 정각 또는 30분이어야 하며(초 이하 0), " +
-                "상대가 그 요일에 등록한 가능한 시간 안에 있어야 한다",
+                "상대가 그 KST 요일에 등록한 가능한 시간의 시작과 끝 사이에 있어야 한다",
         example = "2027-01-04T19:00:00+09:00",
         type = "string",
         format = "date-time",
@@ -58,7 +59,8 @@ data class CoffeeChatRequestCreateRequest(
     @field:Schema(
         description =
             "같은 신청을 다시 보내도 한 건만 만들기 위한 요청 키(UUID). 생략할 수 있다. " +
-                "같은 키와 같은 내용으로 다시 보내면 새로 만들지 않고 처음 만든 신청을 200 으로 돌려준다. " +
+                "같은 키와 같은 내용으로 다시 보내면 새로 만들지 않고 처음 만든 신청을 200 으로 돌려준다" +
+                "(status 는 지금 상태, receiver 의 이름·파트는 지금의 프로필). " +
                 "같은 키인데 내용이 다르면 409(COFFEE_CHAT_REQUEST-409-06) 다. 대소문자는 구분하지 않는다",
         example = "3f2a7c1e-9b4d-4e8a-a1c2-5d6e7f8091ab",
         nullable = true,
@@ -74,7 +76,7 @@ data class CoffeeChatRequestPlaceRequest(
     val name: String?,
     @field:NotNull(message = "place.address 는 필수입니다")
     @field:Schema(
-        description = "장소 주소. 1 ~ 255자",
+        description = "장소 주소. 0 ~ 255자. 장소 검색 결과에 주소가 없으면 빈 문자열을 그대로 보낸다",
         example = "서울 강남구 강남대로 396",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
@@ -82,8 +84,9 @@ data class CoffeeChatRequestPlaceRequest(
     @field:NotNull(message = "place.naverMapUrl 은 필수입니다")
     @field:Schema(
         description =
-            "장소 링크. https 로 시작하는 주소만 받는다(500자 이하). " +
-                "http, 사용자 정보(@), 공백·한글 등 ASCII 가 아닌 문자가 있으면 400 이다",
+            "장소 링크. 장소 검색 결과의 naverMapUrl 을 그대로 보낸다. http 또는 https 주소이고 1000자 이하다. " +
+                "호스트가 없거나, 사용자 정보(@)·공백·제어 문자가 있거나, 호스트가 open.kakao.com 이면 400 이다. " +
+                "한글 등 ASCII 가 아닌 문자는 받는다",
         example = "https://map.naver.com/p/search/%EC%BB%A4%ED%94%BC%EB%B9%88",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )

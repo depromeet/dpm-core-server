@@ -15,7 +15,8 @@ import java.time.Instant
  *
  * 기획 답변이 오면 바꿀 곳은 [isWithinAvailableRange] 한 곳이다. 소요 시간이 정해지면 이 함수를
  * [CoffeeChatAvailableSlotCalculator.isSelectableStart] 호출로 바꾸고, 확정 일정 겹침 검사도 그때 같은 자리에 더한다.
- * 호출하는 쪽(신청 생성)은 그대로 둔다.
+ * 자정을 넘는 약속(전날 24:00 줄에 이어지는 다음 날 00:00 시작 포함)을 받을지도 그 답에 따라 같은 자리에서 정한다.
+ * 지금은 받지 않는다. 호출하는 쪽(신청 생성)은 그대로 둔다.
  */
 object CoffeeChatProposedTimeRule {
     private const val GRID_SECONDS = CoffeeChatAvailableTime.MINUTE_UNIT * 60L
@@ -32,8 +33,11 @@ object CoffeeChatProposedTimeRule {
      *
      * 끝 시각까지 포함해서 넉넉하게 본다. 마지막으로 신청할 수 있는 시작 시각이 정해지지 않았으므로,
      * 어떤 답이 와도 허용될 수 없는 시각(그 요일의 모든 줄 밖)만 거른다.
-     * 줄이 24:00 에 끝나면 그 끝은 다음 날 00:00 과 같은 순간이라, 다음 날 00:00 시작도 전날 줄에 닿은 것으로 본다.
-     * 양 끝을 포함하므로 맞닿은 두 줄은 따로 합치지 않아도 하나로 이어진 것과 결과가 같다.
+     * 양 끝을 포함하므로 같은 요일의 맞닿은 두 줄은 따로 합치지 않아도 하나로 이어진 것과 결과가 같다.
+     *
+     * 후보가 속한 KST 요일의 줄만 본다. 24:00 에 끝나는 줄의 끝은 다음 날 00:00 과 같은 순간이지만,
+     * 다음 날 00:00 시작은 다음 날 요일의 줄로만 판단하고 전날 줄에 닿았다는 이유로 받지 않는다.
+     * 가능 시각 계산([CoffeeChatAvailableSlotCalculator])이 자정을 넘는 약속을 후보에서 빼는 것과 같은 기준이다.
      */
     fun isWithinAvailableRange(
         startAt: Instant,
@@ -42,13 +46,6 @@ object CoffeeChatProposedTimeRule {
         val local = startAt.atZone(CoffeeChatAvailableSlotCalculator.ZONE)
         val day = local.dayOfWeek
         val minute = local.toLocalTime().toSecondOfDay() / SECONDS_PER_MINUTE
-        return availableTimes.any { line ->
-            (day in line.daysOfWeek && minute in line.startMinute..line.endMinute) ||
-                (
-                    minute == 0 &&
-                        line.endMinute == CoffeeChatAvailableTime.MINUTES_PER_DAY &&
-                        day.minus(1) in line.daysOfWeek
-                )
-        }
+        return availableTimes.any { line -> day in line.daysOfWeek && minute in line.startMinute..line.endMinute }
     }
 }

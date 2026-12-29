@@ -4,6 +4,9 @@ package core.domain.coffeeChat.request.exception
 enum class CoffeeChatRequestViolation {
     STORY_BLANK,
     STORY_TOO_LONG,
+
+    /** 짝이 없는 서로게이트처럼 저장할 수 없는 글자가 있다. */
+    STORY_MALFORMED,
     PROPOSED_TIME_NOT_HALF_HOUR_UNIT,
     PROPOSED_TIMES_DUPLICATED,
     PLACE_NAME_INVALID,

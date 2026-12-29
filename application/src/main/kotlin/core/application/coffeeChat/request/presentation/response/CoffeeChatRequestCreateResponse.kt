@@ -24,7 +24,7 @@ data class CoffeeChatRequestCreateResponse(
     val requestedAt: Instant,
     @field:Schema(description = "상대가 응답해야 하는 기한(UTC, ISO-8601). 신청 시각에서 7일 뒤다")
     val responseDueAt: Instant,
-    @field:Schema(description = "신청을 받은 회원")
+    @field:Schema(description = "신청을 받은 회원. 이름과 파트는 응답 시점의 프로필이다(재전송 응답에서도 처음 신청 때 값이 아니다)")
     val receiver: CoffeeChatRequestMemberResponse,
     @field:Schema(description = "첫 번째 후보 일시(UTC, ISO-8601). 신청자가 보낸 순서 그대로다")
     val firstProposedAt: Instant,
@@ -36,7 +36,10 @@ data class CoffeeChatRequestCreateResponse(
     val story: String,
 ) {
     companion object {
-        /** 처음 신청할 때의 값으로 만든다. 일정과 응답 기한은 최초 회차 기준이고 상태만 지금 값이다. */
+        /**
+         * 처음 신청할 때의 값으로 만든다. 일정과 응답 기한은 최초 회차 기준이다.
+         * 상태와 상대의 이름·파트([receiver])만 지금 값이다. 신청에는 상대의 이름·파트를 따로 남기지 않는다.
+         */
         fun of(
             request: CoffeeChatRequest,
             receiver: MemberProfile,
@@ -79,8 +82,8 @@ data class CoffeeChatRequestMemberResponse(
 data class CoffeeChatRequestPlaceResponse(
     @field:Schema(description = "장소 이름")
     val name: String,
-    @field:Schema(description = "장소 주소")
+    @field:Schema(description = "장소 주소. 주소가 없는 장소는 빈 문자열이다")
     val address: String,
-    @field:Schema(description = "장소 링크(https)")
+    @field:Schema(description = "장소 링크(http 또는 https). 신청자가 보낸 값 그대로다")
     val naverMapUrl: String,
 )

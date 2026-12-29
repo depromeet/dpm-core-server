@@ -3,8 +3,9 @@ package core.domain.coffeeChat.request.port.outbound
 import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatSentRequest
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestKey
-import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
+import java.time.Duration
+import java.time.Instant
 
 /**
  * 커피챗 신청 저장소.
@@ -23,16 +24,22 @@ interface CoffeeChatRequestPersistencePort {
     ): CoffeeChatRequest?
 
     /**
-     * 신청 이력 판정에 필요한 신청만 읽는다. 모두 [requesterId] 가 [cohortId] 기수에 **보낸** 신청이다.
-     * - 상대와 무관하게, 저장된 상태가 대기인 신청 전부(대기 한도 판정)
-     * - [targetId] 에게 보낸 신청 중 거절·만료된 것(재신청 제한 판정)
+     * [now] 시점의 신청 이력 판정에 필요한 신청만 읽는다. 모두 [requesterId] 가 **보낸** 신청이며 기수로 거르지 않는다.
+     * 이전 기수에 보낸 신청도 아직 유효하면 대기 한도와 재신청 제한에 들어간다.
+     * - 상대와 무관하게, 응답 기한이 [now] 보다 뒤인 대기 신청 전부(대기 한도와 같은 상대 대기 판정)
+     * - [targetId] 에게 보낸 신청 중 거절되거나 만료된 지 [reapplyWait] 가 지나지 않은 것(재신청 제한 판정).
+     *   응답 기한이 지났는데 상태가 아직 대기로 남아 있는 신청도 그 기한에 만료된 것으로 읽는다.
+     * 그보다 오래된 신청과 확정된 신청은 판정에 쓰이지 않으므로 읽지 않는다.
      *
      * [targetId] 가 [requesterId] 에게 보낸 신청은 읽지 않는다. 서로 신청하는 교차 신청을 막을지는 기획에서
      * 아직 정하지 않았고, 정해지면 이 조회의 방향 조건을 바꾼다.
+     *
+     * @param now 판정 시각. 호출자는 읽은 결과를 같은 시각으로 판정해야 한다. 마이크로초까지만 쓴다
      */
     fun findSentHistory(
         requesterId: MemberId,
-        cohortId: CohortId,
         targetId: MemberId,
+        now: Instant,
+        reapplyWait: Duration,
     ): List<CoffeeChatSentRequest>
 }

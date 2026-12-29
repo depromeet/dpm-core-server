@@ -29,7 +29,7 @@ enum class CoffeeChatRequestExceptionCode(
     INVALID_PLACE_MAP_URL(
         HttpStatus.BAD_REQUEST,
         "COFFEE_CHAT_REQUEST-400-07",
-        "장소 지도 링크는 https 로 시작하는 주소여야 합니다",
+        "장소 지도 링크는 http 또는 https 주소여야 하며 오픈채팅 링크는 넣을 수 없습니다",
     ),
     INVALID_OPEN_CHAT_URL(
         HttpStatus.BAD_REQUEST,

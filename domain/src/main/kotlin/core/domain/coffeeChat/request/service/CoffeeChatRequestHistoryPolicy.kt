@@ -8,7 +8,7 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * 신청자가 이번 기수에 보낸 신청 이력으로 새 신청을 막을지 판정한다.
+ * 신청자가 보낸 신청 이력으로 새 신청을 막을지 판정한다. 기수로 나누지 않는다. 이전 기수에 보낸 신청도 같은 규칙으로 센다.
  *
  * 판정 순서(앞에서 걸리면 뒤는 보지 않는다). 이 상대에 대한 사유를 먼저 돌려줘 명함 화면이 더 구체적인 이유를 보여 주게 한다.
  * 1. 같은 상대에게 보낸 신청이 아직 응답을 기다림 → [CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET]

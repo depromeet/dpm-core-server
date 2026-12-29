@@ -1,7 +1,6 @@
 package core.application.coffeeChat.request.application.service
 
 import core.application.common.exception.BusinessException
-import core.application.support.CoffeeChatDeeperTestFixture
 import core.application.support.CoffeeChatRequestTestFixture
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_20
@@ -12,6 +11,7 @@ import core.application.support.CoffeeChatRequestTestFixture.Companion.STORY
 import core.application.support.CoffeeChatRequestTestFixture.Companion.body
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.coffeeChat.setting.vo.CoffeeChatAvailableTime
 import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberPart
 import core.domain.member.enums.MemberStatus
@@ -21,6 +21,8 @@ import core.domain.notification.inbox.enums.InboxNotificationCategory
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.jupiter.api.Test
+import java.net.URLEncoder
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 
@@ -110,6 +112,15 @@ class CoffeeChatRequestCommandServiceTest {
                 .isEqualTo("COFFEE_CHAT_REQUEST-400-01")
         }
         assertThat(fixture.requests.all()).isEmpty()
+
+        // 짝이 없는 서로게이트는 저장할 수 없는 글자다. 길이와 무관하게 거절한다.
+        listOf("\uD83D", "안녕\uD83D하세요", "\uDE00안녕하세요", "안녕\uDE00\uD83D", "😀\uD83D").forEach { story ->
+            assertThat(codeOf { service.create(requester, body(story = story)) })
+                .describedAs("unpaired surrogate")
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-01")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.events).isEmpty()
 
         // 이모지는 UTF-16 으로 두 칸이지만 한 글자로 센다. 300개(600칸)는 통과한다.
         listOf("a", "가".repeat(300), "😀".repeat(300), "  앞뒤 공백도 그대로 저장한다  ").forEachIndexed { index, story ->
@@ -218,31 +229,28 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
-    fun `24시에 끝나는 줄은 다음 날 0시 시작까지 받는다`() {
-        val nightOwl = fixture.deeper(3, availableTimes = listOf(CoffeeChatDeeperTestFixture.SUNDAY_LAST_SLOT))
+    fun `24시에 끝나는 줄이라도 다음 날 0시 시작은 다음 날 요일의 줄로만 판단한다`() {
+        val sundayNight = CoffeeChatAvailableTime.of(setOf(DayOfWeek.SUNDAY), 23 * 60, 24 * 60, null)
+        val nightOwl = fixture.deeper(3, availableTimes = listOf(sundayNight))
+        val request = { second: String ->
+            body(receiverMemberId = nightOwl.value, firstProposedAt = "2027-01-03T23:00:00+09:00", secondProposedAt = second)
+        }
 
-        // 일요일 23:30 ~ 24:00 줄: 일요일 23:30 과 월요일 00:00 은 받고 월요일 00:30 은 받지 않는다.
-        assertThat(
-            codeOf {
-                service.create(
-                    requester,
-                    body(
-                        receiverMemberId = nightOwl.value,
-                        firstProposedAt = "2027-01-03T23:30:00+09:00",
-                        secondProposedAt = "2027-01-04T00:30:00+09:00",
-                    ),
-                )
-            },
-        ).isEqualTo("COFFEE_CHAT_REQUEST-409-05")
-        service.create(
-            requester,
-            body(
-                receiverMemberId = nightOwl.value,
-                firstProposedAt = "2027-01-03T23:30:00+09:00",
-                secondProposedAt = "2027-01-04T00:00:00+09:00",
-            ),
+        // 일요일 23:00 ~ 24:00 줄: 그 줄의 끝과 같은 순간인 월요일 00:00 은 월요일 줄이 없으므로 받지 않는다.
+        assertThat(codeOf { service.create(requester, request("2027-01-04T00:00:00+09:00")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+        assertThat(codeOf { service.create(requester, request("2027-01-04T00:30:00+09:00")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+        assertThat(fixture.requests.all()).isEmpty()
+
+        // 월요일에 00:00 부터 시작하는 줄이 있으면 그 줄로 받는다.
+        fixture.deepers.setting(
+            nightOwl,
+            CoffeeChatRequestTestFixture.COHORT,
+            open = true,
+            availableTimes = listOf(sundayNight, CoffeeChatAvailableTime.of(setOf(DayOfWeek.MONDAY), 0, 60, null)),
         )
-        assertThat(fixture.requests.all()).hasSize(1)
+        assertThat(service.create(requester, request("2027-01-04T00:00:00+09:00")).created).isTrue()
     }
 
     @Test
@@ -304,44 +312,154 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
-    fun `장소 링크는 https 주소만 받고 이름과 주소는 비어 있을 수 없다`() {
+    fun `장소 링크는 http 와 https 주소를 받고 형식이 틀리면 400 이다`() {
         listOf(
-            "http://map.naver.com/p/search/cafe",
-            "https://user@map.naver.com/p/search/cafe",
-            "https://map.naver.com/p/search/커피빈",
-            " https://map.naver.com/p/search/cafe",
-            "https://map.naver.com/p/search/ca fe",
-            "https://map.naver.com/p/search/cafe\n",
-            "javascript:alert(1)",
             "ftp://map.naver.com/cafe",
+            "javascript:alert(1)",
+            "intent://map.naver.com/p/search/cafe",
+            "//map.naver.com/p/search/cafe",
+            "map.naver.com/p/search/cafe",
+            "https:/map.naver.com/p/search/cafe",
+            // 호스트가 없다
             "https://",
             "https:///cafe",
-            "map.naver.com/p/search/cafe",
-            "https://map.naver.com/" + "a".repeat(480),
+            "http://:80/cafe",
+            "https://?q=cafe",
+            "https://./cafe",
+            "https://map.naver.com:port/cafe",
+            // 사용자 정보
+            "https://user@map.naver.com/p/search/cafe",
+            "https://user:pw@map.naver.com/p/search/cafe",
+            "https://map.naver.com@evil.example/p/search/cafe",
+            // 공백과 제어 문자, 보이지 않는 서식 문자
+            " https://map.naver.com/p/search/cafe",
+            "https://map.naver.com/p/search/cafe ",
+            "https://map.naver.com/p/search/ca fe",
+            "https://map.naver.com/p/search/cafe\n",
+            "https://map.naver.com/p/search/cafe\t",
+            "https://map.naver.com/p/search/cafe\u0000",
+            "https://map.naver.com/p/search/ca\u00A0fe",
+            "https://map.naver.com/p/search/ca\u3000fe",
+            "https://map.naver.com/p/search/cafe\u200B",
+            "https://map.naver.com/p/search/\u202Eefac",
+            // 짝이 없는 서로게이트
+            "https://map.naver.com/p/search/cafe\uD83D",
+            "https://map.naver.com/p/search/\uDE00cafe",
+            // 1000자 초과
+            "https://map.naver.com/" + "a".repeat(979),
+            "https://map.naver.com/" + "가".repeat(979),
             "",
         ).forEach { url ->
             assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
                 .describedAs(url)
                 .isEqualTo("COFFEE_CHAT_REQUEST-400-07")
         }
-        listOf("", "  ", "가".repeat(101)).forEach { name ->
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.events).isEmpty()
+
+        listOf(
+            // 공급자가 준 업체 홈페이지 주소는 http 일 수 있다.
+            "http://www.coffeebean.co.kr",
+            "http://www.coffeebean.co.kr/store/store_view.asp?seq=1&name=gangnam#map",
+            "https://www.instagram.com/cafe",
+            "HTTP://Example.com/Cafe",
+            "https://example.com:8443/cafe",
+            "https://[2001:db8::1]:8443/cafe",
+            // 한글 같은 비 ASCII 문자는 경로에도 호스트에도 받는다.
+            "https://map.naver.com/p/search/커피빈 강남역점".replace(" ", "%20"),
+            "https://커피빈.한국/매장",
+            // 호스트만 본다. 경로에 오픈채팅 주소와 같은 글자가 있어도 다른 호스트면 받는다.
+            "https://example.com/open.kakao.com",
+            "https://not-open.kakao.com/cafe",
+            // 1000자까지. 이모지처럼 UTF-16 두 칸인 글자도 한 글자로 센다.
+            "https://map.naver.com/" + "a".repeat(978),
+            "https://map.naver.com/" + "😀".repeat(978),
+        ).forEachIndexed { index, url ->
+            val receiver = fixture.deeper(20L + index)
+            confirmAll()
+            service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
+            assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
+        }
+    }
+
+    @Test
+    fun `장소 링크 자리에는 오픈채팅 주소를 넣을 수 없다`() {
+        // 오픈채팅 링크는 확정 뒤에만 보여 주는 값이다. 대기 중에도 보이는 장소 링크로 먼저 드러내지 못하게 한다.
+        listOf(
+            OPEN_CHAT_URL,
+            "http://open.kakao.com/o/sAbCdEfg",
+            "https://open.kakao.com",
+            "https://open.kakao.com?o=sAbCdEfg",
+            "https://open.kakao.com#sAbCdEfg",
+            "https://open.kakao.com:443/o/sAbCdEfg",
+            "https://OPEN.KAKAO.COM/o/sAbCdEfg",
+            "HTTPS://Open.Kakao.Com/o/sAbCdEfg",
+            "https://open.kakao.com./o/sAbCdEfg",
+            // 브라우저가 같은 호스트로 읽는 변형
+            "https://open.kakao.com\\o\\sAbCdEfg",
+            "https://open%2Ekakao%2Ecom/o/sAbCdEfg",
+            "https://ｏｐｅｎ.kakao.com/o/sAbCdEfg",
+            "https://open。kakao。com/o/sAbCdEfg",
+        ).forEach { url ->
+            assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
+                .describedAs(url)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-07")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+    }
+
+    @Test
+    fun `장소 이름은 1자에서 100자까지이고 주소는 빈 값부터 255자까지 받는다`() {
+        listOf("", "  ", "가".repeat(101), "카페\uD83D", "\uDE00카페").forEach { name ->
             assertThat(codeOf { service.create(requester, body(placeName = name)) })
                 .describedAs("name length=${name.length}")
                 .isEqualTo("COFFEE_CHAT_REQUEST-400-06")
         }
-        listOf("", "  ", "가".repeat(256)).forEach { address ->
+        listOf("가".repeat(256), "서울\uD83D", "\uDE00서울").forEach { address ->
             assertThat(codeOf { service.create(requester, body(placeAddress = address)) })
                 .describedAs("address length=${address.length}")
                 .isEqualTo("COFFEE_CHAT_REQUEST-400-06")
         }
         assertThat(fixture.requests.all()).isEmpty()
 
-        // 장소 검색 결과의 링크는 지도가 아닌 업체 홈페이지일 수도 있다. https 면 호스트는 가리지 않는다.
-        service.create(
-            requester,
-            body(placeName = "가".repeat(100), placeAddress = "나".repeat(255), placeMapUrl = "https://www.instagram.com/cafe"),
-        )
-        assertThat(fixture.requests.all().single().place.mapUrl).isEqualTo("https://www.instagram.com/cafe")
+        // 주소가 없는 장소는 빈 문자열로 온다.
+        listOf("가".repeat(100) to "나".repeat(255), "😀".repeat(100) to "", "카페" to " ").forEachIndexed { index, (name, address) ->
+            val receiver = fixture.deeper(20L + index)
+            confirmAll()
+            service.create(requester, body(receiverMemberId = receiver.value, placeName = name, placeAddress = address))
+            assertThat(fixture.requests.all().last().place.name).isEqualTo(name)
+            assertThat(fixture.requests.all().last().place.address).isEqualTo(address)
+        }
+    }
+
+    @Test
+    fun `장소 검색 결과의 값을 그대로 보내면 신청할 수 있다`() {
+        // 장소 검색(NaverPlaceSearchAdapter)이 돌려주는 세 가지 형태: 공급자의 http 링크, 링크가 없을 때 상호를
+        // URL 인코딩해 만든 지도 검색 주소, 주소가 빈 장소.
+        val searchResults =
+            listOf(
+                Triple("커피빈 강남역점", "서울 강남구 강남대로 396", "http://www.coffeebean.co.kr"),
+                Triple(
+                    "카페 & 베이커리 #1",
+                    "서울 강남구 테헤란로 1",
+                    "https://map.naver.com/p/search/" + URLEncoder.encode("카페 & 베이커리 #1", Charsets.UTF_8),
+                ),
+                Triple("이름만 있는 장소", "", "https://map.naver.com/p/search/" + URLEncoder.encode("이름만 있는 장소", Charsets.UTF_8)),
+            )
+
+        searchResults.forEachIndexed { index, (name, address, mapUrl) ->
+            val receiver = fixture.deeper(20L + index)
+            val response =
+                service.create(
+                    requester,
+                    body(receiverMemberId = receiver.value, placeName = name, placeAddress = address, placeMapUrl = mapUrl),
+                ).response
+
+            assertThat(response.place.name).isEqualTo(name)
+            assertThat(response.place.address).isEqualTo(address)
+            assertThat(response.place.naverMapUrl).isEqualTo(mapUrl)
+        }
+        assertThat(fixture.requests.all()).hasSize(3)
     }
 
     @Test
@@ -548,23 +666,106 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
-    fun `이전 기수의 대기 거절 만료 신청은 이번 기수 판정에 들어가지 않는다`() {
+    fun `이전 기수에 보낸 신청도 대기 한도와 같은 상대 대기에 들어간다`() {
         val previous = CoffeeChatRequestTestFixture.PREVIOUS_COHORT
-        (3L..5L).forEach {
-            fixture.deeper(it)
-            fixture.existingRequest(requesterId = 1, receiverId = it, cohortId = previous)
-        }
+        (3L..6L).forEach { fixture.deeper(it) }
+        // 이전 기수에 보낸 신청 2건이 아직 응답을 기다린다.
         fixture.existingRequest(requesterId = 1, receiverId = 2, cohortId = previous)
+        fixture.existingRequest(requesterId = 1, receiverId = 3, cohortId = previous)
+
+        // 같은 상대에게는 기수가 바뀌어도 다시 보낼 수 없다.
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-03")
+        // 이번 기수에 한 건을 더 보내면 3건이 되어 한도에 걸린다.
+        assertThat(service.create(requester, body(receiverMemberId = 4)).created).isTrue()
+        assertThat(fixture.requests.all().last().cohortId).isEqualTo(CohortId(19))
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = 5)) }).isEqualTo("COFFEE_CHAT_REQUEST-409-02")
+        assertThat(fixture.requests.all()).hasSize(3)
+    }
+
+    @Test
+    fun `이전 기수에 보낸 신청이 거절되거나 만료된 지 7일이 안 됐으면 재신청 제한이 걸린다`() {
+        val previous = CoffeeChatRequestTestFixture.PREVIOUS_COHORT
+        fixture.deeper(3)
+        fixture.deeper(4)
+        val rejectedAt = NOW.minus(Duration.ofDays(6))
         fixture.existingRequest(
             requesterId = 1,
             receiverId = 2,
             status = CoffeeChatRequestStatus.REJECTED,
-            statusChangedAt = NOW.minusSeconds(10),
+            requestedAt = rejectedAt.minusSeconds(3600),
+            statusChangedAt = rejectedAt,
+            cohortId = previous,
+        )
+        val dueAt = NOW.minus(Duration.ofDays(1))
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 3,
+            status = CoffeeChatRequestStatus.EXPIRED,
+            requestedAt = dueAt.minus(Duration.ofDays(7)),
+            statusChangedAt = dueAt,
+            responseDueAt = dueAt,
+            cohortId = previous,
+        )
+        // 7일이 지난 이전 기수의 거절은 제한에 들어가지 않는다.
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 4,
+            status = CoffeeChatRequestStatus.REJECTED,
+            requestedAt = NOW.minus(Duration.ofDays(30)),
+            statusChangedAt = NOW.minus(Duration.ofDays(7)),
             cohortId = previous,
         )
 
-        assertThat(service.create(requester, body()).created).isTrue()
-        assertThat(fixture.requests.all().last().cohortId).isEqualTo(CohortId(19))
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        assertThat(fixture.deepers.eligibilityChecker.check(requester, target).reapplyAvailableAt)
+            .isEqualTo(rejectedAt.plus(Duration.ofDays(7)))
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = 3)) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+        assertThat(service.create(requester, body(receiverMemberId = 4)).created).isTrue()
+    }
+
+    @Test
+    fun `이력 조회와 판정은 같은 시각을 쓰고 판정에 쓰이지 않는 오래된 신청은 읽지 않는다`() {
+        fixture.deeper(3)
+        // 판정에 쓰이는 것: 기한이 남은 대기(다른 상대 포함), 이 상대의 7일 이내 거절.
+        fixture.existingRequest(requesterId = 1, receiverId = 3)
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.REJECTED,
+            statusChangedAt = NOW.minus(Duration.ofDays(7)).plusNanos(1_000),
+        )
+        // 쓰이지 않는 것: 이 상대의 7일 지난 거절·만료, 다른 상대의 거절·기한 지난 대기, 확정.
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.REJECTED,
+            statusChangedAt = NOW.minus(Duration.ofDays(7)),
+        )
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.EXPIRED,
+            requestedAt = NOW.minus(Duration.ofDays(20)),
+            responseDueAt = NOW.minus(Duration.ofDays(13)),
+        )
+        fixture.existingRequest(requesterId = 1, receiverId = 3, status = CoffeeChatRequestStatus.REJECTED)
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 3,
+            requestedAt = NOW.minus(Duration.ofDays(8)),
+            responseDueAt = NOW.minus(Duration.ofDays(1)),
+        )
+        fixture.existingRequest(requesterId = 1, receiverId = 2, status = CoffeeChatRequestStatus.CONFIRMED)
+        // 시계가 마이크로초 아래 값을 가져도 조회와 판정에는 마이크로초로 맞춘 같은 시각이 간다.
+        fixture.clock.now = NOW.plusNanos(999)
+
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-04")
+
+        val query = fixture.requests.historyQueries.single()
+        assertThat(query.now).isEqualTo(NOW)
+        assertThat(query.reapplyWait).isEqualTo(Duration.ofDays(7))
+        assertThat(query.result.map { it.receiverId.value to it.status })
+            .containsExactlyInAnyOrder(3L to CoffeeChatRequestStatus.PENDING, 2L to CoffeeChatRequestStatus.REJECTED)
     }
 
     @Test
@@ -630,6 +831,41 @@ class CoffeeChatRequestCommandServiceTest {
         }
         assertThat(fixture.requests.all()).hasSize(1)
         assertThat(fixture.inbox.all()).hasSize(2)
+    }
+
+    @Test
+    fun `같은 요청 키로 없는 상대를 적어 보내면 404 가 아니라 409 이다`() {
+        service.create(requester, body(requestKey = REQUEST_KEY))
+        val notEligible = fixture.memberRow(8)
+        val eventsBefore = fixture.events.size
+
+        // 회원 행이 없는 상대, 자격이 없는 상대 모두 요청 키 판단이 먼저다.
+        assertThat(codeOf { service.create(requester, body(requestKey = REQUEST_KEY, receiverMemberId = 999)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-06")
+        assertThat(codeOf { service.create(requester, body(requestKey = REQUEST_KEY, receiverMemberId = notEligible.value)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-06")
+        // 두 회원 행은 그대로 ID 오름차순으로 잠근 뒤에 판단한다.
+        assertThat(fixture.events.drop(eventsBefore))
+            .containsExactly("lock:1", "lock:999", "findByKey:1", "lock:1", "lock:8", "findByKey:1")
+
+        // 그 키로 만든 신청이 없으면 없는 상대는 그대로 404 다.
+        assertThat(codeOf { service.create(target, body(requestKey = REQUEST_KEY, receiverMemberId = 999)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-404-01")
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = 999)) }).isEqualTo("COFFEE_CHAT_REQUEST-404-01")
+        assertThat(fixture.requests.all()).hasSize(1)
+    }
+
+    @Test
+    fun `재전송 응답의 상대 이름과 파트는 지금의 프로필이다`() {
+        val first = service.create(requester, body(requestKey = REQUEST_KEY)).response
+        // 신청 뒤에 상대의 파트가 바뀌었다. 신청에는 상대의 이름·파트를 따로 남기지 않는다.
+        fixture.memberRow(2, part = MemberPart.DESIGN)
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY)).response
+
+        assertThat(first.receiver.part).isEqualTo(MemberPart.SERVER)
+        assertThat(replayed.receiver.part).isEqualTo(MemberPart.DESIGN)
+        assertThat(replayed.copy(receiver = first.receiver)).isEqualTo(first)
     }
 
     @Test
@@ -748,6 +984,13 @@ class CoffeeChatRequestCommandServiceTest {
         assertThat(card(fifth).requestable).isTrue()
         // 상대가 보는 내 명함에는 영향이 없다(보낸 방향만 본다).
         assertThat(fixture.deepers.queryService.getDeeperCard(target, requester).requestEligibility.requestable).isTrue()
+    }
+
+    /** 지금까지 만든 신청을 모두 확정으로 바꿔 대기 한도와 같은 상대 제한에서 빼 둔다. */
+    private fun confirmAll() {
+        fixture.requests.all().forEach {
+            fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+        }
     }
 
     private fun codeOf(block: () -> Unit): String {

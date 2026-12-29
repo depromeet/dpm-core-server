@@ -18,6 +18,7 @@ import core.application.support.CoffeeChatRequestTestFixture.Companion.body
 import core.application.support.MutableClock
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.coffeeChat.request.port.outbound.CoffeeChatRequestPersistencePort
 import core.domain.cohort.port.outbound.CohortPersistencePort
 import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
@@ -47,6 +48,7 @@ import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import java.net.URLEncoder
 import java.sql.SQLException
 import java.time.Duration
 import java.time.Instant
@@ -78,6 +80,8 @@ class CoffeeChatRequestMySqlIntegrationTest {
     @Autowired lateinit var purgeService: MemberPurgeService
 
     @Autowired lateinit var cohorts: CohortPersistencePort
+
+    @Autowired lateinit var requestPort: CoffeeChatRequestPersistencePort
 
     @Autowired lateinit var clock: MutableClock
 
@@ -134,8 +138,9 @@ class CoffeeChatRequestMySqlIntegrationTest {
             "coffee_chat_request_rounds:PRIMARY:0:coffee_chat_request_round_id",
             "coffee_chat_request_rounds:uk_coffee_chat_request_rounds_request_round:0:coffee_chat_request_id,round_no",
             "coffee_chat_requests:idx_coffee_chat_requests_receiver_cohort_status:1:receiver_member_id,cohort_id,status",
-            "coffee_chat_requests:idx_coffee_chat_requests_requester_cohort_status:1:" +
-                "requester_member_id,cohort_id,status,receiver_member_id",
+            // 이력 판정은 기수로 거르지 않는다. 신청자 인덱스에 cohort_id 가 없다.
+            "coffee_chat_requests:idx_coffee_chat_requests_requester_status_receiver:1:" +
+                "requester_member_id,status,receiver_member_id",
             "coffee_chat_requests:PRIMARY:0:coffee_chat_request_id",
             "coffee_chat_requests:uk_coffee_chat_requests_requester_request_key:0:requester_member_id,request_key",
         )
@@ -407,10 +412,14 @@ class CoffeeChatRequestMySqlIntegrationTest {
         listOf(
             body(requestKey = REQUEST_KEY, story = "다른 이야기"),
             body(requestKey = REQUEST_KEY, receiverMemberId = 3),
+            // 같은 키로 회원 행이 없는 상대를 적어 보내도 "상대 없음"(404)이 아니라 "키 재사용"(409)이다.
+            body(requestKey = REQUEST_KEY, receiverMemberId = 999),
             body(requestKey = REQUEST_KEY, firstProposedAt = MONDAY_20, secondProposedAt = MONDAY_19),
             body(requestKey = REQUEST_KEY, placeName = "다른 카페"),
             body(requestKey = REQUEST_KEY, openChatUrl = "https://open.kakao.com/o/other"),
         ).forEach { request -> assertCode("COFFEE_CHAT_REQUEST-409-06") { service.create(requester, request) } }
+        // 그 키로 만든 신청이 없는 회원이 같은 요청을 보내면 없는 상대는 그대로 404 다.
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(MemberId(3), body(requestKey = REQUEST_KEY, receiverMemberId = 999)) }
         assertThat(fixture.requestCount()).isEqualTo(1)
         assertThat(fixture.notificationCount()).isEqualTo(2)
     }
@@ -513,21 +522,46 @@ class CoffeeChatRequestMySqlIntegrationTest {
     }
 
     @Test
-    fun `이전 기수의 신청은 판정에 들어가지 않고 새 신청은 현재 기수로 저장된다`() {
-        (3L..5L).forEach {
+    fun `이전 기수에 보낸 신청도 대기 한도와 같은 상대 대기와 재신청 제한에 들어가고 새 신청은 현재 기수로 저장된다`() {
+        // 이전 기수에 보낸 신청: 2, 3 에게 대기 중, 4 에게 5일 전 거절, 6 에게 3일 전 응답 기한이 지난 만료.
+        (2L..3L).forEach {
             fixture.request(requesterId = 1, receiverId = it, requestedAt = NOW.minusSeconds(60), cohortId = PREVIOUS_COHORT)
         }
-        fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW.minusSeconds(60), cohortId = PREVIOUS_COHORT)
+        val rejectedAt = NOW.minus(Duration.ofDays(5))
         fixture.request(
             requesterId = 1,
-            receiverId = 2,
+            receiverId = 4,
             status = "REJECTED",
-            requestedAt = NOW.minusSeconds(60),
+            requestedAt = rejectedAt.minusSeconds(3600),
+            statusChangedAt = rejectedAt,
+            cohortId = PREVIOUS_COHORT,
+        )
+        val dueAt = NOW.minus(Duration.ofDays(3))
+        fixture.request(
+            requesterId = 1,
+            receiverId = 6,
+            status = "EXPIRED",
+            requestedAt = dueAt.minus(Duration.ofDays(7)),
+            statusChangedAt = dueAt,
+            responseDueAt = dueAt,
             cohortId = PREVIOUS_COHORT,
         )
 
-        assertThat(eligibilityChecker.check(requester, target).isRequestable).isTrue()
-        val created = service.create(requester, body())
+        // 같은 상대 대기와 재신청 제한은 기수가 바뀌어도 그대로다. 명함 화면도 같은 판정이다.
+        assertCode("COFFEE_CHAT_REQUEST-409-03") { service.create(requester, body()) }
+        assertCode("COFFEE_CHAT_REQUEST-409-04") { service.create(requester, body(receiverMemberId = 4)) }
+        assertCode("COFFEE_CHAT_REQUEST-409-04") { service.create(requester, body(receiverMemberId = 6)) }
+        assertThat(eligibilityChecker.check(requester, MemberId(4)).reapplyAvailableAt).isEqualTo(rejectedAt.plus(Duration.ofDays(7)))
+        assertThat(deeperQueries.getDeeperCard(requester, target).requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET)
+        assertThat(deeperQueries.getDeeperCard(requester, MemberId(6)).requestEligibility.reapplyAvailableAt)
+            .isEqualTo(dueAt.plus(Duration.ofDays(7)))
+
+        // 이전 기수의 대기 2건에 이번 기수의 1건을 더하면 한도(3건)다.
+        val created = service.create(requester, body(receiverMemberId = 5))
+        fixture.deeper(7)
+        assertCode("COFFEE_CHAT_REQUEST-409-02") { service.create(requester, body(receiverMemberId = 7)) }
+        assertThat(fixture.sentPendingCount(1)).isEqualTo(3)
 
         assertThat(
             jdbc.queryForObject(
@@ -543,6 +577,113 @@ class CoffeeChatRequestMySqlIntegrationTest {
         assertThat(cohorts.hasAnyReference(CohortId(NEXT_COHORT))).isFalse()
         fixture.request(requesterId = 1, receiverId = 3, requestedAt = NOW, cohortId = NEXT_COHORT)
         assertThat(cohorts.hasAnyReference(CohortId(NEXT_COHORT))).isTrue()
+    }
+
+    @Test
+    fun `이력 조회는 판정 시각 기준으로 기한이 남은 대기와 그 상대의 7일 이내 거절 만료만 읽는다`() {
+        val sevenDaysAgo = NOW.minus(Duration.ofDays(7))
+        val justInside = sevenDaysAgo.plusNanos(1_000)
+        // 읽어야 하는 행: 기한이 남은 대기(다른 상대, 이전 기수 포함), 이 상대의 7일 이내 거절·만료·기한 지난 대기.
+        fixture.request(requesterId = 1, receiverId = 3, requestedAt = justInside)
+        fixture.request(requesterId = 1, receiverId = 4, requestedAt = NOW.minusSeconds(60), cohortId = PREVIOUS_COHORT)
+        fixture.request(requesterId = 1, receiverId = 2, status = "REJECTED", requestedAt = sevenDaysAgo, statusChangedAt = justInside)
+        fixture.request(
+            requesterId = 1,
+            receiverId = 2,
+            status = "EXPIRED",
+            requestedAt = justInside.minus(Duration.ofDays(7)),
+            statusChangedAt = NOW,
+            responseDueAt = justInside,
+        )
+        fixture.request(
+            requesterId = 1,
+            receiverId = 2,
+            requestedAt = NOW.minus(Duration.ofDays(8)),
+            responseDueAt = NOW.minus(Duration.ofDays(1)),
+        )
+        // 읽지 않는 행: 정확히 7일이 된 거절·만료·기한 지난 대기, 응답 기한이 정확히 지금인 다른 상대의 대기,
+        // 다른 상대의 거절·만료, 확정, 내가 받은 신청, 다른 신청자의 신청.
+        fixture.request(requesterId = 1, receiverId = 2, status = "REJECTED", requestedAt = sevenDaysAgo.minusSeconds(60), statusChangedAt = sevenDaysAgo)
+        fixture.request(
+            requesterId = 1,
+            receiverId = 2,
+            status = "EXPIRED",
+            requestedAt = sevenDaysAgo.minus(Duration.ofDays(7)),
+            // 만료 처리가 방금 됐어도 응답 기한이 기준이다.
+            statusChangedAt = NOW,
+            responseDueAt = sevenDaysAgo,
+        )
+        fixture.request(requesterId = 1, receiverId = 2, requestedAt = sevenDaysAgo.minus(Duration.ofDays(7)), responseDueAt = sevenDaysAgo)
+        fixture.request(requesterId = 1, receiverId = 5, requestedAt = sevenDaysAgo, responseDueAt = NOW)
+        fixture.request(requesterId = 1, receiverId = 5, status = "REJECTED", requestedAt = NOW.minusSeconds(60))
+        fixture.request(requesterId = 1, receiverId = 5, status = "EXPIRED", requestedAt = NOW.minus(Duration.ofDays(8)))
+        fixture.request(requesterId = 1, receiverId = 2, status = "CONFIRMED", requestedAt = NOW.minusSeconds(60))
+        fixture.request(requesterId = 2, receiverId = 1, requestedAt = NOW.minusSeconds(60))
+        fixture.request(requesterId = 3, receiverId = 2, status = "REJECTED", requestedAt = NOW.minusSeconds(60))
+
+        // 판정 시각이 마이크로초 아래 값을 가져도 컬럼과 같은 정밀도로 비교한다.
+        val read = requestPort.findSentHistory(requester, target, NOW.plusNanos(999), Duration.ofDays(7))
+
+        assertThat(read.map { "${it.receiverId.value}:${it.status}:${it.responseDueAt}" })
+            .containsExactlyInAnyOrder(
+                "3:PENDING:${NOW.plusNanos(1_000)}",
+                "4:PENDING:${NOW.minusSeconds(60).plus(Duration.ofDays(7))}",
+                "2:REJECTED:$NOW",
+                "2:EXPIRED:$justInside",
+                "2:PENDING:${NOW.minus(Duration.ofDays(1))}",
+            )
+
+        // 경계가 한 마이크로초 지나면 7일이 된 순간의 거절·만료는 더 읽지 않고, 기한이 된 대기도 빠진다.
+        val later = requestPort.findSentHistory(requester, target, NOW.plusNanos(1_000), Duration.ofDays(7))
+        assertThat(later.map { "${it.receiverId.value}:${it.status}" })
+            .containsExactlyInAnyOrder("4:PENDING", "2:PENDING")
+    }
+
+    @Test
+    fun `장소 검색 결과의 http 링크와 비 ASCII 링크와 빈 주소를 그대로 저장하고 재전송과 비교해도 같다`() {
+        assertThat(
+            jdbc.queryForObject(
+                "select concat(COLUMN_TYPE, ' ', IS_NULLABLE) from information_schema.COLUMNS " +
+                    "where TABLE_SCHEMA = database() and TABLE_NAME = 'coffee_chat_requests' and COLUMN_NAME = 'place_map_url'",
+                String::class.java,
+            ),
+        ).isEqualTo("varchar(1000) NO")
+        // 1000자(코드포인트)까지 저장한다. 한글과 이모지는 UTF-8 로 3 ~ 4바이트다.
+        val longUrl = "https://map.naver.com/p/search/" + "가".repeat(469) + "😀".repeat(500)
+        val places =
+            listOf(
+                Triple("커피빈 강남역점", "서울 강남구 강남대로 396", "http://www.coffeebean.co.kr"),
+                Triple("이름만 있는 장소", "", "https://map.naver.com/p/search/" + URLEncoder.encode("이름만 있는 장소", Charsets.UTF_8)),
+                Triple("가".repeat(100), "나".repeat(255), longUrl),
+            )
+
+        places.forEachIndexed { index, (name, address, mapUrl) ->
+            val request =
+                body(
+                    receiverMemberId = 2L + index,
+                    placeName = name,
+                    placeAddress = address,
+                    placeMapUrl = mapUrl,
+                    requestKey = "00000000-0000-4000-8000-00000000000$index",
+                )
+
+            val created = service.create(requester, request)
+            // 재전송은 저장된 값과 보낸 값을 비교한다. 저장하면서 글자가 바뀌었다면 409 가 난다.
+            val replayed = service.create(requester, request)
+
+            assertThat(created.created).isTrue()
+            assertThat(replayed.created).isFalse()
+            assertThat(replayed.response).isEqualTo(created.response)
+            val stored =
+                jdbc.queryForMap(
+                    "select place_name, place_address, place_map_url from coffee_chat_requests where coffee_chat_request_id = ?",
+                    created.response.requestId,
+                )
+            assertThat(stored["place_name"]).isEqualTo(name)
+            assertThat(stored["place_address"]).isEqualTo(address)
+            assertThat(stored["place_map_url"]).isEqualTo(mapUrl)
+        }
+        assertThat(longUrl.codePointCount(0, longUrl.length)).isEqualTo(1000)
     }
 
     @Test

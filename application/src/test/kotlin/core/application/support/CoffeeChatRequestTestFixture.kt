@@ -20,6 +20,7 @@ import core.domain.member.enums.MemberPart
 import core.domain.member.enums.MemberStatus
 import core.domain.member.port.outbound.MemberProfile
 import core.domain.member.vo.MemberId
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -40,7 +41,7 @@ class CoffeeChatRequestTestFixture {
     val requests = FakeCoffeeChatRequestPersistencePort(events)
     val inbox = FakeInboxNotificationPersistencePort()
     private val cohorts = FakeActiveCohortQueryUseCase(COHORT.value)
-    val historyService = CoffeeChatRequestHistoryQueryService(requests, cohorts, clock)
+    val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
     val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
     val commandService =
         CoffeeChatRequestCommandService(
@@ -152,12 +153,20 @@ class CoffeeChatRequestTestFixture {
 }
 
 /**
- * 인메모리 커피챗 신청 저장소. 이력 조회의 대상 조건(보낸 신청, 같은 기수, 대기 전부 + 그 상대의 거절·만료)을
- * 운영 쿼리와 같은 규칙으로 흉내 낸다. [events] 에 호출을 남겨 회원 행 잠금보다 먼저 읽지 않는지 확인할 수 있게 한다.
+ * 인메모리 커피챗 신청 저장소. 이력 조회의 대상 조건(보낸 신청, 기수 무관, 기한이 남은 대기 전부 + 그 상대의
+ * 최근 거절·만료)을 운영 쿼리와 같은 규칙으로 흉내 낸다. [events] 에 호출을 남겨 회원 행 잠금보다 먼저 읽지 않는지,
+ * [historyQueries] 에 이력 조회 인자와 결과를 남겨 판정 시각이 하나인지 확인할 수 있게 한다.
  */
 class FakeCoffeeChatRequestPersistencePort(
     private val events: MutableList<String> = mutableListOf(),
 ) : CoffeeChatRequestPersistencePort {
+    data class HistoryQuery(
+        val now: Instant,
+        val reapplyWait: Duration,
+        val result: List<CoffeeChatSentRequest>,
+    )
+
+    val historyQueries = mutableListOf<HistoryQuery>()
     private var sequence = 0L
     private val rows = linkedMapOf<Long, CoffeeChatRequest>()
 
@@ -185,24 +194,36 @@ class FakeCoffeeChatRequestPersistencePort(
     @Synchronized
     override fun findSentHistory(
         requesterId: MemberId,
-        cohortId: CohortId,
         targetId: MemberId,
+        now: Instant,
+        reapplyWait: Duration,
     ): List<CoffeeChatSentRequest> {
         events += "history:$requesterId->$targetId"
-        return rows.values
-            .filter { it.requesterId == requesterId && it.cohortId == cohortId }
-            .filter {
-                it.status == CoffeeChatRequestStatus.PENDING ||
-                    (it.receiverId == targetId && it.status in CLOSED_WITH_REAPPLY_WAIT)
-            }
-            .map {
-                CoffeeChatSentRequest(
-                    receiverId = it.receiverId,
-                    status = it.status,
-                    statusChangedAt = it.statusChangedAt,
-                    responseDueAt = it.responseDueAt,
-                )
-            }
+        val closedAfter = now.minus(reapplyWait)
+        val result =
+            rows.values
+                .filter { it.requesterId == requesterId }
+                .filter {
+                    val pending = it.status == CoffeeChatRequestStatus.PENDING
+                    val closedAt =
+                        when (it.status) {
+                            CoffeeChatRequestStatus.REJECTED -> it.statusChangedAt
+                            CoffeeChatRequestStatus.PENDING, CoffeeChatRequestStatus.EXPIRED -> it.responseDueAt
+                            CoffeeChatRequestStatus.CONFIRMED -> null
+                        }
+                    (pending && it.responseDueAt.isAfter(now)) ||
+                        (it.receiverId == targetId && closedAt != null && closedAt.isAfter(closedAfter))
+                }
+                .map {
+                    CoffeeChatSentRequest(
+                        receiverId = it.receiverId,
+                        status = it.status,
+                        statusChangedAt = it.statusChangedAt,
+                        responseDueAt = it.responseDueAt,
+                    )
+                }
+        historyQueries += HistoryQuery(now, reapplyWait, result)
+        return result
     }
 
     @Synchronized
@@ -279,9 +300,5 @@ class FakeCoffeeChatRequestPersistencePort(
                 responseDueAt = current.responseDueAt,
                 firstRound = current.firstRound,
             )
-    }
-
-    private companion object {
-        val CLOSED_WITH_REAPPLY_WAIT = setOf(CoffeeChatRequestStatus.REJECTED, CoffeeChatRequestStatus.EXPIRED)
     }
 }

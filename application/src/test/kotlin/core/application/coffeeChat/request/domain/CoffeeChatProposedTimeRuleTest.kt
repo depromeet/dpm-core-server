@@ -53,17 +53,23 @@ class CoffeeChatProposedTimeRuleTest {
     }
 
     @Test
-    fun `24시에 끝나는 줄은 다음 날 0시와 맞닿는다`() {
+    fun `24시에 끝나는 줄이라도 다음 날 0시는 다음 날 요일의 줄로만 본다`() {
         val sundayNight = listOf(line(DayOfWeek.SUNDAY, 23 * 60, 24 * 60))
-        val sundayEvening = listOf(line(DayOfWeek.SUNDAY, 22 * 60, 23 * 60 + 30))
+        val sundayNightAndMondayDawn = sundayNight + line(DayOfWeek.MONDAY, 0, 60)
 
         assertThat(within("2027-01-03T23:00:00+09:00", sundayNight)).isTrue()
-        assertThat(within("2027-01-04T00:00:00+09:00", sundayNight)).isTrue()
+        assertThat(within("2027-01-03T23:30:00+09:00", sundayNight)).isTrue()
+        // 일요일 줄의 끝(24:00)과 같은 순간이지만 KST 로는 월요일이다. 월요일 줄이 없으면 받지 않는다.
+        assertThat(within("2027-01-04T00:00:00+09:00", sundayNight)).isFalse()
         assertThat(within("2027-01-04T00:30:00+09:00", sundayNight)).isFalse()
-        // 일요일 0시는 토요일 줄이 있어야 한다.
         assertThat(within("2027-01-03T00:00:00+09:00", sundayNight)).isFalse()
-        // 24시에 끝나지 않는 줄은 다음 날로 넘어가지 않는다.
-        assertThat(within("2027-01-04T00:00:00+09:00", sundayEvening)).isFalse()
+        // 월요일 00:00 부터 시작하는 줄이 있으면 그 줄로 받는다.
+        assertThat(within("2027-01-04T00:00:00+09:00", sundayNightAndMondayDawn)).isTrue()
+        assertThat(within("2027-01-04T01:00:00+09:00", sundayNightAndMondayDawn)).isTrue()
+        // 매일 23:00 ~ 24:00 인 줄도 어느 요일의 00:00 을 받지 않는다.
+        val everyNight = listOf(CoffeeChatAvailableTime.of(DayOfWeek.values().toSet(), 23 * 60, 24 * 60, null))
+        assertThat(within("2027-01-04T00:00:00+09:00", everyNight)).isFalse()
+        assertThat(within("2027-01-04T23:30:00+09:00", everyNight)).isTrue()
     }
 
     @Test

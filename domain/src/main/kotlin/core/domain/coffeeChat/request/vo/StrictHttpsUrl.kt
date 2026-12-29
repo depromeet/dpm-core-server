@@ -4,7 +4,8 @@ import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * 사용자가 보낸 링크를 저장하기 전에 거르는 공통 규칙. 통과한 값만 [URI] 로 돌려준다.
+ * 오픈채팅 링크([CoffeeChatOpenChatUrl])를 저장하기 전에 거르는 규칙. 통과한 값만 [URI] 로 돌려준다.
+ * 장소 지도 링크는 검색 결과를 그대로 받아야 해서 이보다 넓은 규칙([CoffeeChatPlaceMapUrl])을 쓴다.
  *
  * - 앞뒤를 다듬지 않는다. 공백·제어 문자·한글 같은 비 ASCII 문자가 하나라도 있으면 거절한다.
  *   눈에 보이지 않는 문자나 모양이 비슷한 다른 문자로 주소를 속이는 입력을 통째로 막기 위해서다.

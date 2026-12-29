@@ -18,9 +18,11 @@ import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUEST_ROUNDS
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /**
  * 커피챗 신청 저장소. 읽기와 쓰기를 모두 jOOQ 로 하고, 시각은 다른 테이블과 같이 UTC 기준 DATETIME(6) 으로 읽고 쓴다.
@@ -120,12 +122,29 @@ class CoffeeChatRequestRepository(
                 )
             }
 
+    /**
+     * 조건은 [CoffeeChatSentRequest.isPendingAt], [CoffeeChatSentRequest.closedAt] 과 같은 기준이다.
+     * - 대기: 저장된 상태가 PENDING 이고 응답 기한이 [now] 보다 뒤
+     * - 그 상대의 재신청 제한: 거절은 status_changed_at, 만료(기한이 지난 PENDING 포함)는 response_due_at 이
+     *   [now] - [reapplyWait] 보다 뒤
+     * 기수(cohort_id)로는 거르지 않는다.
+     */
     override fun findSentHistory(
         requesterId: MemberId,
-        cohortId: CohortId,
         targetId: MemberId,
-    ): List<CoffeeChatSentRequest> =
-        dsl
+        now: Instant,
+        reapplyWait: Duration,
+    ): List<CoffeeChatSentRequest> {
+        val judgedAt = now.toUtc()
+        val closedAfter = now.minus(reapplyWait).toUtc()
+        val pending = COFFEE_CHAT_REQUESTS.STATUS.eq(CoffeeChatRequestStatus.PENDING.name)
+        val closedByDueDate =
+            COFFEE_CHAT_REQUESTS.STATUS.`in`(CLOSED_AT_RESPONSE_DUE)
+                .and(COFFEE_CHAT_REQUESTS.RESPONSE_DUE_AT.gt(closedAfter))
+        val rejected =
+            COFFEE_CHAT_REQUESTS.STATUS.eq(CoffeeChatRequestStatus.REJECTED.name)
+                .and(COFFEE_CHAT_REQUESTS.STATUS_CHANGED_AT.gt(closedAfter))
+        return dsl
             .select(
                 COFFEE_CHAT_REQUESTS.RECEIVER_MEMBER_ID,
                 COFFEE_CHAT_REQUESTS.STATUS,
@@ -134,12 +153,11 @@ class CoffeeChatRequestRepository(
             )
             .from(COFFEE_CHAT_REQUESTS)
             .where(sentBy(requesterId))
-            .and(COFFEE_CHAT_REQUESTS.COHORT_ID.eq(cohortId.value))
             .and(
-                COFFEE_CHAT_REQUESTS.STATUS.eq(CoffeeChatRequestStatus.PENDING.name)
+                pending.and(COFFEE_CHAT_REQUESTS.RESPONSE_DUE_AT.gt(judgedAt))
                     .or(
                         COFFEE_CHAT_REQUESTS.RECEIVER_MEMBER_ID.eq(targetId.value)
-                            .and(COFFEE_CHAT_REQUESTS.STATUS.`in`(CLOSED_WITH_REAPPLY_WAIT)),
+                            .and(closedByDueDate.or(rejected)),
                     ),
             )
             .fetch { record ->
@@ -150,6 +168,7 @@ class CoffeeChatRequestRepository(
                     responseDueAt = requireNotNull(record[COFFEE_CHAT_REQUESTS.RESPONSE_DUE_AT]).toInstant(),
                 )
             }
+    }
 
     /**
      * 이력 판정이 보는 신청의 방향. 지금은 신청자가 **보낸** 신청만 본다.
@@ -159,13 +178,17 @@ class CoffeeChatRequestRepository(
     private fun sentBy(requesterId: MemberId): Condition =
         COFFEE_CHAT_REQUESTS.REQUESTER_MEMBER_ID.eq(requesterId.value)
 
-    private fun Instant.toUtc(): LocalDateTime = LocalDateTime.ofInstant(this, ZoneOffset.UTC)
+    // DATETIME(6) 에 맞춰 마이크로초 아래는 버린다. 조회 조건의 시각도 컬럼과 같은 정밀도로 비교하기 위해서다.
+    private fun Instant.toUtc(): LocalDateTime = LocalDateTime.ofInstant(truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC)
 
     private fun LocalDateTime.toInstant(): Instant = toInstant(ZoneOffset.UTC)
 
     companion object {
-        /** 재신청 제한(7일)이 걸리는 종료 상태. 취소처럼 제한을 걸지 않는 상태는 넣지 않는다. */
-        private val CLOSED_WITH_REAPPLY_WAIT =
-            listOf(CoffeeChatRequestStatus.REJECTED.name, CoffeeChatRequestStatus.EXPIRED.name)
+        /**
+         * 응답 기한에 끝난 것으로 보는 상태. 만료와, 기한이 지났는데 아직 대기로 남아 있는 신청이다.
+         * 재신청 제한(7일)은 이 둘과 거절에만 건다. 취소처럼 제한을 걸지 않는 상태는 조회 조건에 넣지 않는다.
+         */
+        private val CLOSED_AT_RESPONSE_DUE =
+            listOf(CoffeeChatRequestStatus.PENDING.name, CoffeeChatRequestStatus.EXPIRED.name)
     }
 }

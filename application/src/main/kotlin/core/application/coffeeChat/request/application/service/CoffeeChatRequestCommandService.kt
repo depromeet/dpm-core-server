@@ -41,12 +41,17 @@ import java.time.OffsetDateTime
  * 처리 순서
  * 1. 본문만으로 판단되는 입력 규칙을 확인한다(이야기, 두 일시의 형식·30분 단위·중복, 장소, 오픈채팅 링크, 요청 키).
  * 2. 신청자와 상대의 회원 행(members)을 member_id 오름차순으로 잠근다(FOR UPDATE).
- * 3. 요청 키가 있으면 같은 신청자가 그 키로 만든 신청을 찾는다. 내용이 같으면 그 신청을 그대로 돌려주고 끝낸다.
- *    내용이 다르면 409. 재전송은 처음 요청이 이미 통과한 검증을 다시 하지 않는다. 그 사이 일시가 지났거나
- *    신청이 수락·거절됐더라도 같은 신청을 돌려줘야 하기 때문이다.
- * 4. 잠금 뒤에 읽은 값으로 다시 판정한다: 두 일시가 현재보다 뒤인지, 신청 자격과 이력 제한
+ * 3. 신청자 회원 행을 확인한 바로 다음에, 요청 키가 있으면 같은 신청자가 그 키로 만든 신청을 찾는다.
+ *    내용이 같으면 그 신청을 그대로 돌려주고 끝낸다. 내용이 다르면 409. 이 판단은 상대가 지금 있는 회원인지보다 먼저 한다.
+ *    같은 키로 다른 상대(없는 회원 포함)를 적어 보낸 요청은 "상대 없음"이 아니라 "키 재사용"으로 답해야 하기 때문이다.
+ *    재전송은 처음 요청이 이미 통과한 검증을 다시 하지 않는다. 그 사이 일시가 지났거나 신청이 수락·거절됐더라도
+ *    같은 신청을 돌려줘야 하기 때문이다.
+ * 4. 새로 만드는 경우에만 상대 회원 행이 있는지 본다. 없으면 404.
+ * 5. 잠금 뒤에 읽은 값으로 다시 판정한다: 두 일시가 현재보다 뒤인지, 신청 자격과 이력 제한
  *    ([CoffeeChatRequestEligibilityChecker]: 명함 화면과 같은 판정), 상대의 가능한 시간.
- * 5. 신청과 1회차 제안을 저장하고, 같은 트랜잭션에서 두 사람의 알림함에 알림을 기록한다.
+ *    이력 제한(대기 3건, 같은 상대 대기, 거절·만료 뒤 7일)은 기수로 나누지 않고 신청자가 보낸 신청 전체로 따진다.
+ *    현재 기수는 신청 자격과 상대의 수신 설정을 볼 때, 그리고 신청에 기수를 남길 때만 쓴다.
+ * 6. 신청과 1회차 제안을 저장하고, 같은 트랜잭션에서 두 사람의 알림함에 알림을 기록한다.
  *
  * 동시성
  * - READ_COMMITTED 로 실행한다. 기본 격리 수준에서는 잠그기 전 첫 조회에 스냅샷이 고정돼,
@@ -92,22 +97,27 @@ class CoffeeChatRequestCommandService(
         if (requester == null || requester.deletedAt != null || requester.status == MemberStatus.WITHDRAWN) {
             throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
         }
-        val receiver =
-            profiles[content.receiverId.value]
-                ?: throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.TARGET_NOT_ELIGIBLE)
+        val receiverProfile = profiles[content.receiverId.value]
 
+        // 요청 키 판단이 상대 존재 확인보다 먼저다. 같은 키로 다른 상대를 적어 보내면 그 상대가 없는 회원이어도 409 다.
         if (requestKey != null) {
             val existing = coffeeChatRequestPersistencePort.findByRequesterIdAndRequestKey(requesterId, requestKey)
             if (existing != null) {
                 if (!existing.wasSubmittedWith(content)) {
                     throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.REQUEST_KEY_REUSED)
                 }
+                // 내용이 같으면 상대도 같다. 신청이 남아 있는 동안에는 상대 회원 행이 지워질 수 없어(외래키) null 이 아니다.
                 return CoffeeChatRequestCreateResult(
-                    response = CoffeeChatRequestCreateResponse.of(existing, receiver),
+                    response =
+                        CoffeeChatRequestCreateResponse.of(
+                            existing,
+                            receiverProfile ?: throw targetNotEligible(),
+                        ),
                     created = false,
                 )
             }
         }
+        val receiver = receiverProfile ?: throw targetNotEligible()
 
         val now = clock.instant()
         if (content.proposedTimes.any { !it.isAfter(now) }) {
@@ -225,6 +235,9 @@ class CoffeeChatRequestCommandService(
 
     private fun invalidInput(): BusinessException = BusinessException(GlobalExceptionCode.INVALID_INPUT)
 
+    private fun targetNotEligible(): CoffeeChatRequestException =
+        CoffeeChatRequestException(CoffeeChatRequestExceptionCode.TARGET_NOT_ELIGIBLE)
+
     private fun invalidProposedTimeFormat(): CoffeeChatRequestException =
         CoffeeChatRequestException(CoffeeChatRequestExceptionCode.INVALID_PROPOSED_TIME_FORMAT)
 
@@ -239,6 +252,7 @@ class CoffeeChatRequestCommandService(
         when (this) {
             CoffeeChatRequestViolation.STORY_BLANK,
             CoffeeChatRequestViolation.STORY_TOO_LONG,
+            CoffeeChatRequestViolation.STORY_MALFORMED,
             -> CoffeeChatRequestExceptionCode.INVALID_STORY
             CoffeeChatRequestViolation.PROPOSED_TIME_NOT_HALF_HOUR_UNIT ->
                 CoffeeChatRequestExceptionCode.PROPOSED_TIME_NOT_HALF_HOUR_UNIT

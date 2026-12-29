@@ -9,9 +9,11 @@
 -- 검증: 파일 하단 VERIFY 섹션 (읽기 전용)
 -- 주의: 애플리케이션이 ddl-auto: validate 이므로 이 스크립트를 먼저 적용한 뒤 배포해야 한다.
 --       컬럼 타입·이름은 CoffeeChatRequestEntity, CoffeeChatRequestRoundEntity 와 정확히 일치한다.
---       [기수 단위] 신청은 만들어진 기수(cohort_id)에 속한다. 대기 한도·중복·재신청 제한은 같은 기수의 신청끼리만 따진다.
---         cohort_id 는 cohorts.cohort_id 를 가리키는 논리 참조이며 물리 외래키는 걸지 않는다.
---         신청이 남아 있는 기수는 애플리케이션의 기수 삭제가 거절한다.
+--       [기수] cohort_id 는 신청이 만들어진 기수를 남기는 값이다. cohorts.cohort_id 를 가리키는 논리 참조이며
+--         물리 외래키는 걸지 않는다. 신청이 남아 있는 기수는 애플리케이션의 기수 삭제가 거절한다.
+--         대기 한도·중복·재신청 제한은 기수로 나누지 않고 회원 기준으로 따진다. 이전 기수에 보낸 신청도
+--         응답 기한이 남은 대기 신청이면 한도에 들어가고, 거절·만료된 지 7일이 지나지 않았으면 재신청 제한이 걸린다.
+--         그래서 신청 가능 여부 판정용 인덱스에는 cohort_id 를 넣지 않는다.
 --       [외래키] 두 테이블의 외래키에는 ON DELETE CASCADE 를 걸지 않는다(기본 동작 RESTRICT).
 --         coffee_chat_requests.requester_member_id → members.member_id
 --         coffee_chat_requests.receiver_member_id  → members.member_id
@@ -41,9 +43,11 @@
 -- 인덱스
 --   uk_coffee_chat_requests_requester_request_key (requester_member_id, request_key)
 --     같은 신청자가 같은 요청 키로 두 건을 만들지 못하게 한다. 재전송 조회도 이 인덱스로 찾는다.
---   idx_coffee_chat_requests_requester_cohort_status (requester_member_id, cohort_id, status, receiver_member_id)
---     신청 가능 여부 판정: 신청자가 이번 기수에 보낸 대기 신청 전부와, 특정 상대에게 보낸 거절·만료 신청을 읽는다.
---     보낸 신청 목록(후속 작업)도 신청자·기수로 좁힌다.
+--   idx_coffee_chat_requests_requester_status_receiver (requester_member_id, status, receiver_member_id)
+--     신청 가능 여부 판정: 신청자가 보낸 신청 중 응답 기한이 남은 대기 신청 전부와, 특정 상대에게 보낸 신청 가운데
+--     거절·만료된 지 7일이 지나지 않은 것을 읽는다. 기수로 거르지 않으므로 cohort_id 는 넣지 않는다.
+--     기한·거절 시각 조건은 신청자 한 명의 행 안에서 걸러도 되는 양이라 인덱스 컬럼에 넣지 않는다.
+--     requester_member_id 외래키의 인덱스이기도 하다.
 --   idx_coffee_chat_requests_receiver_cohort_status (receiver_member_id, cohort_id, status)
 --     받은 신청 목록(후속 작업)과 회원 영구 삭제 때 받은 신청 찾기에 쓴다. receiver_member_id 외래키의 인덱스이기도 하다.
 --   uk_coffee_chat_request_rounds_request_round (coffee_chat_request_id, round_no)
@@ -64,8 +68,8 @@ CREATE TABLE IF NOT EXISTS coffee_chat_requests (
     status_changed_at      DATETIME(6)  NOT NULL COMMENT '지금 상태가 된 시각',
     story                  VARCHAR(300) NOT NULL COMMENT '신청자가 남긴 이야기',
     place_name             VARCHAR(100) NOT NULL COMMENT '제안 장소 이름',
-    place_address          VARCHAR(255) NOT NULL COMMENT '제안 장소 주소',
-    place_map_url          VARCHAR(500) NOT NULL COMMENT '제안 장소 지도 링크 (https)',
+    place_address          VARCHAR(255) NOT NULL COMMENT '제안 장소 주소. 주소가 없는 장소는 빈 문자열',
+    place_map_url          VARCHAR(1000) NOT NULL COMMENT '제안 장소 지도 링크 (http 또는 https)',
     open_chat_url          VARCHAR(255) NOT NULL COMMENT '오픈채팅 링크. 확정 뒤 두 당사자에게만 노출',
     current_round_no       INT          NOT NULL COMMENT '지금 응답을 기다리는 회차 번호',
     response_due_at        DATETIME(6)  NOT NULL COMMENT '지금 회차의 응답 기한',
@@ -75,8 +79,8 @@ CREATE TABLE IF NOT EXISTS coffee_chat_requests (
     updated_at             DATETIME(6)  NOT NULL,
     PRIMARY KEY (coffee_chat_request_id),
     CONSTRAINT uk_coffee_chat_requests_requester_request_key UNIQUE (requester_member_id, request_key),
-    INDEX idx_coffee_chat_requests_requester_cohort_status
-        (requester_member_id, cohort_id, status, receiver_member_id),
+    INDEX idx_coffee_chat_requests_requester_status_receiver
+        (requester_member_id, status, receiver_member_id),
     INDEX idx_coffee_chat_requests_receiver_cohort_status (receiver_member_id, cohort_id, status),
     CONSTRAINT fk_coffee_chat_requests_requester
         FOREIGN KEY (requester_member_id) REFERENCES members (member_id),
@@ -134,7 +138,7 @@ WHERE TABLE_SCHEMA = DATABASE()
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 -- 기대값: coffee_chat_requests 17개 컬럼(request_key varchar(36) YES 만 NULL 허용, story varchar(300) NO,
---         open_chat_url varchar(255) NO, place_map_url varchar(500) NO),
+--         open_chat_url varchar(255) NO, place_map_url varchar(1000) NO),
 --         coffee_chat_request_rounds 9개 컬럼(모두 NO)
 
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS index_columns
@@ -146,7 +150,7 @@ ORDER BY TABLE_NAME, INDEX_NAME;
 
 -- 기대값: 각 테이블의 PRIMARY 와
 --   uk_coffee_chat_requests_requester_request_key (requester_member_id,request_key, NON_UNIQUE=0)
---   idx_coffee_chat_requests_requester_cohort_status (requester_member_id,cohort_id,status,receiver_member_id, NON_UNIQUE=1)
+--   idx_coffee_chat_requests_requester_status_receiver (requester_member_id,status,receiver_member_id, NON_UNIQUE=1)
 --   idx_coffee_chat_requests_receiver_cohort_status (receiver_member_id,cohort_id,status, NON_UNIQUE=1)
 --   uk_coffee_chat_request_rounds_request_round (coffee_chat_request_id,round_no, NON_UNIQUE=0)
 
