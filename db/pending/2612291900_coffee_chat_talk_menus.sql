@@ -173,6 +173,11 @@ WHERE s.member_id NOT IN (r.requester_member_id, r.receiver_member_id);
 -- 되돌리기 전에 확인한다(읽기 전용):
 --   SELECT COUNT(*) FROM coffee_chat_talk_menu_selections;
 --   1 이상이면 이전 버전에서 영구 삭제를 실행하기 전에 아래 DDL 로 테이블을 지우거나 이 변경을 포함한 버전으로 올린다.
+-- 기수 삭제도 같다. 이전 버전의 기수 삭제는 참조 검사에서 coffee_chat_talk_menus 를 보지 않으므로, 애플리케이션만
+-- 이전 버전으로 되돌리면 메뉴가 등록된 기수를 삭제할 수 있고 그 메뉴 행은 없는 기수를 가리킨 채 남는다.
+-- 되돌리기 전에 확인한다(읽기 전용):
+--   SELECT cohort_id, COUNT(*) FROM coffee_chat_talk_menus GROUP BY cohort_id;
+--   행이 나오는 기수는 이 변경을 포함한 버전으로 복구할 때까지 삭제하지 않는다.
 -- 테이블을 지우면 등록한 메뉴와 참여자의 선택 기록이 모두 사라진다. 자식(선택 기록)부터 지운다.
 -- =============================================================================
 -- DROP TABLE IF EXISTS coffee_chat_talk_menu_selections;
