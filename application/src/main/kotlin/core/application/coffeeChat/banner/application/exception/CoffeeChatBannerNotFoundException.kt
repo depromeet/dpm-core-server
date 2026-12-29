@@ -1,0 +1,5 @@
+package core.application.coffeeChat.banner.application.exception
+
+import core.application.common.exception.BusinessException
+
+class CoffeeChatBannerNotFoundException : BusinessException(CoffeeChatBannerExceptionCode.BANNER_NOT_FOUND)
