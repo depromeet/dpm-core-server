@@ -765,6 +765,69 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
         assertThat(eligibilityChecker.check(receiver, requester).isRequestable).isTrue()
     }
 
+    @Test
+    fun `알림을 받을 상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 거절과 철회는 처리되고 수락만 409-11 로 막힌다`() {
+        // 회원 행이 남아 있는 상대의 세 가지 상태. 영구 삭제된 상대는 신청도 함께 지워지므로 여기에 없다.
+        val counterpartStates =
+            listOf<Pair<String, (Long) -> Unit>>(
+                "탈퇴" to { id -> fixture.markWithdrawn(id, NOW.minusSeconds(30)) },
+                "이전 기수에만 소속" to { id ->
+                    jdbc.update("delete from member_cohort_activities where member_id = ?", id)
+                    jdbc.update("delete from member_roles where member_id = ?", id)
+                    jdbc.update("delete from member_cohorts where member_id = ?", id)
+                    fixture.deepers.join(id, PREVIOUS_COHORT)
+                },
+                "현재 기수 활동 정지" to { id ->
+                    jdbc.update("update member_cohort_activities set status = 'SUSPENDED' where member_id = ?", id)
+                },
+            )
+        counterpartStates.forEachIndexed { index, (state, change) ->
+            clearRequests()
+            val gone = 400L + index
+            fixture.deeper(gone)
+            // 상대가 신청자인 신청(내가 거절·수락), 상대가 받은 회원인 신청(내가 철회)
+            val toAccept = CoffeeChatRequestId(fixture.request(requesterId = gone, receiverId = 3, requestedAt = NOW.minusSeconds(60)))
+            val toReject = CoffeeChatRequestId(fixture.request(requesterId = gone, receiverId = 2, requestedAt = NOW.minusSeconds(60)))
+            val toWithdraw = CoffeeChatRequestId(fixture.request(requesterId = 1, receiverId = gone, requestedAt = NOW.minusSeconds(60)))
+            change(gone)
+
+            assertCode("COFFEE_CHAT_REQUEST-409-11", "$state 수락") { service.accept(stranger, toAccept, accept()) }
+            assertThat(fixture.requestRow(toAccept.value)["status"]).describedAs("$state 수락").isEqualTo("PENDING")
+            assertThat(fixture.notificationCount()).describedAs("$state 수락 알림").isZero()
+
+            assertThat(service.reject(receiver, toReject, reject()).status).describedAs("$state 거절").isEqualTo(CoffeeChatRequestStatus.REJECTED)
+            assertThat(service.withdraw(requester, toWithdraw).status).describedAs("$state 철회").isEqualTo(CoffeeChatRequestStatus.WITHDRAWN)
+
+            assertThat(fixture.requestRow(toReject.value)["status"]).describedAs("$state 거절").isEqualTo("REJECTED")
+            assertThat(fixture.requestRow(toWithdraw.value)["status"]).describedAs("$state 철회").isEqualTo("WITHDRAWN")
+            // 알림함 기록은 수신자의 회원 행이 있는지만 본다. 탈퇴했거나 활동 회원이 아니어도 행이 남아 있으면 알림이 기록된다.
+            assertThat(notifications().map { "${it["recipient_member_id"]} ${it["type"]}" })
+                .describedAs("$state 알림")
+                .containsExactlyInAnyOrder("$gone REQUEST_REJECTED", "$gone REQUEST_WITHDRAWN")
+        }
+    }
+
+    @Test
+    fun `탈퇴한 회원의 열람 수락 거절 철회는 MEMBER-404-04 로 끝나고 신청과 알림은 그대로다`() {
+        val leaving = 410L
+        fixture.deeper(leaving)
+        val received = CoffeeChatRequestId(fixture.request(requesterId = 1, receiverId = leaving, requestedAt = NOW.minusSeconds(60)))
+        val sent = CoffeeChatRequestId(fixture.request(requesterId = leaving, receiverId = 2, requestedAt = NOW.minusSeconds(60)))
+        val before = listOf(received, sent).map { fixture.requestRow(it.value) }
+        fixture.markWithdrawn(leaving, NOW.minusSeconds(30))
+
+        assertCode("MEMBER-404-04") { service.recordFirstView(MemberId(leaving), received) }
+        assertCode("MEMBER-404-04") { service.accept(MemberId(leaving), received, accept()) }
+        assertCode("MEMBER-404-04") { service.reject(MemberId(leaving), received, reject()) }
+        assertCode("MEMBER-404-04") { service.withdraw(MemberId(leaving), sent) }
+
+        assertThat(listOf(received, sent).map { fixture.requestRow(it.value) }).isEqualTo(before)
+        assertThat(fixture.notificationCount()).isZero()
+        // 남은 상대는 그 신청을 그대로 철회하거나 거절할 수 있다.
+        assertThat(service.withdraw(requester, received).status).isEqualTo(CoffeeChatRequestStatus.WITHDRAWN)
+        assertThat(service.reject(receiver, sent, reject()).status).isEqualTo(CoffeeChatRequestStatus.REJECTED)
+    }
+
     // ---------- 철회 ----------
 
     @Test

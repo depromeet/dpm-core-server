@@ -456,16 +456,16 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
     }
 
     @Test
-    fun `영구 삭제가 먼저 회원 행을 잠그면 수락 거절 철회 열람은 기다렸다가 없는 신청으로 끝나고 행을 남기지 않는다`() {
+    fun `영구 삭제가 먼저 회원 행을 잠그면 수락 거절 철회 열람은 기다렸다가 없는 회원이나 없는 신청으로 끝나고 행을 남기지 않는다`() {
         val actions =
-            listOf<Pair<String, (CoffeeChatRequestId) -> Any>>(
-                "수락" to { id -> service.accept(receiver, id, accept()) },
-                "거절" to { id -> service.reject(receiver, id, reject("거절")) },
-                "철회" to { id -> service.withdraw(requester, id) },
-                "열람" to { id -> service.recordFirstView(receiver, id) },
+            listOf<Triple<String, Long, (CoffeeChatRequestId) -> Any>>(
+                Triple("수락", 2L) { id -> service.accept(receiver, id, accept()) },
+                Triple("거절", 2L) { id -> service.reject(receiver, id, reject("거절")) },
+                Triple("철회", 1L) { id -> service.withdraw(requester, id) },
+                Triple("열람", 2L) { id -> service.recordFirstView(receiver, id) },
             )
         listOf(1L, 2L).forEach { purged ->
-            actions.forEach { (description, action) ->
+            actions.forEach { (description, callerId, action) ->
                 clearRequests()
                 val id = request(1, 2)
 
@@ -475,7 +475,9 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
 
                 purge.commit()
 
-                assertCode(response.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), NOT_FOUND, "회원 $purged 삭제 뒤 $description")
+                // 요청한 회원이 지워졌으면 없는 회원(신청 생성과 같은 코드), 상대가 지워졌으면 없는 신청이다.
+                val expected = if (callerId == purged) MEMBER_GONE else NOT_FOUND
+                assertCode(response.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), expected, "회원 $purged 삭제 뒤 $description")
                 assertNoTraceOf(purged)
                 assertThat(fixture.requestCount()).isZero()
                 assertThat(fixture.roundCount()).isZero()
@@ -483,6 +485,58 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
                 fixture.deeper(purged)
             }
         }
+    }
+
+    // ---------- 응답과 회원 탈퇴 ----------
+
+    @Test
+    fun `탈퇴가 커밋되기 전에 온 그 회원의 열람 수락 거절 철회는 회원 행에서 기다렸다가 MEMBER-404-04 로 끝나고 아무것도 바꾸지 않는다`() {
+        // 탈퇴는 회원 행을 남긴 채 탈퇴 상태로 바꾼다. 신청도 그대로 남으므로, 잠근 회원 행을 확인하지 않으면 탈퇴한 회원의 응답이 반영된다.
+        val actions =
+            listOf<Triple<String, Boolean, (MemberId, CoffeeChatRequestId) -> Any>>(
+                Triple("열람", false) { caller, id -> service.recordFirstView(caller, id) },
+                Triple("수락", false) { caller, id -> service.accept(caller, id, accept()) },
+                Triple("거절", false) { caller, id -> service.reject(caller, id, reject("탈퇴한 회원의 거절")) },
+                Triple("철회", true) { caller, id -> service.withdraw(caller, id) },
+            )
+        actions.forEachIndexed { index, (description, callerIsRequester, action) ->
+            // 탈퇴하는 회원은 회차마다 새로 만든다. 상대(회원 1)보다 ID 가 커서 응답은 회원 1 을 먼저 잠근 채로 기다린다.
+            val leaving = 300L + index
+            fixture.deeper(leaving)
+            clearRequests()
+            val id = if (callerIsRequester) request(leaving, 1) else request(1, leaving)
+            val before = fixture.requestRow(id.value)
+
+            val withdrawal = holdOpen { fixture.markWithdrawn(leaving, NOW).let { true } }
+            val response = pool.submit(Callable { runCatching { action(MemberId(leaving), id) } })
+            assertWaitingForLock(response, "탈퇴 중 $description")
+            assertThat(isMemberRowLocked(1)).describedAs("$description: 상대 회원 행은 이미 잠겨 있다").isTrue()
+
+            withdrawal.commit()
+
+            assertCode(response.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MEMBER_GONE, "탈퇴 뒤 $description")
+            assertThat(fixture.requestRow(id.value)).describedAs("탈퇴 뒤 $description").isEqualTo(before)
+            assertThat(fixture.notificationCount()).describedAs("탈퇴 뒤 $description 알림").isZero()
+            // 회원 행과 신청은 남아 있다(영구 삭제와 다르다).
+            assertThat(fixture.count("select count(*) from members where member_id = ? and status = 'WITHDRAWN'", leaving)).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `응답이 먼저 회원 행을 잠그면 그 회원의 탈퇴는 기다렸다가 처리되고 응답은 그대로 반영된다`() {
+        val leaving = 310L
+        fixture.deeper(leaving)
+        val id = request(1, leaving)
+
+        val reject = holdOpen { service.reject(MemberId(leaving), id, reject("탈퇴 직전의 거절")) }
+        val withdrawal = pool.submit(Callable { runCatching { readCommitted().executeWithoutResult { fixture.markWithdrawn(leaving, NOW) } } })
+        assertWaitingForLock(withdrawal, "탈퇴")
+
+        assertThat(reject.commit().status).isEqualTo(CoffeeChatRequestStatus.REJECTED)
+
+        assertThat(withdrawal.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull()).isNull()
+        assertThat(fixture.requestRow(id.value)["status"]).isEqualTo("REJECTED")
+        assertThat(notificationTypes()).containsExactly("1 REQUEST_REJECTED")
     }
 
     @Test
@@ -524,7 +578,7 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
                     assertThat(failure).describedAs("round $round 요청 ${index + 1}").isInstanceOf(BusinessException::class.java)
                     assertThat((failure as BusinessException).getCode().getCode())
                         .describedAs("round $round 요청 ${index + 1}")
-                        .isIn(NOT_FOUND, "MEMBER-404-04")
+                        .isIn(NOT_FOUND, MEMBER_GONE)
                     notFoundAfterDelete++
                 }
             }
@@ -717,6 +771,7 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
 
         private const val DONE = "DONE"
         private const val NOT_FOUND = "COFFEE_CHAT_REQUEST-404-02"
+        private const val MEMBER_GONE = "MEMBER-404-04"
         private const val PROCESSED = "COFFEE_CHAT_REQUEST-409-08"
         private const val CONFLICT = "COFFEE_CHAT_REQUEST-409-12"
 

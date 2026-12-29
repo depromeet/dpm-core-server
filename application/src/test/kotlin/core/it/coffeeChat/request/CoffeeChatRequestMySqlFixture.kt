@@ -194,6 +194,22 @@ internal class CoffeeChatRequestMySqlFixture(
         vararg args: Any,
     ): Int = requireNotNull(jdbc.queryForObject(sql, Int::class.java, *args))
 
+    /**
+     * 회원 탈퇴가 회원 행에 남기는 변경(탈퇴 상태와 삭제 시각)만 적용한다. 회원 행은 남는다.
+     * 트랜잭션 안에서 부르면 커밋할 때까지 그 회원 행을 잠근다. 기수 소속·역할 정리는 하지 않는다.
+     */
+    fun markWithdrawn(
+        memberId: Long,
+        at: Instant,
+    ) {
+        jdbc.update(
+            "update members set status = 'WITHDRAWN', deleted_at = ?, updated_at = ? where member_id = ?",
+            utc(at),
+            utc(at),
+            memberId,
+        )
+    }
+
     /** 운영 저장소와 같이 UTC 벽시계 값을 넣는다. 드라이버의 시간대 변환을 타지 않게 문자열로 넘긴다. */
     fun utc(instant: Instant): String = UTC_DATETIME.format(LocalDateTime.ofInstant(instant, ZoneOffset.UTC))
 

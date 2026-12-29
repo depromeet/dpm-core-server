@@ -49,7 +49,9 @@ interface CoffeeChatRequestResponseCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님",
+                description =
+                    "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님, " +
+                        "MEMBER-404-04 요청을 처리하는 사이 내가 탈퇴·삭제됨",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -72,7 +74,10 @@ interface CoffeeChatRequestResponseCommandApi {
                 "조건: 응답 대기 중이고 응답 기한 안일 것, 고른 일시가 지금 회차의 후보이고 현재보다 뒤일 것, " +
                 "두 당사자가 모두 현재 기수 활동 회원일 것, 두 당사자 중 누구에게도 같은 시작 시각에 확정된 커피챗이 없을 것. " +
                 "상대가 지금 커피챗을 열어 두었는지와 가능한 시간은 다시 보지 않는다. " +
-                "이미 같은 후보로 확정된 신청에 다시 보내면 지금 상태를 200 으로 그대로 돌려준다. 다른 후보로 보내면 409-08 이다.",
+                "활동 자격과 일정 충돌은 이 요청에서만 검사한다. 신청 상세와 알림함의 availableActions 에 ACCEPT 가 있어도 " +
+                "409-11·409-12 로 거절될 수 있다. " +
+                "이미 같은 후보로 확정된 신청에 다시 보내면 조건을 다시 검사하지 않고 지금 상태를 200 으로 그대로 돌려준다. " +
+                "다른 후보로 보내면 409-08 이다.",
     )
     @ApiResponses(
         value = [
@@ -101,7 +106,7 @@ interface CoffeeChatRequestResponseCommandApi {
                 responseCode = "404",
                 description =
                     "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님, " +
-                        "MEMBER-404-04 응답하는 내가 현재 기수 활동 회원이 아님",
+                        "MEMBER-404-04 응답하는 내가 현재 기수 활동 회원이 아님(요청을 처리하는 사이 탈퇴·삭제된 경우 포함)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -158,7 +163,9 @@ interface CoffeeChatRequestResponseCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님",
+                description =
+                    "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님, " +
+                        "MEMBER-404-04 요청을 처리하는 사이 내가 탈퇴·삭제됨",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -207,7 +214,9 @@ interface CoffeeChatRequestResponseCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님",
+                description =
+                    "COFFEE_CHAT_REQUEST-404-02 신청이 없거나 내가 당사자가 아님, " +
+                        "MEMBER-404-04 요청을 처리하는 사이 내가 탈퇴·삭제됨",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

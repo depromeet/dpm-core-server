@@ -17,6 +17,7 @@ import core.domain.coffeeChat.request.service.CoffeeChatAppointmentConflictRule
 import core.domain.coffeeChat.request.vo.CoffeeChatRejection
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.member.enums.MemberStatus
 import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
@@ -39,6 +40,7 @@ import java.time.temporal.ChronoUnit
  * 2. 신청을 잠금 없이 한 번 읽어 요청한 회원이 당사자인지 본다. 없는 신청과 당사자가 아닌 회원은 같은 404 로 끝낸다.
  *    신청자와 받은 회원은 신청이 만들어진 뒤 바뀌지 않는 값이라 잠그기 전에 읽어도 된다.
  * 3. 두 당사자의 회원 행(members)을 member_id 오름차순으로 잠근다(FOR UPDATE). 신청 생성과 같은 순서다.
+ *    잠근 행으로 요청한 회원이 아직 회원인지 본다. 탈퇴했거나 지워졌으면 MEMBER-404-04 로 끝낸다.
  * 4. 잠근 뒤에 신청을 **다시** 읽고 그 값으로 판정한다: 응답할 차례인지, 아직 응답을 기다리는지, 기한이 남았는지.
  *    잠금을 기다리는 동안 상대가 먼저 처리했으면 여기서 바뀐 상태가 보인다.
  * 5. 조건부 갱신으로 상태를 바꾸고(저장소가 상태·회차·기한을 한 번 더 확인), 실제로 바뀐 경우에만
@@ -56,7 +58,10 @@ import java.time.temporal.ChronoUnit
  * - 같은 회원이 낀 서로 다른 신청의 수락도 그 회원 행 잠금으로 한 줄이 된다. 뒤 요청은 앞 요청이 확정한 약속을 보고
  *   일정 충돌을 판정한다. 신청 행 하나의 조건부 갱신만으로는 이 경우를 막을 수 없다.
  * - 회원 영구 삭제는 회원 행을 먼저 잠그고 그 회원의 신청을 지운다. 응답이 먼저면 삭제가 기다렸다가 처리된 신청까지 지우고,
- *   삭제가 먼저면 4번에서 신청이 보이지 않아 404 로 끝난다.
+ *   삭제가 먼저면 요청한 회원이 지워진 경우 3번에서 MEMBER-404-04, 상대가 지워진 경우 4번에서 신청이 보이지 않아 404 다.
+ * - 회원 탈퇴(회원 행은 남고 탈퇴 상태가 된다)도 회원 행을 바꾸므로 같은 잠금에서 순서가 정해진다. 탈퇴가 먼저 커밋되면
+ *   탈퇴한 회원의 열람·수락·거절·철회는 3번에서 MEMBER-404-04 로 끝난다. 탈퇴한 회원이 상대인 신청의 거절·철회는
+ *   그대로 처리되고, 알림은 회원 행이 남아 있는 수신자에게 기록된다(영구 삭제된 수신자는 건너뛴다).
  * - 알림 기록은 수신자 회원 행을 공유 잠금으로 잡는다. 두 수신자 모두 이미 이 트랜잭션이 배타 잠금으로 잡고 있어
  *   순서가 어긋나지 않는다. 한 트랜잭션에서 두 건을 기록할 때는 수신자 ID 오름차순으로 부른다.
  * - 교착이나 잠금 대기 시간 초과가 나면 다시 시도하지 않고 그대로 실패한다.
@@ -90,6 +95,7 @@ class CoffeeChatRequestResponseService(
      * - 아직 열람 기록이 없는데 응답 기한이 지났으면 만료로 거절한다(409-07).
      * - 아직 열람 기록이 없는 채로 이미 끝난 신청(확정·거절·철회)에는 기록하지 않고 끝난다.
      * 이미 열람했거나 신청한 회원이 부른 경우에는 회원 행을 잠그지 않는다. 열람 기록은 한 번 남으면 바뀌지 않기 때문이다.
+     * 이 두 경우는 아무것도 바꾸지 않으므로 요청한 회원이 그사이 탈퇴했는지도 보지 않는다.
      */
     fun recordFirstView(
         viewerId: MemberId,
@@ -98,7 +104,7 @@ class CoffeeChatRequestResponseService(
         val seen = findAsParty(viewerId, requestId)
         if (viewerId != seen.receiverId || seen.firstViewedAt != null) return
 
-        val request = lockPartiesAndReload(seen)
+        val request = lockPartiesAndReload(seen, viewerId)
         val now = now()
         if (request.firstViewedAt != null) return
         when (request.statusAt(now)) {
@@ -123,7 +129,12 @@ class CoffeeChatRequestResponseService(
      * 지금 회차의 후보 일시 하나를 골라 일정을 확정한다. 두 당사자의 알림함에 확정 알림이 한 건씩 생긴다.
      *
      * 이미 같은 후보로 확정된 신청에 다시 보내면 지금 상태를 그대로 돌려준다(응답을 받지 못해 다시 보낸 경우).
+     * 이때는 자격과 일정 충돌을 다시 보지 않는다. 이미 확정된 사실을 알려 주는 것이지 새로 확정하는 것이 아니기 때문이다.
      * 다른 후보로 다시 보내면 이미 처리된 신청이라 409-08 이다.
+     *
+     * 상세 응답과 알림함의 행동 목록([CoffeeChatRequest.availableActionsFor])에 수락이 있어도 여기서 거절될 수 있다.
+     * 행동 목록은 신청의 상태·회차·후보 일시만 보고, 두 당사자의 활동 자격(409-11, MEMBER-404-04)과
+     * 일정 충돌(409-12)은 수락할 때에만 다시 확인한다.
      */
     fun accept(
         responderId: MemberId,
@@ -132,7 +143,7 @@ class CoffeeChatRequestResponseService(
     ): CoffeeChatRequestStateResponse {
         val selectedAt = CoffeeChatProposedAtParser.parse(body.selectedProposedAt ?: throw invalidInput())
 
-        val request = lockPartiesAndReload(findAsParty(responderId, requestId))
+        val request = lockPartiesAndReload(findAsParty(responderId, requestId), responderId)
         requireCurrentResponder(request, responderId)
         val now = now()
         if (request.status == CoffeeChatRequestStatus.CONFIRMED && request.confirmedStartAt == selectedAt) {
@@ -186,7 +197,7 @@ class CoffeeChatRequestResponseService(
                 throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.of(e.violation))
             }
 
-        val request = lockPartiesAndReload(findAsParty(responderId, requestId))
+        val request = lockPartiesAndReload(findAsParty(responderId, requestId), responderId)
         requireCurrentResponder(request, responderId)
         val now = now()
         requirePending(request, now)
@@ -220,7 +231,7 @@ class CoffeeChatRequestResponseService(
         requesterId: MemberId,
         requestId: CoffeeChatRequestId,
     ): CoffeeChatRequestStateResponse {
-        val request = lockPartiesAndReload(findAsParty(requesterId, requestId))
+        val request = lockPartiesAndReload(findAsParty(requesterId, requestId), requesterId)
         if (requesterId != request.requesterId) {
             throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.NOT_REQUESTER)
         }
@@ -250,12 +261,24 @@ class CoffeeChatRequestResponseService(
 
     /**
      * 두 당사자의 회원 행을 ID 오름차순으로 잠근 뒤 신청을 다시 읽는다. 판정은 반드시 이 반환값으로 한다.
-     * 잠금을 기다리는 동안 한쪽 회원이 영구 삭제됐으면 신청도 함께 지워져 보이지 않는다. 이때는 없는 신청으로 답한다.
+     *
+     * 잠근 회원 행으로 요청한 회원([callerId])이 아직 회원인지 먼저 본다. 인증을 통과한 뒤 잠금을 얻기 전에 탈퇴나
+     * 영구 삭제가 커밋됐으면(행이 없거나 삭제 시각이 있거나 탈퇴 상태) 신청 생성과 같이 MEMBER-404-04 로 끝내고
+     * 아무것도 바꾸지 않는다. 상대의 상태는 여기서 보지 않는다. 수락만 [requireBothEligible] 에서 따로 본다.
+     * 잠금을 기다리는 동안 상대가 영구 삭제됐으면 신청도 함께 지워져 보이지 않는다. 이때는 없는 신청으로 답한다.
      */
-    private fun lockPartiesAndReload(seen: CoffeeChatRequest): CoffeeChatRequest {
-        listOf(seen.requesterId.value, seen.receiverId.value)
-            .sorted()
-            .forEach { memberProfilePersistencePort.lockProfile(it) }
+    private fun lockPartiesAndReload(
+        seen: CoffeeChatRequest,
+        callerId: MemberId,
+    ): CoffeeChatRequest {
+        val profiles =
+            listOf(seen.requesterId.value, seen.receiverId.value)
+                .sorted()
+                .associateWith { memberProfilePersistencePort.lockProfile(it) }
+        val caller = profiles[callerId.value]
+        if (caller == null || caller.deletedAt != null || caller.status == MemberStatus.WITHDRAWN) {
+            throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
+        }
         return coffeeChatRequestPersistencePort.findById(seen.requireId()) ?: throw notFound()
     }
 

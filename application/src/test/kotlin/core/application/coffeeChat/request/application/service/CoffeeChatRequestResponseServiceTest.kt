@@ -16,6 +16,7 @@ import core.domain.coffeeChat.request.enums.CoffeeChatRejectReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.member.enums.MemberStatus
 import core.domain.notification.inbox.enums.InboxNotificationArea
 import core.domain.notification.inbox.enums.InboxNotificationCategory
 import org.assertj.core.api.Assertions.assertThat
@@ -528,6 +529,67 @@ class CoffeeChatRequestResponseServiceTest {
 
         assertThat(codeOf { service.accept(receiver, request.requireId(), accept()) }).isEqualTo(NOT_FOUND)
         assertThat(fixture.notificationCalls).isEmpty()
+    }
+
+    @Test
+    fun `잠금을 기다리는 동안 요청한 회원이 탈퇴했거나 지워졌으면 MEMBER-404-04 이고 아무것도 바꾸지 않는다`() {
+        val callerStates =
+            listOf<Pair<String, (Long) -> Unit>>(
+                "탈퇴 상태" to { id -> fixture.memberRow(id, status = MemberStatus.WITHDRAWN) },
+                "삭제 시각이 있음" to { id -> fixture.memberRow(id, deletedAt = NOW) },
+                "회원 행이 없음" to { id -> fixture.members.profiles.remove(id) },
+            )
+        val actions =
+            listOf<Triple<String, Long, (CoffeeChatRequestId) -> Unit>>(
+                Triple("열람", receiver.value) { id -> service.recordFirstView(receiver, id) },
+                Triple("수락", receiver.value) { id -> service.accept(receiver, id, accept()) },
+                Triple("거절", receiver.value) { id -> service.reject(receiver, id, reject()) },
+                Triple("철회", requester.value) { id -> service.withdraw(requester, id) },
+            )
+        callerStates.forEach { (state, leave) ->
+            actions.forEach { (action, callerId, call) ->
+                fixture.memberRow(requester.value)
+                fixture.memberRow(receiver.value)
+                fixture.events.clear()
+                val request = pending()
+                // 인증과 당사자 확인은 통과했고, 그 회원 행의 잠금을 얻기 직전에 탈퇴가 커밋된 상황이다.
+                fixture.members.onLock = { lockedId -> if (lockedId == callerId) leave(callerId) }
+
+                assertThat(codeOf { call(request.requireId()) }).describedAs("$state $action").isEqualTo("MEMBER-404-04")
+
+                assertUntouched(request)
+                // 두 회원 행을 잠근 뒤 신청을 다시 읽기 전에 끝난다.
+                assertThat(fixture.events).describedAs("$state $action").containsExactly("findById:${request.requireId().value}", "lock:1", "lock:2")
+            }
+        }
+    }
+
+    @Test
+    fun `이미 확정된 신청에 같은 후보로 다시 보내도 요청한 회원이 탈퇴했으면 MEMBER-404-04 다`() {
+        val request = pending()
+        service.accept(receiver, request.requireId(), accept())
+        fixture.memberRow(receiver.value, status = MemberStatus.WITHDRAWN, deletedAt = NOW)
+
+        assertThat(codeOf { service.accept(receiver, request.requireId(), accept()) }).isEqualTo("MEMBER-404-04")
+    }
+
+    @Test
+    fun `상대가 탈퇴했거나 회원 행이 없어도 거절과 철회는 처리된다`() {
+        listOf<Pair<String, (Long) -> Unit>>(
+            "탈퇴" to { id -> fixture.memberRow(id, status = MemberStatus.WITHDRAWN, deletedAt = NOW) },
+            "회원 행 없음" to { id -> fixture.members.profiles.remove(id) },
+        ).forEach { (state, leave) ->
+            fixture.memberRow(requester.value)
+            fixture.memberRow(receiver.value)
+            val toReject = pending()
+            leave(requester.value)
+            assertThat(service.reject(receiver, toReject.requireId(), reject()).status).describedAs("$state 거절").isEqualTo(CoffeeChatRequestStatus.REJECTED)
+
+            fixture.memberRow(requester.value)
+            val toWithdraw = pending()
+            leave(receiver.value)
+            assertThat(service.withdraw(requester, toWithdraw.requireId()).status).describedAs("$state 철회").isEqualTo(CoffeeChatRequestStatus.WITHDRAWN)
+        }
     }
 
     @Test
