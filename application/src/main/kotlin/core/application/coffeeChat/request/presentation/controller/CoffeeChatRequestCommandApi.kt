@@ -1,0 +1,95 @@
+package core.application.coffeeChat.request.presentation.controller
+
+import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestCreateRequest
+import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestCreateResponse
+import core.application.common.exception.CustomResponse
+import core.domain.member.vo.MemberId
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.tags.Tag
+
+@Tag(name = "Coffee Chat Request Command", description = "커피챗 신청 API")
+interface CoffeeChatRequestCommandApi {
+    @Operation(
+        summary = "커피챗 신청",
+        description =
+            "로그인한 회원이 다른 회원에게 커피챗을 신청한다. 이야기, 후보 일시 두 개, 장소, 오픈채팅 링크를 함께 보낸다. " +
+                "새 신청은 PENDING 상태로 만들어지고 상대의 응답 기한은 신청 시각에서 7일 뒤다. " +
+                "신청하면 상대와 신청자의 알림함에 알림이 한 건씩 생긴다. " +
+                "서버는 제출 시점에 신청 가능 여부를 다시 판정한다. 디퍼 명함 상세의 requestEligibility 와 같은 판정이다: " +
+                "본인, 상대의 현재 기수 활동 자격, 상대의 수신 열림, 같은 상대에게 보낸 대기 신청, " +
+                "거절·만료 뒤 7일 재신청 제한, 보낸 대기 신청 3건 한도. " +
+                "대기 한도·중복·재신청 제한은 현재 기수에 보낸 신청만 따진다. " +
+                "응답 기한이 지난 대기 신청은 만료된 것으로 본다. " +
+                "후보 일시는 현재보다 뒤여야 하고, KST 기준 30분 단위여야 하며, " +
+                "상대가 그 요일에 등록한 가능한 시간의 시작과 끝 사이에 있어야 한다. " +
+                "오픈채팅 링크는 일정이 확정된 뒤 두 당사자에게만 보이며 이 응답에는 들어가지 않는다. " +
+                "requestKey(UUID)를 보내면 같은 키·같은 내용의 재전송은 새로 만들지 않고 처음 만든 신청을 200 으로 돌려준다. " +
+                "이때 status 는 그 신청의 지금 상태이고 나머지는 처음 신청한 값이다. " +
+                "요청 키가 달라도 대기 한도와 중복 제한은 그대로 적용된다.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(
+                responseCode = "200",
+                description = "같은 요청 키·같은 내용의 재전송. 새로 만들지 않고 기존 신청을 반환",
+                useReturnTypeSchema = true,
+            ),
+            ApiResponse(responseCode = "201", description = "신청 생성", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description =
+                    "GLOBAL-400-01 필수값 누락·타입 오류, " +
+                        "COFFEE_CHAT_REQUEST-400-01 이야기 0자·공백·300자 초과, " +
+                        "COFFEE_CHAT_REQUEST-400-02 일시 형식 오류(오프셋 없음 포함), " +
+                        "COFFEE_CHAT_REQUEST-400-03 30분 단위 아님, " +
+                        "COFFEE_CHAT_REQUEST-400-04 두 일시가 같음, " +
+                        "COFFEE_CHAT_REQUEST-400-05 현재보다 뒤가 아닌 일시, " +
+                        "COFFEE_CHAT_REQUEST-400-06 장소 이름·주소 오류, " +
+                        "COFFEE_CHAT_REQUEST-400-07 장소 링크가 https 주소가 아님, " +
+                        "COFFEE_CHAT_REQUEST-400-08 오픈채팅 링크 형식 오류, " +
+                        "COFFEE_CHAT_REQUEST-400-09 요청 키가 UUID 가 아님, " +
+                        "COFFEE_CHAT_REQUEST-400-10 본인에게 신청",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "401",
+                description =
+                    "인증 필요. 인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)도 여기에 해당. " +
+                        "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "403",
+                description = "회원 조회 권한(read:member) 없음. 현재 기수 역할이 없는 토큰",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "404",
+                description =
+                    "MEMBER-404-04 신청자가 현재 기수 활동 회원이 아님, " +
+                        "COFFEE_CHAT_REQUEST-404-01 상대가 현재 기수 활동 회원이 아님(없는 회원 포함)",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
+                responseCode = "409",
+                description =
+                    "COFFEE_CHAT_REQUEST-409-01 상대가 커피챗을 열어 두지 않음, " +
+                        "COFFEE_CHAT_REQUEST-409-02 보낸 대기 신청이 이미 3건, " +
+                        "COFFEE_CHAT_REQUEST-409-03 같은 상대에게 보낸 신청이 대기 중, " +
+                        "COFFEE_CHAT_REQUEST-409-04 거절·만료 뒤 7일이 지나지 않음" +
+                        "(재신청 가능 시각은 디퍼 명함 상세의 requestEligibility.reapplyAvailableAt), " +
+                        "COFFEE_CHAT_REQUEST-409-05 상대의 가능한 시간 밖의 일시, " +
+                        "COFFEE_CHAT_REQUEST-409-06 같은 요청 키로 다른 내용의 신청이 이미 있음",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+        ],
+    )
+    fun create(
+        memberId: MemberId,
+        request: CoffeeChatRequestCreateRequest,
+    ): CustomResponse<CoffeeChatRequestCreateResponse>
+}
