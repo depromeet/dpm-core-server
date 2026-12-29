@@ -176,6 +176,8 @@ WHERE NOT EXISTS (
 -- 주기 작업이 이미 EXPIRED 로 바꾼 신청은 되돌리지 않는다. 이전 버전도 EXPIRED 를 읽는다.
 -- 테이블을 지우면 처리 기록이 사라진다. 다시 배포하면 조건에 맞는 신청이 한 번 더 대상이 되지만
 -- 알림함의 중복 방지 키가 같아 알림과 푸시는 다시 생기지 않는다. 콕 찌르기는 한 번 더 할 수 있게 된다.
+-- 직접 찌른 기록도 함께 사라지므로, 찌른 지 24시간이 지나지 않았고 자동 응답 리마인드가 아직 나가지 않은 신청은
+-- 다시 배포한 직후 자동 리마인드가 나갈 수 있다.
 -- =============================================================================
 -- DROP INDEX idx_coffee_chat_requests_status_confirmed_start ON coffee_chat_requests;
 -- DROP INDEX idx_coffee_chat_requests_status_response_due ON coffee_chat_requests;
