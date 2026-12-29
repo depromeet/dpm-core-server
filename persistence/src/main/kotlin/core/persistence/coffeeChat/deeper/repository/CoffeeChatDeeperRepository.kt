@@ -57,9 +57,11 @@ class CoffeeChatDeeperRepository(
     }
 
     /**
-     * 전체 조회. 대상만 남긴 뒤 파트 안에서 회원 ID 순으로 순번을 매기고(1, 2, 3 …), 순번 → 파트 순서 → 회원 ID 로 정렬한다.
+     * 전체 조회. 대상만 남긴 뒤 파트 안에서 회원 ID 순으로 순번을 매기고(1, 2, 3 …),
+     * 미배정 여부 → 순번 → 파트 순서 → 회원 ID 로 정렬한다.
      * 순번이 같은 줄끼리 파트 순서대로 나오므로 파트가 한 명씩 번갈아 노출되고, 인원이 소진된 파트는 그 순번에 줄이 없어 저절로 건너뛴다.
-     * 순번은 대상 전체에 대해 매긴 뒤에 자르므로 페이지를 넘겨도 순서가 이어진다.
+     * 미배정 회원은 맨 앞 정렬 키로 다섯 파트 전체의 뒤에 두므로 순환에 끼지 않고, 그 안에서는 순번이 곧 회원 ID 순서다.
+     * 순번은 대상 전체에 대해 매긴 뒤에 자르고 마지막 정렬 키가 회원 ID 라 순서가 하나로 정해진다. 페이지를 넘겨도 순서가 이어진다.
      *
      * 안쪽 조회는 페이지에 들어갈 회원 ID 만 고르고, 표시할 정보는 그 회원들만 바깥에서 읽는다.
      */
@@ -73,11 +75,15 @@ class CoffeeChatDeeperRepository(
         val partOrder = rotationOrder.`as`("part_order")
         val partSequence =
             rowNumber().over(partitionBy(rotationOrder).orderBy(MEMBERS.MEMBER_ID)).`as`("part_sequence")
+        val unassignedLast =
+            DSL.`when`(rotationOrder.gt(inline(CoffeeChatDeeperPartRotation.ORDER.size)), inline(1))
+                .otherwise(inline(0))
+                .`as`("unassigned_last")
         val page =
-            dsl.select(MEMBERS.MEMBER_ID, partOrder, partSequence)
+            dsl.select(MEMBERS.MEMBER_ID, unassignedLast, partOrder, partSequence)
                 .from(MEMBERS)
                 .where(target)
-                .orderBy(partSequence, partOrder, MEMBERS.MEMBER_ID)
+                .orderBy(unassignedLast, partSequence, partOrder, MEMBERS.MEMBER_ID)
                 .limit(limit)
                 .offset(offset)
                 .asTable("page")
@@ -88,7 +94,7 @@ class CoffeeChatDeeperRepository(
             .join(MEMBERS).on(MEMBERS.MEMBER_ID.eq(pageMemberId))
             // 대상 조건이 명함 등록을 요구하므로 안쪽 조회로 줄지 않는다. 회원당 명함은 하나(UNIQUE)라 행이 늘지도 않는다.
             .join(BUSINESS_CARDS).on(BUSINESS_CARDS.MEMBER_ID.eq(MEMBERS.MEMBER_ID))
-            .orderBy(page.field(partSequence), page.field(partOrder), MEMBERS.MEMBER_ID)
+            .orderBy(page.field(unassignedLast), page.field(partSequence), page.field(partOrder), MEMBERS.MEMBER_ID)
             .fetch { it.toDeeper(teamNumber) }
     }
 
@@ -134,21 +140,29 @@ class CoffeeChatDeeperRepository(
                 )
                 .and(exists(selectOne().from(BUSINESS_CARDS).where(BUSINESS_CARDS.MEMBER_ID.eq(MEMBERS.MEMBER_ID))))
                 .and(notTestAccountEmail())
-        return if (part == null) condition else condition.and(MEMBERS.PART.eq(part.name))
+        return if (part == null) condition else condition.and(exactPart().eq(inline(part.name)))
     }
 
     /**
      * 파트를 번갈아 노출하는 순서 번호(1부터). 순서는 [CoffeeChatDeeperPartRotation.ORDER] 를 따른다.
-     * 파트가 없거나 알 수 없는 값이면 마지막 번호를 준다. 미배정 회원을 목록에서 빼지 않고 마지막 묶음으로 돌리기 위한 것으로,
+     * 파트가 없거나 다섯 이름과 정확히 같지 않은 값이면 마지막 번호(파트 수 + 1)를 준다. 이 번호의 회원은 미배정으로 보고
+     * 순환에 넣지 않으며 다섯 파트의 순환이 끝난 뒤에 붙인다. 미배정 회원을 목록에서 빼지 않기 위한 기술적 기본값으로,
      * 기획에서 정한 위치가 아니다(사용자 결정 항목).
      */
     private fun partRotationOrder(): Field<Int> {
         val parts = CoffeeChatDeeperPartRotation.ORDER
-        val first = DSL.case_(MEMBERS.PART).`when`(inline(parts.first().name), inline(1))
+        val first = DSL.case_(exactPart()).`when`(inline(parts.first().name), inline(1))
         return parts.drop(1)
             .foldIndexed(first) { index, step, part -> step.`when`(inline(part.name), inline(index + 2)) }
             .otherwise(inline(parts.size + 1))
     }
+
+    /**
+     * 파트 값을 바이트 그대로 비교하기 위한 식. 컬럼의 정렬 규칙(collation)이 대소문자를 구분하지 않으면 `design` 도 DESIGN 과 같다고
+     * 판정하는데, 응답은 [MemberPart.valueOf] 로 정확히 같은 이름만 파트로 읽는다(디퍼 프로필 카드·명함과 같다).
+     * 필터·순환 묶음과 응답의 part 가 서로 다른 기준이 되지 않도록 SQL 쪽을 정확 일치로 맞춘다.
+     */
+    private fun exactPart(): Field<String> = DSL.field("cast({0} as binary)", String::class.java, MEMBERS.PART)
 
     private fun deeperFields(teamNumber: Field<Int?>): List<Field<*>> =
         listOf(
