@@ -549,6 +549,11 @@ class CoffeeChatStatsMySqlIntegrationTest {
             request(memberId, other, "REJECTED", respondedAfter = Duration.ofHours(1))
             fixture.review(fixture.appointment(memberId, other), writerId = memberId)
         }
+        // 확정된 약속도 다른 회원끼리의 것이 훨씬 많게 둔다. 한 회원이 표의 대부분을 받은 데이터에서는 옵티마이저가
+        // 회원 인덱스보다 상태로 시작하는 인덱스를 더 싸다고 볼 수 있어, 실제 분포(회원 한 명의 몫이 작다)에 맞춘다.
+        (1_000L until 1_060L).forEach { memberId ->
+            (2L..9L).forEach { step -> fixture.appointment(memberId, 1_000L + (memberId - 1_000L + step) % 60) }
+        }
         listOf("coffee_chat_requests", "coffee_chat_reviews", "coffee_chat_review_keywords").forEach {
             jdbc.queryForList("analyze table $it")
         }
