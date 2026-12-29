@@ -1,0 +1,186 @@
+package core.persistence.notification.repository
+
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
+import core.domain.member.vo.MemberId
+import core.domain.notification.inbox.aggregate.InboxNotification
+import core.domain.notification.inbox.aggregate.InboxNotificationDraft
+import core.domain.notification.inbox.enums.InboxNotificationArea
+import core.domain.notification.inbox.enums.InboxNotificationCategory
+import core.domain.notification.inbox.port.outbound.InboxNotificationPersistencePort
+import core.domain.notification.inbox.vo.InboxNotificationCursor
+import core.domain.notification.inbox.vo.InboxNotificationId
+import core.domain.notification.inbox.vo.InboxNotificationTarget
+import org.jooq.Condition
+import org.jooq.DSLContext
+import org.jooq.dsl.tables.records.InboxNotificationsRecord
+import org.jooq.dsl.tables.references.INBOX_NOTIFICATIONS
+import org.springframework.stereotype.Repository
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+/**
+ * 알림함 영속성. 시각은 다른 테이블과 같이 UTC 기준 DATETIME(6) 으로 읽고 쓴다.
+ */
+@Repository
+class InboxNotificationRepository(
+    private val dsl: DSLContext,
+) : InboxNotificationPersistencePort {
+    override fun insertIfAbsent(
+        recipientIds: List<MemberId>,
+        draft: InboxNotificationDraft,
+        createdAt: Instant,
+    ) {
+        val payload = draft.payload.takeIf { it.isNotEmpty() }?.let(PAYLOAD_MAPPER::writeValueAsString)
+        val occurredAt = draft.occurredAt.toUtc()
+        val created = createdAt.toUtc()
+        // 수신자 순서를 고정해 같은 사건을 동시에 기록하는 트랜잭션끼리 같은 순서로 잠그게 한다.
+        recipientIds.map { it.value }.distinct().sorted().chunked(INSERT_CHUNK_SIZE).forEach { chunk ->
+            val insert =
+                dsl.insertInto(
+                    INBOX_NOTIFICATIONS,
+                    INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID,
+                    INBOX_NOTIFICATIONS.AREA,
+                    INBOX_NOTIFICATIONS.TYPE,
+                    INBOX_NOTIFICATIONS.CATEGORY,
+                    INBOX_NOTIFICATIONS.TARGET_TYPE,
+                    INBOX_NOTIFICATIONS.TARGET_ID,
+                    INBOX_NOTIFICATIONS.TITLE,
+                    INBOX_NOTIFICATIONS.BODY,
+                    INBOX_NOTIFICATIONS.PAYLOAD,
+                    INBOX_NOTIFICATIONS.DEDUP_KEY,
+                    INBOX_NOTIFICATIONS.PUSH_REQUESTED,
+                    INBOX_NOTIFICATIONS.OCCURRED_AT,
+                    INBOX_NOTIFICATIONS.CREATED_AT,
+                )
+            chunk.forEach { recipientId ->
+                insert.values(
+                    recipientId,
+                    draft.area.name,
+                    draft.type,
+                    draft.category.name,
+                    draft.target.type,
+                    draft.target.id,
+                    draft.title,
+                    draft.body,
+                    payload,
+                    draft.dedupKey,
+                    draft.pushRequested,
+                    occurredAt,
+                    created,
+                )
+            }
+            // (수신자, 중복 방지 키)가 이미 있으면 아무것도 바꾸지 않는다. 중복 키 오류가 나지 않으므로 호출한 트랜잭션이
+            // 롤백 전용으로 바뀌지 않는다. INSERT IGNORE 는 중복 외의 오류까지 삼켜서 쓰지 않는다.
+            insert
+                .onDuplicateKeyUpdate()
+                .set(INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID, INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID)
+                .execute()
+        }
+    }
+
+    override fun findPage(
+        recipientId: MemberId,
+        area: InboxNotificationArea,
+        category: InboxNotificationCategory?,
+        visibleFrom: Instant,
+        cursor: InboxNotificationCursor?,
+        limit: Int,
+    ): List<InboxNotification> {
+        val conditions =
+            mutableListOf<Condition>(
+                INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
+                INBOX_NOTIFICATIONS.AREA.eq(area.name),
+                INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
+            )
+        if (category != null) {
+            conditions += INBOX_NOTIFICATIONS.CATEGORY.eq(category.name)
+        }
+        if (cursor != null) {
+            val cursorAt = cursor.occurredAt.toUtc()
+            conditions +=
+                INBOX_NOTIFICATIONS.OCCURRED_AT.lt(cursorAt).or(
+                    INBOX_NOTIFICATIONS.OCCURRED_AT.eq(cursorAt)
+                        .and(INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID.lt(cursor.id.value)),
+                )
+        }
+        return dsl.selectFrom(INBOX_NOTIFICATIONS)
+            .where(conditions)
+            .orderBy(INBOX_NOTIFICATIONS.OCCURRED_AT.desc(), INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID.desc())
+            .limit(limit)
+            .fetch(::toDomain)
+    }
+
+    override fun findUnreadAreas(
+        recipientId: MemberId,
+        visibleFrom: Instant,
+    ): Set<InboxNotificationArea> =
+        dsl.selectDistinct(INBOX_NOTIFICATIONS.AREA)
+            .from(INBOX_NOTIFICATIONS)
+            .where(
+                INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
+                INBOX_NOTIFICATIONS.READ_AT.isNull,
+                INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
+            )
+            .fetch(INBOX_NOTIFICATIONS.AREA)
+            .mapTo(mutableSetOf()) { InboxNotificationArea.valueOf(requireNotNull(it)) }
+
+    override fun markAsRead(
+        id: InboxNotificationId,
+        recipientId: MemberId,
+        visibleFrom: Instant,
+        readAt: Instant,
+    ): Boolean =
+        dsl.update(INBOX_NOTIFICATIONS)
+            .set(INBOX_NOTIFICATIONS.READ_AT, readAt.toUtc())
+            .where(
+                INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID.eq(id.value),
+                INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
+                INBOX_NOTIFICATIONS.READ_AT.isNull,
+                INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
+            )
+            .execute() == 1
+
+    override fun existsVisible(
+        id: InboxNotificationId,
+        recipientId: MemberId,
+        visibleFrom: Instant,
+    ): Boolean =
+        dsl.fetchExists(
+            dsl.selectOne()
+                .from(INBOX_NOTIFICATIONS)
+                .where(
+                    INBOX_NOTIFICATIONS.INBOX_NOTIFICATION_ID.eq(id.value),
+                    INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
+                    INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
+                ),
+        )
+
+    private fun toDomain(record: InboxNotificationsRecord): InboxNotification =
+        InboxNotification(
+            id = InboxNotificationId(requireNotNull(record.inboxNotificationId)),
+            recipientId = MemberId(requireNotNull(record.recipientMemberId)),
+            area = InboxNotificationArea.valueOf(requireNotNull(record.area)),
+            type = requireNotNull(record.type),
+            category = InboxNotificationCategory.valueOf(requireNotNull(record.category)),
+            target =
+                InboxNotificationTarget(
+                    type = requireNotNull(record.targetType),
+                    id = requireNotNull(record.targetId),
+                ),
+            title = requireNotNull(record.title),
+            body = requireNotNull(record.body),
+            payload = record.payload?.let { PAYLOAD_MAPPER.readValue<Map<String, String>>(it) }.orEmpty(),
+            occurredAt = requireNotNull(record.occurredAt).toInstant(ZoneOffset.UTC),
+            readAt = record.readAt?.toInstant(ZoneOffset.UTC),
+            pushRequested = requireNotNull(record.pushRequested),
+        )
+
+    private fun Instant.toUtc(): LocalDateTime = LocalDateTime.ofInstant(this, ZoneOffset.UTC)
+
+    companion object {
+        private const val INSERT_CHUNK_SIZE = 500
+        private val PAYLOAD_MAPPER = jacksonObjectMapper()
+    }
+}
