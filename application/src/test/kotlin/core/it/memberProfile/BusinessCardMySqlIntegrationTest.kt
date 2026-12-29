@@ -60,9 +60,11 @@ class BusinessCardMySqlIntegrationTest {
 
     @BeforeEach
     fun fixture() {
-        if (deploymentSchema == null) {
+        if (!deploymentSchemaReady) {
+            // 재생성이 중간에 실패해도 남은 테이블을 치울 수 있게 정리용 연결을 먼저 등록한다.
+            cleanupJdbc = jdbc
             DeploymentSqlSchema.recreate(jdbc, SQL_FILE, CARD_TABLES)
-            deploymentSchema = jdbc
+            deploymentSchemaReady = true
         }
         TABLES.forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values ($OLD, '18', false, 0, 0)")
@@ -487,8 +489,9 @@ class BusinessCardMySqlIntegrationTest {
         private const val SQL_FILE = "2612291100_create_business_cards.sql"
         private val CARD_TABLES = listOf("business_card_interests", "business_cards")
 
-        // 배포 SQL 로 다시 만든 뒤에만 채워진다. 클래스가 끝나면 이 연결로 테이블을 치운다.
-        private var deploymentSchema: JdbcTemplate? = null
+        // 배포 SQL 로 다시 만들기 직전에 채워진다. 클래스가 끝나면 이 연결로 테이블을 치운다.
+        private var cleanupJdbc: JdbcTemplate? = null
+        private var deploymentSchemaReady = false
 
         private val TABLES =
             listOf(
@@ -511,12 +514,14 @@ class BusinessCardMySqlIntegrationTest {
 
         /**
          * 외래키가 걸린 테이블을 남겨 두지 않는다. 뒤에 뜨는 다른 통합 테스트 컨텍스트는 Hibernate 가 스키마를 새로 만든다.
+         * 재생성이 중간에 실패했어도 자식 → 부모 순서로 지운다.
          */
         @JvmStatic
         @AfterAll
         fun dropDeploymentTables() {
-            deploymentSchema?.let { jdbc -> CARD_TABLES.forEach { jdbc.execute("drop table if exists $it") } }
-            deploymentSchema = null
+            cleanupJdbc?.let { jdbc -> CARD_TABLES.forEach { jdbc.execute("drop table if exists $it") } }
+            cleanupJdbc = null
+            deploymentSchemaReady = false
         }
 
         @JvmStatic
