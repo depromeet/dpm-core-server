@@ -406,8 +406,7 @@ class BusinessCardContractControllerTest {
         fun businessCardCommandService(fixture: BusinessCardTestFixture): BusinessCardCommandService = fixture.commandService
 
         @Bean
-        fun memberProfileCardQueryService(fixture: BusinessCardTestFixture): MemberProfileCardQueryService =
-            fixture.profileCardQueryService
+        fun memberProfileCardQueryService(fixture: BusinessCardTestFixture): MemberProfileCardQueryService = fixture.profileCardQueryService
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())

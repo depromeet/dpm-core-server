@@ -282,8 +282,7 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
         BusinessCardSaveRequest(BusinessCardAffiliationType.EMPLOYED, "디프만", introduction, interests),
     )
 
-    private fun suspendActivity(memberId: Long) =
-        management.update(memberId, MemberManagementUpdateRequest(activityStatus = MemberActivityStatus.SUSPENDED))
+    private fun suspendActivity(memberId: Long) = management.update(memberId, MemberManagementUpdateRequest(activityStatus = MemberActivityStatus.SUSPENDED))
 
     /** 회원 행, 명함, 관심사가 모두 없고 부모 없는 행도 남지 않았다. */
     private fun assertRemoved(memberId: Long) {
@@ -333,11 +332,9 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
 
     private fun count(table: String): Int = jdbc.queryForObject("select count(*) from $table", Int::class.java)!!
 
-    private fun cardCount(memberId: Long): Int =
-        jdbc.queryForObject("select count(*) from business_cards where member_id = ?", Int::class.java, memberId)!!
+    private fun cardCount(memberId: Long): Int = jdbc.queryForObject("select count(*) from business_cards where member_id = ?", Int::class.java, memberId)!!
 
-    private fun memberExists(memberId: Long): Boolean =
-        jdbc.queryForObject("select count(*) from members where member_id = ?", Int::class.java, memberId)!! > 0
+    private fun memberExists(memberId: Long): Boolean = jdbc.queryForObject("select count(*) from members where member_id = ?", Int::class.java, memberId)!! > 0
 
     private fun activityStatus(memberId: Long): String =
         jdbc.queryForObject(
