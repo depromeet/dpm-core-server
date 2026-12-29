@@ -3,13 +3,15 @@ package core.application.notification.inbox.application.service
 import core.application.support.FakeInboxNotificationPersistencePort
 import core.application.support.InboxNotificationFixtures.draft
 import core.application.support.MutableClock
+import core.application.support.TestInboxNotificationType
 import core.domain.member.vo.MemberId
+import core.domain.notification.inbox.enums.InboxNotificationArea
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
-/** 트랜잭션 참여·롤백·실제 중복 키 동작은 InboxNotificationMySqlIntegrationTest 에서 검증한다. */
+/** 트랜잭션 참여·롤백·실제 중복 키 동작·회원 행 잠금은 MySQL 통합 테스트에서 검증한다. */
 class InboxNotificationCommandServiceTest {
     private val now = Instant.parse("2026-12-29T03:00:00Z")
     private val port = FakeInboxNotificationPersistencePort()
@@ -45,6 +47,31 @@ class InboxNotificationCommandServiceTest {
         assertThat(port.all()).hasSize(3)
         assertThat(port.all().first { it.recipientId == MemberId(2) }.title).isEqualTo("처음")
         assertThat(port.all().first { it.recipientId == MemberId(3) }.title).isEqualTo("재처리")
+    }
+
+    @Test
+    fun `영역이 다르면 같은 중복 방지 키를 써도 서로의 알림을 막지 않는다`() {
+        val key = "request:42:received"
+        service.record(MemberId(1), draft(occurredAt = now, dedupKey = key))
+        service.record(
+            MemberId(1),
+            draft(type = TestInboxNotificationType.GATHERING_INVITED, targetType = "GATHERING", occurredAt = now, dedupKey = key),
+        )
+        service.record(MemberId(1), draft(occurredAt = now, dedupKey = key, title = "재처리"))
+
+        assertThat(port.all().map { it.area })
+            .containsExactlyInAnyOrder(InboxNotificationArea.COFFEE_CHAT, InboxNotificationArea.GATHERING)
+        assertThat(port.all().map { it.title }).doesNotContain("재처리")
+    }
+
+    @Test
+    fun `회원 행이 없는 수신자는 예외 없이 건너뛰고 나머지 수신자에게만 기록한다`() {
+        port.purgedMemberIds += MemberId(2)
+
+        service.recordAll(listOf(MemberId(1), MemberId(2), MemberId(3)), draft(occurredAt = now, dedupKey = "gathering:7:cancelled"))
+        service.record(MemberId(2), draft(occurredAt = now, dedupKey = "gathering:7:remind-d1"))
+
+        assertThat(port.all().map { it.recipientId.value }).containsExactlyInAnyOrder(1L, 3L)
     }
 
     @Test

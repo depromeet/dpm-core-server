@@ -17,11 +17,14 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 알림함 인메모리 포트. 중복 키 무시·정렬·커서·보관 기준을 운영 쿼리와 같은 규칙으로 흉내 낸다.
- * 실제 MySQL 의 중복 무시, 동시 기록, 트랜잭션 참여는 InboxNotificationMySqlIntegrationTest 에서 검증한다.
+ * 실제 MySQL 의 중복 무시, 동시 기록, 회원 행 잠금, 트랜잭션 참여는 통합 테스트에서 검증한다.
  */
 class FakeInboxNotificationPersistencePort : InboxNotificationPersistencePort {
     private val sequence = AtomicLong(0)
     private val rows = linkedMapOf<Long, Row>()
+
+    /** 회원 행이 없는(영구 삭제된) 수신자. 기록할 때 예외 없이 건너뛴다. */
+    val purgedMemberIds = mutableSetOf<MemberId>()
 
     @Synchronized
     override fun insertIfAbsent(
@@ -29,8 +32,13 @@ class FakeInboxNotificationPersistencePort : InboxNotificationPersistencePort {
         draft: InboxNotificationDraft,
         createdAt: Instant,
     ) {
-        recipientIds.forEach { recipientId ->
-            val exists = rows.values.any { it.notification.recipientId == recipientId && it.dedupKey == draft.dedupKey }
+        recipientIds.filterNot { it in purgedMemberIds }.forEach { recipientId ->
+            val exists =
+                rows.values.any {
+                    it.notification.recipientId == recipientId &&
+                        it.notification.area == draft.area &&
+                        it.dedupKey == draft.dedupKey
+                }
             if (exists) return@forEach
             val id = sequence.incrementAndGet()
             rows[id] =
@@ -116,6 +124,7 @@ class FakeInboxNotificationPersistencePort : InboxNotificationPersistencePort {
     @Synchronized
     fun clear() {
         rows.clear()
+        purgedMemberIds.clear()
         sequence.set(0)
     }
 

@@ -15,6 +15,7 @@ import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.dsl.tables.records.InboxNotificationsRecord
 import org.jooq.dsl.tables.references.INBOX_NOTIFICATIONS
+import org.jooq.dsl.tables.references.MEMBERS
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.Instant
@@ -37,7 +38,8 @@ class InboxNotificationRepository(
         val occurredAt = draft.occurredAt.toUtc()
         val created = createdAt.toUtc()
         // 수신자 순서를 고정해 같은 사건을 동시에 기록하는 트랜잭션끼리 같은 순서로 잠그게 한다.
-        recipientIds.map { it.value }.distinct().sorted().chunked(RECIPIENT_CHUNK_SIZE).forEach { chunk ->
+        val existingRecipientIds = lockExistingRecipients(recipientIds.map { it.value }.distinct().sorted())
+        existingRecipientIds.chunked(RECIPIENT_CHUNK_SIZE).forEach { chunk ->
             val insert =
                 dsl.insertInto(
                     INBOX_NOTIFICATIONS,
@@ -170,6 +172,25 @@ class InboxNotificationRepository(
                     INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
                 ),
         )
+
+    /**
+     * 수신자 회원 행을 회원 ID 오름차순으로 공유 잠금하고 남아 있는 회원만 돌려준다.
+     *
+     * 회원 영구 삭제는 회원 행을 먼저 배타 잠금한 뒤 알림함을 지운다. 그래서 공유 잠금만으로 삭제와 순서가 정해진다.
+     * 삭제가 먼저면 여기서 회원 행이 보이지 않아 건너뛰고, 기록이 먼저면 삭제가 이 트랜잭션이 끝나길 기다렸다가
+     * 방금 넣은 알림까지 지운다. 어느 쪽이든 삭제된 회원의 알림이 남지 않는다.
+     * 잠금 읽기라서 격리 수준과 관계없이 커밋된 최신 상태를 본다.
+     */
+    private fun lockExistingRecipients(sortedRecipientIds: List<Long>): List<Long> =
+        sortedRecipientIds.chunked(RECIPIENT_CHUNK_SIZE).flatMap { chunk ->
+            dsl.select(MEMBERS.MEMBER_ID)
+                .from(MEMBERS)
+                .where(MEMBERS.MEMBER_ID.`in`(chunk))
+                .orderBy(MEMBERS.MEMBER_ID.asc())
+                .forShare()
+                .fetch(MEMBERS.MEMBER_ID)
+                .filterNotNull()
+        }
 
     private fun toDomain(record: InboxNotificationsRecord): InboxNotification =
         InboxNotification(
