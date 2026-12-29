@@ -30,6 +30,8 @@ class CoffeeChatBannerQueryController(
 
     @PreAuthorize("hasAuthority('update:member')")
     @GetMapping("/v1/coffee-chats/banners/management")
-    override fun getManagementBanners(): CustomResponse<CoffeeChatBannerManagementListResponse> =
-        CustomResponse.ok(coffeeChatBannerQueryService.getManagementBanners())
+    override fun getManagementBanners(
+        @CurrentMemberId memberId: MemberId,
+    ): CustomResponse<CoffeeChatBannerManagementListResponse> =
+        CustomResponse.ok(coffeeChatBannerQueryService.getManagementBanners(memberId))
 }

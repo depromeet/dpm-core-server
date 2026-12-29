@@ -2,8 +2,10 @@ package core.application.coffeeChat.banner.application.service
 
 import core.application.coffeeChat.banner.CoffeeChatBannerTestFixture
 import core.application.cohort.application.exception.CohortNotFoundException
+import core.application.common.exception.BusinessException
+import core.application.common.exception.GlobalExceptionCode
 import core.application.image.application.exception.ImageStorageUnavailableException
-import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
+import core.domain.authorization.vo.RoleType
 import core.domain.coffeeChat.banner.port.inbound.CoffeeChatBannerQueryUseCase
 import core.domain.image.vo.ImageId
 import core.domain.member.vo.MemberId
@@ -12,6 +14,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 class CoffeeChatBannerQueryServiceTest {
     private val now = Instant.parse("2026-12-29T04:00:00Z")
@@ -22,6 +25,7 @@ class CoffeeChatBannerQueryServiceTest {
     private val imageId = fixture.storeImage(organizer)
 
     init {
+        fixture.stubOrganizer(organizer, cohortId)
         fixture.stubMember(deeper, listOf(cohortId))
     }
 
@@ -125,12 +129,32 @@ class CoffeeChatBannerQueryServiceTest {
     }
 
     @Test
+    fun `나중에 만든 기수 소속이 더 있어도 활성 기수 소속이면 활성 기수 배너를 받는다`() {
+        // 기수 생성 순서와 활성화 순서가 다르다: 20기를 먼저 만들어 두었거나 19기를 다시 활성화한 경우
+        val laterCohortId = fixture.createCohort("20")
+        val member = MemberId(6L)
+        fixture.stubMember(member, listOf(cohortId, laterCohortId))
+        val laterOnlyMember = MemberId(7L)
+        fixture.stubMember(laterOnlyMember, listOf(laterCohortId))
+        val current = fixture.saveBanner(cohortId, imageId, text = "19기")
+        fixture.saveBanner(laterCohortId, imageId, text = "20기")
+
+        assertThat(fixture.queryService.getVisibleBanners(member).map { it.id }).containsExactly(current.id)
+        assertThat(fixture.queryService.getVisibleBanners(laterOnlyMember)).isEmpty()
+
+        // 20기가 활성화되면 같은 회원이 20기 배너를 받는다
+        fixture.cohorts.activate(laterCohortId)
+        assertThat(fixture.queryService.getVisibleBanners(member).map { it.text }).containsExactly("20기")
+        assertThat(fixture.queryService.getVisibleBanners(deeper)).isEmpty()
+    }
+
+    @Test
     fun `활성 기수가 없으면 홈 배너는 빈 목록이고 관리 목록은 찾을 수 없다`() {
         fixture.saveBanner(cohortId, imageId)
         fixture.cohorts.deactivateAll()
 
         assertThat(fixture.queryService.getVisibleBanners(deeper)).isEmpty()
-        assertThatThrownBy { fixture.queryService.getManagementBanners() }.isInstanceOf(CohortNotFoundException::class.java)
+        assertThatThrownBy { fixture.queryService.getManagementBanners(organizer) }.isInstanceOf(CohortNotFoundException::class.java)
     }
 
     @Test
@@ -162,27 +186,87 @@ class CoffeeChatBannerQueryServiceTest {
     @Test
     fun `API 를 거치지 않고 저장된 https 가 아닌 링크의 배너는 노출하지 않고 이미지 URL 도 만들지 않는다`() {
         listOf("http://example.com", "dpmcore://coffee-chat", "example.com/events", "javascript:alert(1)").forEach { linkUrl ->
-            fixture.banners.save(
-                CoffeeChatBanner(
-                    cohortId = cohortId,
-                    imageId = imageId,
-                    text = "잘못된 링크",
-                    linkUrl = linkUrl,
-                    startAt = now.minus(Duration.ofDays(1)),
-                    endAt = now.plus(Duration.ofDays(1)),
-                    displayOrder = 0,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+            fixture.saveBanner(cohortId, imageId, text = "잘못된 링크", linkUrl = linkUrl)
         }
 
         assertThat(visibleIds()).isEmpty()
         assertThat(fixture.storage.calls).isEmpty()
+    }
 
+    @Test
+    fun `내려줄 수 없는 배너는 건너뛰고 같은 순서의 다음 배너로 3개를 채운다`() {
+        val first = fixture.saveBanner(cohortId, imageId, text = "1", displayOrder = 0)
+        fixture.saveBanner(cohortId, imageId, text = "잘못된 링크", displayOrder = 1, linkUrl = "http://example.com")
+        val second = fixture.saveBanner(cohortId, imageId, text = "2", displayOrder = 2)
+        fixture.saveBanner(cohortId, ImageId(999L), text = "이미지 없음", displayOrder = 3)
+        val third = fixture.saveBanner(cohortId, imageId, text = "3", displayOrder = 4)
+        val fourth = fixture.saveBanner(cohortId, imageId, text = "4", displayOrder = 5)
+
+        val result = fixture.queryService.getVisibleBanners(deeper)
+
+        assertThat(result.map { it.id }).containsExactly(first.id, second.id, third.id).doesNotContain(fourth.id)
+        // 3개가 모이면 멈춘다: 네 번째 배너의 읽기 URL 은 만들지 않는다
+        assertThat(fixture.storage.calls).hasSize(CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS)
+    }
+
+    @Test
+    fun `후보는 상한까지만 읽고 그 안에서 채우지 못하면 모인 만큼만 준다`() {
+        val cap = CoffeeChatBannerQueryService.MAX_VISIBLE_BANNER_CANDIDATES
+        val normal = fixture.saveBanner(cohortId, imageId, text = "정상", displayOrder = 0)
+        repeat(cap - 1) { fixture.saveBanner(cohortId, imageId, text = "잘못된 링크", displayOrder = 1, linkUrl = "http://example.com") }
+        val beyondCap = fixture.saveBanner(cohortId, imageId, text = "상한 밖", displayOrder = 2)
+
+        assertThat(visibleIds()).containsExactly(normal.id).doesNotContain(beyondCap.id)
+        assertThat(fixture.banners.visibleQueries.map { it.second }).containsOnly(cap)
+
+        // 이미지를 읽을 수 없는 후보만 있어도 읽기 URL 발급 시도는 상한을 넘지 않는다
         fixture.banners.clear()
-        val normal = fixture.saveBanner(cohortId, imageId, text = "정상", displayOrder = 1)
-        assertThat(visibleIds()).containsExactly(normal.id)
+        fixture.storage.calls.clear()
+        fixture.storage.createParFailure = ImageStorageUnavailableException()
+        repeat(cap + 5) { fixture.saveBanner(cohortId, imageId, text = "발급 실패") }
+
+        assertThat(visibleIds()).isEmpty()
+        assertThat(fixture.storage.calls).hasSize(cap)
+    }
+
+    @Test
+    fun `상한 바로 안쪽의 정상 배너는 앞의 후보가 모두 빠져도 노출한다`() {
+        val cap = CoffeeChatBannerQueryService.MAX_VISIBLE_BANNER_CANDIDATES
+        repeat(cap - 1) { fixture.saveBanner(cohortId, imageId, text = "잘못된 링크", displayOrder = 0, linkUrl = "http://example.com") }
+        val lastCandidate = fixture.saveBanner(cohortId, imageId, text = "정상", displayOrder = 1)
+
+        assertThat(visibleIds()).containsExactly(lastCandidate.id)
+    }
+
+    @Test
+    fun `조회 시각은 저장 단위인 마이크로초로 맞춰 비교한다`() {
+        val endAt = now.plus(Duration.ofHours(1))
+        val banner = fixture.saveBanner(cohortId, imageId, startAt = now, endAt = endAt)
+
+        fixture.clock.now = endAt.minusNanos(1)
+        assertThat(visibleIds()).containsExactly(banner.id)
+        fixture.clock.now = now.plusNanos(999)
+        assertThat(visibleIds()).containsExactly(banner.id)
+
+        assertThat(fixture.banners.visibleQueries.map { it.first })
+            .containsExactly(endAt.minus(1, ChronoUnit.MICROS), now)
+    }
+
+    @Test
+    fun `현재 기수의 운영진이 아니면 관리 목록을 볼 수 없다`() {
+        fixture.saveBanner(cohortId, imageId)
+        val coreMember = MemberId(8L)
+        fixture.members.stubRole(coreMember, cohortId, RoleType.Core)
+        fixture.members.stubRole(deeper, cohortId, RoleType.Deeper)
+
+        assertThat(fixture.queryService.getManagementBanners(coreMember).banners).hasSize(1)
+        assertAccessDenied { fixture.queryService.getManagementBanners(deeper) }
+        assertAccessDenied { fixture.queryService.getManagementBanners(MemberId(99L)) }
+
+        // 활성 기수가 바뀌면 이전 기수 운영진은 새 기수의 관리 목록을 볼 수 없다
+        val nextCohortId = fixture.createActiveCohort("20")
+        fixture.saveBanner(nextCohortId, imageId, text = "20기")
+        assertAccessDenied { fixture.queryService.getManagementBanners(organizer) }
     }
 
     @Test
@@ -193,7 +277,7 @@ class CoffeeChatBannerQueryServiceTest {
         val visible = fixture.saveBanner(cohortId, imageId, text = "노출 중", displayOrder = 2)
         val scheduled = fixture.saveBanner(cohortId, imageId, text = "예정", displayOrder = 0, startAt = now.plus(Duration.ofDays(2)), endAt = now.plus(Duration.ofDays(3)))
 
-        val result = fixture.queryService.getManagementBanners().banners
+        val result = fixture.queryService.getManagementBanners(organizer).banners
 
         assertThat(result.map { it.bannerId }).containsExactly(scheduled.id!!.value, ended.id!!.value, visible.id!!.value)
         assertThat(result.map { it.cohortId }).containsOnly(cohortId.value)
@@ -204,4 +288,11 @@ class CoffeeChatBannerQueryServiceTest {
     }
 
     private fun visibleIds() = fixture.queryService.getVisibleBanners(deeper).map { it.id }
+
+    private fun assertAccessDenied(block: () -> Unit) {
+        assertThatThrownBy { block() }
+            .isInstanceOfSatisfying(BusinessException::class.java) {
+                assertThat(it.getCode()).isEqualTo(GlobalExceptionCode.ACCESS_DENIED)
+            }
+    }
 }

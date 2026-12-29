@@ -27,7 +27,7 @@ data class CoffeeChatBannerSaveRequest(
     val text: String?,
     @field:NotNull(message = "linkUrl 은 필수입니다")
     @field:Schema(
-        description = "배너를 눌렀을 때 이동할 주소. 2048자 이하의 https 주소만 받는다",
+        description = "배너를 눌렀을 때 이동할 주소. 2048자 이하의 https 주소만 받는다. 포트는 생략하거나 1~65535 여야 한다",
         example = "https://example.com/events/coffee-chat",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
@@ -47,7 +47,7 @@ data class CoffeeChatBannerSaveRequest(
     )
     val endAt: LocalDateTime?,
     @field:Schema(
-        description = "표시 순서. 0 이상이며 작을수록 먼저 노출한다. 생략하면 0, 값이 같으면 먼저 등록한 배너가 앞선다",
+        description = "표시 순서. 작을수록 먼저 노출하며 음수도 받는다. 생략하면 0, 값이 같으면 먼저 등록한 배너가 앞선다",
         example = "0",
         nullable = true,
     )

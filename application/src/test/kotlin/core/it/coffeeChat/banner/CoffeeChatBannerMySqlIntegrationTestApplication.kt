@@ -1,23 +1,22 @@
 package core.it.coffeeChat.banner
 
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
+import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
 import core.application.cohort.application.service.CohortQueryService
 import core.application.common.configuration.JooqDslConfig
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
-import core.application.member.application.exception.MemberNotFoundException
+import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.MutableClock
-import core.domain.member.aggregate.Member
-import core.domain.member.port.inbound.MemberQueryUseCase
-import core.domain.member.port.outbound.MemberPersistencePort
-import core.domain.member.vo.MemberId
+import core.persistence.authorization.repository.RoleRepository
 import core.persistence.coffeeChat.banner.repository.CoffeeChatBannerRepository
 import core.persistence.cohort.repository.CohortRepository
 import core.persistence.image.repository.ImageRepository
-import core.persistence.member.repository.MemberRepository
-import org.mockito.Mockito.mock
+import core.persistence.member.repository.MemberActivityRepository
+import core.persistence.member.repository.cohort.MemberCohortRepository
+import core.persistence.member.repository.role.MemberRoleRepository
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.autoconfigure.domain.EntityScan
@@ -26,7 +25,10 @@ import org.springframework.context.annotation.Import
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import java.time.Instant
 
-/** 배너 MySQL 통합 테스트 전용 최소 컨텍스트. core.application 밖 패키지라 전체 컴포넌트 스캔을 타지 않는다. */
+/**
+ * 배너 MySQL 통합 테스트 전용 최소 컨텍스트. core.application 밖 패키지라 전체 컴포넌트 스캔을 타지 않는다.
+ * 회원의 기수 소속·역할·활동 상태·권한은 실제 테이블에서 읽는다.
+ */
 @SpringBootConfiguration
 @EnableAutoConfiguration
 @EntityScan(basePackages = ["core.entity"])
@@ -36,9 +38,14 @@ import java.time.Instant
     CoffeeChatBannerRepository::class,
     CohortRepository::class,
     ImageRepository::class,
-    MemberRepository::class,
+    MemberCohortRepository::class,
+    MemberRoleRepository::class,
+    MemberActivityRepository::class,
+    RoleRepository::class,
     CohortQueryService::class,
     ImageQueryService::class,
+    CurrentCohortRoleResolver::class,
+    CoffeeChatBannerManagerVerifier::class,
     CoffeeChatBannerCommandService::class,
     CoffeeChatBannerQueryService::class,
 )
@@ -51,12 +58,4 @@ class CoffeeChatBannerMySqlIntegrationTestApplication {
 
     @Bean
     fun imageStorageProperties(): ImageStorageProperties = ImageStorageProperties()
-
-    /** 회원의 기수 소속은 실제 member_cohorts 에서 읽는다. 배너 조회가 쓰지 않는 나머지 메서드는 호출되지 않는다. */
-    @Bean
-    fun memberQueryUseCase(members: MemberPersistencePort): MemberQueryUseCase =
-        object : MemberQueryUseCase by mock(MemberQueryUseCase::class.java) {
-            override fun getMemberById(memberId: MemberId): Member =
-                members.findById(memberId) ?: throw MemberNotFoundException()
-        }
 }

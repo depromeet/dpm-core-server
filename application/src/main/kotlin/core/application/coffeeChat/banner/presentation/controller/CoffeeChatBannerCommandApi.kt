@@ -28,21 +28,20 @@ interface CoffeeChatBannerCommandApi {
             ApiResponse(
                 responseCode = "400",
                 description =
-                    "필수 값 누락(GLOBAL-400-01), 문구 공백·255자 초과(COFFEE_CHAT_BANNER-400-01), " +
-                        "https 가 아닌 링크·2048자 초과(COFFEE_CHAT_BANNER-400-02), " +
-                        "시작 시각이 종료 시각과 같거나 늦음(COFFEE_CHAT_BANNER-400-03), " +
-                        "없는 이미지·본인이 올리지 않은 이미지(COFFEE_CHAT_BANNER-400-04), " +
-                        "음수 표시 순서(COFFEE_CHAT_BANNER-400-05)",
+                    "필수 값 누락·형식 오류(GLOBAL-400-01), 문구 공백·255자 초과(COFFEE_CHAT_BANNER-400-01), " +
+                        "https 가 아닌 링크·2048자 초과·범위 밖 포트(COFFEE_CHAT_BANNER-400-02), " +
+                        "시작 시각이 종료 시각과 같거나 늦음·저장할 수 없는 범위의 시각(COFFEE_CHAT_BANNER-400-03), " +
+                        "없는 이미지·본인이 올리지 않은 이미지(COFFEE_CHAT_BANNER-400-04)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "로그인하지 않음(GLOBAL-401-01), 유효하지 않은 토큰",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "운영진 권한 없음",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -69,17 +68,17 @@ interface CoffeeChatBannerCommandApi {
             ApiResponse(responseCode = "200", description = "수정 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "400",
-                description = "등록과 같은 입력 오류",
+                description = "등록과 같은 입력 오류, 숫자가 아닌 bannerId(GLOBAL-400-01)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "로그인하지 않음(GLOBAL-401-01), 유효하지 않은 토큰",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "운영진 권한 없음",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

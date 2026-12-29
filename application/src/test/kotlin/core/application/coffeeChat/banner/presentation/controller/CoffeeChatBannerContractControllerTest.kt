@@ -2,8 +2,10 @@ package core.application.coffeeChat.banner.presentation.controller
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import core.application.coffeeChat.banner.CoffeeChatBannerMemberStubs
 import core.application.coffeeChat.banner.FakeCoffeeChatBannerPersistencePort
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
+import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
 import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
@@ -15,17 +17,14 @@ import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.support.MutableClock
+import core.domain.authorization.vo.RoleType
 import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.vo.CohortId
 import core.domain.image.aggregate.Image
 import core.domain.image.enums.ImageContentType
 import core.domain.image.vo.ImageId
-import core.domain.member.aggregate.Member
-import core.domain.member.aggregate.MemberCohort
-import core.domain.member.enums.MemberStatus
-import core.domain.member.port.inbound.MemberQueryUseCase
-import core.domain.member.vo.MemberCohortId
+import core.domain.member.port.outbound.MemberCohortPersistencePort
 import core.domain.member.vo.MemberId
 import jakarta.servlet.Filter
 import org.assertj.core.api.Assertions.assertThat
@@ -80,7 +79,8 @@ import java.time.Instant
 
 /**
  * 배너 API 의 경로·권한·요청 검증·응답 형식과 OpenAPI 스펙을 실제 서비스와 Fake 포트로 확인한다.
- * 권한 문자열은 JWT 에 담기는 현재 기수 권한을 흉내 낸다(디퍼: read:member, 운영진: update:member 포함).
+ * 권한 문자열은 요청마다 계산되는 현재 기수 권한을 흉내 낸다(디퍼: read:member, 운영진: update:member 포함).
+ * 서비스의 관리 권한 재확인은 회원의 소속·역할 스텁을 실제 규칙으로 판단한다.
  */
 @SpringJUnitConfig(CoffeeChatBannerContractControllerTest.Config::class)
 @WebAppConfiguration
@@ -101,7 +101,7 @@ class CoffeeChatBannerContractControllerTest {
 
     @Autowired lateinit var storage: FakeImageStoragePort
 
-    @Autowired lateinit var members: MemberQueryUseCase
+    @Autowired lateinit var members: CoffeeChatBannerMemberStubs
 
     @Autowired lateinit var cohorts: CohortQueryUseCase
 
@@ -109,10 +109,10 @@ class CoffeeChatBannerContractControllerTest {
 
     @BeforeEach
     fun setup() {
-        reset(members, cohorts)
+        reset(members.memberCohorts, members.memberRoles, members.memberActivities, members.roles, cohorts)
         `when`(cohorts.findActiveCohortId()).thenReturn(ACTIVE_COHORT)
-        stubMember(ORGANIZER, ACTIVE_COHORT)
-        stubMember(DEEPER, ACTIVE_COHORT)
+        members.stubOrganizer(MemberId(ORGANIZER), ACTIVE_COHORT)
+        members.stubRole(MemberId(DEEPER), ACTIVE_COHORT, RoleType.Deeper)
         banners.clear()
         images.images.clear()
         storage.calls.clear()
@@ -189,15 +189,67 @@ class CoffeeChatBannerContractControllerTest {
     }
 
     @Test
-    fun `로그인하지 않으면 어떤 배너 API 도 쓸 수 없다`() {
-        saveBanner(ACTIVE_COHORT)
-        // 회원 ID 를 읽는 API 는 인자 해석에서 401, 나머지는 권한 검사에서 403 으로 막힌다
-        listOf(get(BANNERS), json(post(BANNERS), body()), json(put("$BANNERS/1"), body())).forEach {
-            mvc.perform(it).andExpect(status().isUnauthorized)
+    fun `요청 권한에 update member 가 있어도 서비스가 읽은 활성 기수의 운영진이 아니면 403 이다`() {
+        // 권한을 계산한 직후 활성 기수가 바뀐 경우: 요청 권한은 이전 기수 기준이고 서비스는 새 활성 기수를 본다
+        val existing = saveBanner(ACTIVE_COHORT)
+        val formerOrganizer = 3L
+        members.stubOrganizer(MemberId(formerOrganizer), CohortId(18))
+
+        listOf(
+            json(post(BANNERS), body()),
+            json(put("$BANNERS/${existing.id}"), body(text = "변경")),
+            get(MANAGEMENT),
+        ).forEach {
+            mvc.perform(authenticated(it, formerOrganizer, "read:member", "update:member"))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
         }
-        mvc.perform(get(MANAGEMENT)).andExpect(status().isForbidden)
+        assertThat(banners.all().map { it.text }).containsExactly("기존")
+    }
+
+    @Test
+    fun `로그인하지 않으면 어떤 배너 API 도 쓸 수 없고 모두 401 이다`() {
+        saveBanner(ACTIVE_COHORT)
+        // 네 API 모두 회원 ID 를 읽으므로 권한 검사보다 먼저 인자 해석에서 401 로 막힌다
+        listOf(
+            get(BANNERS),
+            get(MANAGEMENT),
+            json(post(BANNERS), body()),
+            json(put("$BANNERS/1"), body()),
+            json(put("$BANNERS/abc"), body()),
+        ).forEach {
+            mvc.perform(it)
+                .andExpect(status().isUnauthorized)
+                .andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
+        }
         assertThat(banners.all().map { it.text }).containsExactly("기존")
         assertThat(storage.calls).isEmpty()
+    }
+
+    @Test
+    fun `숫자가 아닌 배너 ID 는 400 입력 오류다`() {
+        saveBanner(ACTIVE_COHORT)
+
+        listOf("abc", "1.5", "99999999999999999999").forEach { bannerId ->
+            mvc.perform(organizer(json(put("$BANNERS/$bannerId"), body(text = "변경"))))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
+        }
+        assertThat(banners.all().single().text).isEqualTo("기존")
+    }
+
+    @Test
+    fun `표시 순서는 음수도 받는다`() {
+        mvc.perform(organizer(json(post(BANNERS), body(displayOrder = "-1"))))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.displayOrder").value(-1))
+        mvc.perform(organizer(json(post(BANNERS), body(displayOrder = "-2147483648"))))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.displayOrder").value(Int.MIN_VALUE))
+
+        mvc.perform(organizer(get(MANAGEMENT)))
+            .andExpect(jsonPath("$.data.banners[0].displayOrder").value(Int.MIN_VALUE))
+            .andExpect(jsonPath("$.data.banners[1].displayOrder").value(-1))
     }
 
     @Test
@@ -236,9 +288,14 @@ class CoffeeChatBannerContractControllerTest {
             body(startAt = "2027-01-06T00:00:00", endAt = "2027-01-05T00:00:00") to "COFFEE_CHAT_BANNER-400-03",
             body(linkUrl = "http://example.com") to "COFFEE_CHAT_BANNER-400-02",
             body(linkUrl = "dpmcore://coffee-chat") to "COFFEE_CHAT_BANNER-400-02",
+            body(linkUrl = "https://example.com:65536/") to "COFFEE_CHAT_BANNER-400-02",
+            // 저장 단위(마이크로초)로 맞추면 같아지는 기간, 저장할 수 없는 범위의 시각
+            body(startAt = "2027-01-05T00:00:00.0000001", endAt = "2027-01-05T00:00:00.0000009") to "COFFEE_CHAT_BANNER-400-03",
+            body(startAt = "0999-12-31T23:59:59") to "COFFEE_CHAT_BANNER-400-03",
+            body(endAt = "+10000-01-01T00:00:00") to "COFFEE_CHAT_BANNER-400-03",
             body(text = "   ") to "COFFEE_CHAT_BANNER-400-01",
             body(imageId = "999") to "COFFEE_CHAT_BANNER-400-04",
-            body(displayOrder = "-1") to "COFFEE_CHAT_BANNER-400-05",
+            body(displayOrder = "2147483648") to "GLOBAL-400-01",
             body(imageId = "null") to "GLOBAL-400-01",
             body(startAt = "null") to "GLOBAL-400-01",
             body(endAt = "2027-01-05 00:00") to "GLOBAL-400-01",
@@ -283,6 +340,7 @@ class CoffeeChatBannerContractControllerTest {
         assertThat(ref(paths[BANNERS]["post"], "400")).endsWith("/CustomResponseVoid")
         // 회원 ID 는 토큰에서 읽으므로 파라미터로 드러나지 않는다
         assertThat(paths[BANNERS]["get"].path("parameters").isMissingNode).isTrue()
+        assertThat(paths[MANAGEMENT]["get"].path("parameters").isMissingNode).isTrue()
         assertThat(paths["$BANNERS/{bannerId}"]["put"]["parameters"].map { it["name"].asText() }).containsExactly("bannerId")
 
         listOf("CoffeeChatBannersResponse", "CoffeeChatBannerManagementListResponse", "CoffeeChatBannerManagementResponse").forEach { name ->
@@ -302,6 +360,7 @@ class CoffeeChatBannerContractControllerTest {
         val requestProperties = schemas["CoffeeChatBannerSaveRequest"]["properties"]
         assertThat(requestProperties["imageId"]["format"].asText()).isEqualTo("int64")
         assertThat(requestProperties["displayOrder"]["nullable"].asBoolean()).isTrue()
+        assertThat(requestProperties["displayOrder"].has("minimum")).isFalse()
     }
 
     private fun ref(
@@ -338,21 +397,6 @@ class CoffeeChatBannerContractControllerTest {
                 now = NOW,
             ),
         )
-
-    private fun stubMember(
-        memberId: Long,
-        cohortId: CohortId,
-    ) {
-        `when`(members.getMemberById(MemberId(memberId))).thenReturn(
-            Member(
-                id = MemberId(memberId),
-                name = "테스트",
-                signupEmail = "member$memberId@example.com",
-                status = MemberStatus.ACTIVE,
-                memberCohorts = listOf(MemberCohort(MemberCohortId(memberId), MemberId(memberId), cohortId)),
-            ),
-        )
-    }
 
     private fun body(
         imageId: String = IMAGE_ID.value.toString(),
@@ -416,7 +460,11 @@ class CoffeeChatBannerContractControllerTest {
 
         @Bean fun imageStorageProperties(): ImageStorageProperties = ImageStorageProperties()
 
-        @Bean fun members(): MemberQueryUseCase = mock(MemberQueryUseCase::class.java)
+        @Bean fun members(): CoffeeChatBannerMemberStubs = CoffeeChatBannerMemberStubs()
+
+        @Bean fun memberCohorts(members: CoffeeChatBannerMemberStubs): MemberCohortPersistencePort = members.memberCohorts
+
+        @Bean fun managerVerifier(members: CoffeeChatBannerMemberStubs): CoffeeChatBannerManagerVerifier = members.managerVerifier
 
         @Bean fun cohorts(): CohortQueryUseCase = mock(CohortQueryUseCase::class.java)
 

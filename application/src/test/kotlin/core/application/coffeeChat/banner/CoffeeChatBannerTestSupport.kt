@@ -2,14 +2,18 @@ package core.application.coffeeChat.banner
 
 import core.application.coffeeChat.banner.application.dto.CoffeeChatBannerSaveCommand
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
+import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
 import core.application.cohort.application.service.CohortQueryService
 import core.application.image.FakeImagePersistencePort
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
+import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.FakeCohortPersistencePort
 import core.application.support.MutableClock
+import core.domain.authorization.port.outbound.RolePersistencePort
+import core.domain.authorization.vo.RoleType
 import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
 import core.domain.coffeeChat.banner.port.outbound.CoffeeChatBannerPersistencePort
 import core.domain.coffeeChat.banner.vo.CoffeeChatBannerId
@@ -18,12 +22,13 @@ import core.domain.cohort.vo.CohortId
 import core.domain.image.aggregate.Image
 import core.domain.image.enums.ImageContentType
 import core.domain.image.vo.ImageId
-import core.domain.member.aggregate.Member
-import core.domain.member.aggregate.MemberCohort
-import core.domain.member.enums.MemberStatus
-import core.domain.member.port.inbound.MemberQueryUseCase
-import core.domain.member.vo.MemberCohortId
+import core.domain.member.enums.MemberActivityStatus
+import core.domain.member.port.outbound.MemberActivityPersistencePort
+import core.domain.member.port.outbound.MemberCohortActivity
+import core.domain.member.port.outbound.MemberCohortPersistencePort
+import core.domain.member.port.outbound.MemberRolePersistencePort
 import core.domain.member.vo.MemberId
+import core.domain.member.vo.MemberRoleAssignment
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.Duration
@@ -34,6 +39,9 @@ import java.util.concurrent.atomic.AtomicLong
 class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
     private val sequence = AtomicLong(0)
     private val rows = linkedMapOf<Long, CoffeeChatBanner>()
+
+    /** 노출 조회에 쓰인 시각과 읽은 후보 수 상한. 조회 시각의 정밀도와 후보 상한을 확인할 때 본다. */
+    val visibleQueries = mutableListOf<Pair<Instant, Int>>()
 
     @Synchronized
     override fun save(banner: CoffeeChatBanner): CoffeeChatBanner {
@@ -56,18 +64,23 @@ class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
         cohortId: CohortId,
         now: Instant,
         limit: Int,
-    ): List<CoffeeChatBanner> =
-        sorted(
+    ): List<CoffeeChatBanner> {
+        visibleQueries += now to limit
+        return sorted(
             rows.values.filter {
                 it.cohortId == cohortId && !it.startAt.isAfter(now) && it.endAt.isAfter(now)
             },
         ).take(limit)
+    }
 
     @Synchronized
     fun all(): List<CoffeeChatBanner> = rows.values.map { copy(it, it.id) }
 
     @Synchronized
-    fun clear() = rows.clear()
+    fun clear() {
+        rows.clear()
+        visibleQueries.clear()
+    }
 
     private fun sorted(banners: List<CoffeeChatBanner>): List<CoffeeChatBanner> =
         banners.sortedWith(compareBy<CoffeeChatBanner>({ it.displayOrder }, { it.id!!.value })).map { copy(it, it.id) }
@@ -90,7 +103,72 @@ class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
         )
 }
 
-/** Fake 포트와 실제 서비스를 조립한다. 회원 조회만 외부 의존성이라 Mockito 로 둔다. */
+/**
+ * 회원의 기수 소속·역할·활동 상태를 Mockito 포트에 심는다. 관리 권한 재확인이 실제 [CurrentCohortRoleResolver] 규칙을 타게 한다.
+ * 역할별 권한은 운영 시드와 같은 방향으로 둔다(운영진·코어·마스터만 update:member).
+ */
+class CoffeeChatBannerMemberStubs {
+    val memberCohorts: MemberCohortPersistencePort = mock(MemberCohortPersistencePort::class.java)
+    val memberRoles: MemberRolePersistencePort = mock(MemberRolePersistencePort::class.java)
+    val memberActivities: MemberActivityPersistencePort = mock(MemberActivityPersistencePort::class.java)
+    val roles: RolePersistencePort = mock(RolePersistencePort::class.java)
+
+    private val roleResolver =
+        CurrentCohortRoleResolver(mock(CohortQueryService::class.java), memberCohorts, memberRoles, memberActivities)
+
+    val managerVerifier =
+        CoffeeChatBannerManagerVerifier(
+            roleResolver,
+            memberRoles,
+            memberCohorts,
+            memberActivities,
+            roles,
+        )
+
+    /** 회원의 기수 소속을 정한다. 여러 기수를 주면 다기수 회원이다. */
+    fun stubMember(
+        memberId: MemberId,
+        cohortIds: List<CohortId>,
+    ) {
+        `when`(memberCohorts.findCohortIdsByMemberId(memberId.value)).thenReturn(cohortIds.map { it.value })
+        cohortIds.forEach { cohortId ->
+            `when`(memberCohorts.existsByMemberIdAndCohortId(memberId.value, cohortId.value)).thenReturn(true)
+        }
+    }
+
+    /** [cohortId] 기수에서 활동 중인 [role] 역할 회원으로 만든다. 이전 기수 소속이 있으면 [previousCohortIds] 로 준다. */
+    fun stubRole(
+        memberId: MemberId,
+        cohortId: CohortId,
+        role: RoleType,
+        previousCohortIds: List<CohortId> = emptyList(),
+        status: MemberActivityStatus = MemberActivityStatus.ACTIVE,
+    ) {
+        stubMember(memberId, previousCohortIds + cohortId)
+        `when`(memberRoles.findActiveRoleAssignmentsByMemberId(memberId.value))
+            .thenReturn(listOf(MemberRoleAssignment(role.code, cohortId)))
+        `when`(memberActivities.find(memberId.value, cohortId.value))
+            .thenReturn(MemberCohortActivity(memberId.value, cohortId.value, status))
+        `when`(roles.findAllPermissionsByMemberIdAndRoleNames(memberId, listOf(role.code)))
+            .thenReturn(PERMISSIONS.getValue(role))
+    }
+
+    fun stubOrganizer(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ) = stubRole(memberId, cohortId, RoleType.Organizer)
+
+    companion object {
+        private val PERMISSIONS =
+            mapOf(
+                RoleType.Organizer to listOf("read:member", "update:member", "update:attendance"),
+                RoleType.Core to listOf("read:member", "update:member", "update:attendance"),
+                RoleType.Deeper to listOf("read:member", "read:session"),
+            )
+    }
+}
+
+/** Fake 포트와 실제 서비스를 조립한다. 회원의 소속·역할 조회만 외부 의존성이라 Mockito 로 둔다. */
 class CoffeeChatBannerTestFixture(
     now: Instant,
 ) {
@@ -99,14 +177,22 @@ class CoffeeChatBannerTestFixture(
     val cohorts = FakeCohortPersistencePort()
     val images = FakeImagePersistencePort()
     val storage = FakeImageStoragePort()
-    val memberQueryUseCase: MemberQueryUseCase = mock(MemberQueryUseCase::class.java)
+    val members = CoffeeChatBannerMemberStubs()
 
     private val cohortQueryService = CohortQueryService(cohorts)
     private val imageQueryService = ImageQueryService(images, storage, ImageStorageProperties(), clock)
 
-    val commandService = CoffeeChatBannerCommandService(banners, cohortQueryService, images, clock)
+    val commandService =
+        CoffeeChatBannerCommandService(banners, cohortQueryService, images, members.managerVerifier, clock)
     val queryService =
-        CoffeeChatBannerQueryService(banners, cohortQueryService, memberQueryUseCase, imageQueryService, clock)
+        CoffeeChatBannerQueryService(
+            banners,
+            cohortQueryService,
+            members.memberCohorts,
+            imageQueryService,
+            members.managerVerifier,
+            clock,
+        )
 
     fun createCohort(value: String): CohortId = cohorts.save(Cohort(value = value)).id!!
 
@@ -118,27 +204,15 @@ class CoffeeChatBannerTestFixture(
         return id
     }
 
-    /** 회원의 기수 소속을 정한다. 여러 기수를 주면 다기수 회원이다. */
     fun stubMember(
         memberId: MemberId,
         cohortIds: List<CohortId>,
-    ) {
-        `when`(memberQueryUseCase.getMemberById(memberId)).thenReturn(
-            Member(
-                id = memberId,
-                name = "테스트",
-                signupEmail = "member${memberId.value}@example.com",
-                status = MemberStatus.ACTIVE,
-                memberCohorts =
-                    cohortIds.mapIndexed {
-                            index,
-                            cohortId,
-                        ->
-                        MemberCohort(MemberCohortId(index + 1L), memberId, cohortId)
-                    },
-            ),
-        )
-    }
+    ) = members.stubMember(memberId, cohortIds)
+
+    fun stubOrganizer(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ) = members.stubOrganizer(memberId, cohortId)
 
     fun saveBanner(
         cohortId: CohortId,
@@ -147,17 +221,19 @@ class CoffeeChatBannerTestFixture(
         startAt: Instant = clock.instant().minus(Duration.ofDays(1)),
         endAt: Instant = clock.instant().plus(Duration.ofDays(1)),
         displayOrder: Int = 0,
+        linkUrl: String = LINK_URL,
     ): CoffeeChatBanner =
         banners.save(
-            CoffeeChatBanner.create(
+            CoffeeChatBanner(
                 cohortId = cohortId,
                 imageId = imageId,
                 text = text,
-                linkUrl = LINK_URL,
+                linkUrl = linkUrl,
                 startAt = startAt,
                 endAt = endAt,
                 displayOrder = displayOrder,
-                now = clock.instant(),
+                createdAt = clock.instant(),
+                updatedAt = clock.instant(),
             ),
         )
 

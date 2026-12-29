@@ -20,6 +20,7 @@ interface CoffeeChatBannerQueryApi {
             "로그인한 회원의 현재 기수에서 지금 노출 중인 배너를 최대 3개 반환한다. " +
                 "노출 기간은 시작 시각을 포함하고 종료 시각을 포함하지 않는다. " +
                 "표시 순서가 작은 배너부터, 같으면 먼저 등록한 배너부터 준다. " +
+                "링크가 https 가 아니거나 이미지를 읽을 수 없는 배너는 건너뛰고 다음 순서의 배너로 채운다. " +
                 "노출 중인 배너가 없거나 회원이 현재 기수 소속이 아니면 빈 배열을 반환한다. " +
                 "imageUrl 은 만료 시각이 있는 읽기 URL 이라 응답을 캐시하지 않는다.",
     )
@@ -28,7 +29,7 @@ interface CoffeeChatBannerQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "로그인하지 않음(GLOBAL-401-01), 유효하지 않은 토큰",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -50,12 +51,12 @@ interface CoffeeChatBannerQueryApi {
             ApiResponse(responseCode = "200", description = "조회 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "401",
-                description = "인증 필요",
+                description = "로그인하지 않음(GLOBAL-401-01), 유효하지 않은 토큰",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "운영진 권한 없음",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -65,5 +66,5 @@ interface CoffeeChatBannerQueryApi {
             ),
         ],
     )
-    fun getManagementBanners(): CustomResponse<CoffeeChatBannerManagementListResponse>
+    fun getManagementBanners(memberId: MemberId): CustomResponse<CoffeeChatBannerManagementListResponse>
 }

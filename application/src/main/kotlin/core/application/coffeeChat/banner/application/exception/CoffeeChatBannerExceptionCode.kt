@@ -14,9 +14,12 @@ enum class CoffeeChatBannerExceptionCode(
         "COFFEE_CHAT_BANNER-400-02",
         "이동 링크는 2048자 이하의 https 주소여야 합니다",
     ),
-    INVALID_PERIOD(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_BANNER-400-03", "노출 시작 시각은 종료 시각보다 빨라야 합니다"),
+    INVALID_PERIOD(
+        HttpStatus.BAD_REQUEST,
+        "COFFEE_CHAT_BANNER-400-03",
+        "노출 시작 시각은 종료 시각보다 빨라야 하고 저장할 수 있는 범위 안이어야 합니다",
+    ),
     INVALID_IMAGE(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_BANNER-400-04", "배너에 사용할 수 없는 이미지입니다"),
-    INVALID_DISPLAY_ORDER(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_BANNER-400-05", "표시 순서는 0 이상이어야 합니다"),
     BANNER_NOT_FOUND(HttpStatus.NOT_FOUND, "COFFEE_CHAT_BANNER-404-01", "배너를 찾을 수 없습니다"),
     ;
 
