@@ -381,11 +381,97 @@ class CoffeeChatRequestMySqlIntegrationTest {
     }
 
     @Test
-    fun `명함을 등록하지 않은 상대에게도 열어 두었다면 신청할 수 있다`() {
-        // 미등록 상대 신청을 막을지는 정해지지 않았다. 지금은 명함 화면의 판정과 같이 막지 않는다.
+    fun `명함을 등록하지 않은 상대는 열어 두었어도 신청할 수 없고 아무 행도 남지 않으며 명함을 등록하면 신청할 수 있다`() {
+        // 명함 없이 열 수 없게 되기 전에 만들어진 설정 행: 열림, 가능한 시간 있음, 명함 없음.
         fixture.deeper(7, card = false)
+        assertThat(fixture.count("select count(*) from coffee_chat_settings where member_id = 7 and is_open = true")).isEqualTo(1)
+        assertThat(fixture.count("select count(*) from business_cards where member_id = 7")).isZero()
 
-        assertThat(service.create(requester, body(receiverMemberId = 7)).created).isTrue()
+        // 자격 판정과 신청 생성이 같은 사유다. 회원 ID 를 직접 적어 보내도 "신청할 수 없는 상대"다.
+        assertThat(eligibilityChecker.check(requester, MemberId(7)).blockReason).isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(requester, body(receiverMemberId = 7)) }
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(requester, body(receiverMemberId = 7, requestKey = REQUEST_KEY)) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.card(7)
+
+        assertThat(eligibilityChecker.check(requester, MemberId(7)).isRequestable).isTrue()
+        assertThat(service.create(requester, body(receiverMemberId = 7, requestKey = REQUEST_KEY)).created).isTrue()
+        assertThat(fixture.requestCount("receiver_member_id = 7")).isEqualTo(1)
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 신청자는 409-15 로 거절되고 디퍼 명함 상세도 같은 사유이며 아무 행도 남지 않는다`() {
+        fixture.deeper(7, card = false)
+        val noCard = MemberId(7)
+        val eligibility = { deeperQueries.getDeeperCard(noCard, target).requestEligibility }
+
+        // 명함이 없어도 상대의 명함 상세는 볼 수 있다. 신청 가능 여부만 막힌다.
+        assertThat(eligibility().requestable).isFalse()
+        assertThat(eligibility().blockReason).isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(noCard, body()) }
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(noCard, body(requestKey = REQUEST_KEY)) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.card(7)
+
+        assertThat(eligibility().requestable).isTrue()
+        assertThat(service.create(noCard, body(requestKey = REQUEST_KEY)).created).isTrue()
+        assertThat(fixture.requestCount("requester_member_id = 7")).isEqualTo(1)
+        assertThat(fixture.roundCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
+    fun `활성 기수가 없으면 번호가 가장 큰 기수에 자격이 남아 있어도 신청을 만들지 않고 아무 행도 남지 않는다`() {
+        // 기수 행과 회원의 19기 활동 자격·명함·열린 설정은 그대로 두고 활성 기수만 없앤다.
+        jdbc.update("update cohorts set is_active = false")
+
+        assertCode("COHORT-404-1") { service.create(requester, body()) }
+        assertCode("COHORT-404-1") { service.create(requester, body(requestKey = REQUEST_KEY)) }
+        assertCode("COHORT-404-1") { eligibilityChecker.check(requester, target) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.activateCohort(CURRENT_COHORT)
+
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        assertThat(created.created).isTrue()
+        assertThat(fixture.requestCount("cohort_id = $CURRENT_COHORT")).isEqualTo(1)
+    }
+
+    @Test
+    fun `같은 요청 키의 재전송은 그 사이 명함이 없어졌거나 상대가 닫았거나 활성 기수가 없어져도 처음 신청을 돌려준다`() {
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        // 명함을 지우는 API 는 없다. 조건이 달라진 상황을 만들려고 직접 지운다.
+        jdbc.update(
+            "delete from business_card_interests where business_card_id in " +
+                "(select business_card_id from business_cards where member_id in (1, 2))",
+        )
+        jdbc.update("delete from business_cards where member_id in (1, 2)")
+        jdbc.update("update coffee_chat_settings set is_open = false where member_id = 2")
+        jdbc.update("update cohorts set is_active = false")
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(created.response)
+        assertThat(fixture.requestCount()).isEqualTo(1)
+        assertThat(fixture.roundCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+
+        // 같은 조건에서 새 신청은 만들어지지 않는다.
+        assertCode("COHORT-404-1") { service.create(requester, body(receiverMemberId = 3)) }
+        fixture.deepers.activateCohort(CURRENT_COHORT)
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(requester, body(receiverMemberId = 3)) }
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(MemberId(3), body(receiverMemberId = 2)) }
+        assertThat(fixture.requestCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
     }
 
     @Test

@@ -40,7 +40,6 @@ class CoffeeChatRequestTestFixture {
     val members = FakeMemberProfileLockPort(events)
     val requests = FakeCoffeeChatRequestPersistencePort(events)
     val inbox = FakeInboxNotificationPersistencePort()
-    private val cohorts = FakeActiveCohortQueryUseCase(COHORT.value)
     val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
     val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
     val commandService =
@@ -49,7 +48,8 @@ class CoffeeChatRequestTestFixture {
             memberProfilePersistencePort = members,
             coffeeChatRequestEligibilityChecker = deepers.eligibilityChecker,
             coffeeChatSettingQueryUseCase = deepers.settingQueryService,
-            cohortQueryUseCase = cohorts,
+            // 신청 생성과 자격 판정·설정 조회가 같은 활성 기수 대역을 본다([CoffeeChatDeeperTestFixture.cohortQueries] 에 조회가 남는다).
+            cohortQueryUseCase = deepers.cohorts,
             inboxNotificationCommandUseCase = InboxNotificationCommandService(inbox, clock),
             clock = clock,
         )
@@ -63,9 +63,10 @@ class CoffeeChatRequestTestFixture {
         open: Boolean? = true,
         availableTimes: List<CoffeeChatAvailableTime> = listOf(CoffeeChatDeeperTestFixture.MONDAY_EVENING),
         part: MemberPart? = MemberPart.SERVER,
+        card: Boolean = true,
     ): MemberId {
         memberRow(memberId, part = part)
-        return deepers.deeper(memberId, part = part, open = open, availableTimes = availableTimes)
+        return deepers.deeper(memberId, part = part, card = card, open = open, availableTimes = availableTimes)
     }
 
     /** 회원 행만 만든다. 현재 기수 활동 자격은 주지 않는다. */
