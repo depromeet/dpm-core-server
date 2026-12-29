@@ -595,7 +595,8 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             assertThat(notification["target_id"]).isEqualTo(id.value)
             assertThat(notification["dedup_key"]).isEqualTo("coffee-chat:request:${id.value}:confirmed")
             assertThat(notification["occurred"]).isEqualTo("2026-12-29 04:00:00.987654")
-            assertThat(notification["push_requested"]).isEqualTo(false)
+            // 확정 알림은 OS 푸시도 함께 보낸다.
+            assertThat(notification["push_requested"]).isEqualTo(true)
             assertThat(notification.values.joinToString("\n")).doesNotContain("open.kakao", "://", STORY, "이야기 나누고")
         }
         assertThat(rows.map { mapper.readTree(it["payload"].toString())["counterpartMemberId"].asText() }).containsExactly("2", "1")
