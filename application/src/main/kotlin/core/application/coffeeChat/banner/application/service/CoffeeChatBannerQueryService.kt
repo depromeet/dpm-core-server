@@ -47,11 +47,17 @@ class CoffeeChatBannerQueryService(
      * 그 안에서 채우지 못하면 모인 만큼만 준다.
      */
     override fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner> =
-        getVisibleBanners(memberId, clock.instant())
+        visibleBanners(memberId) { clock.instant() }
 
     override fun getVisibleBanners(
         memberId: MemberId,
         now: Instant,
+    ): List<VisibleCoffeeChatBanner> = visibleBanners(memberId) { now }
+
+    /** [now] 는 활성 기수와 소속을 확인한 뒤에 읽는다. 판정 시각을 받지 않는 조회의 시각 읽는 시점을 그대로 둔다. */
+    private fun visibleBanners(
+        memberId: MemberId,
+        now: () -> Instant,
     ): List<VisibleCoffeeChatBanner> {
         val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: return emptyList()
         if (!memberCohortPersistencePort.existsByMemberIdAndCohortId(memberId.value, activeCohortId.value)) {
@@ -59,7 +65,7 @@ class CoffeeChatBannerQueryService(
         }
 
         return coffeeChatBannerPersistencePort
-            .findVisible(activeCohortId, CoffeeChatBanner.toStoredPrecision(now), MAX_VISIBLE_BANNER_CANDIDATES)
+            .findVisible(activeCohortId, CoffeeChatBanner.toStoredPrecision(now()), MAX_VISIBLE_BANNER_CANDIDATES)
             .asSequence()
             .mapNotNull { banner -> toVisibleBanner(memberId, banner) }
             .take(CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS)
