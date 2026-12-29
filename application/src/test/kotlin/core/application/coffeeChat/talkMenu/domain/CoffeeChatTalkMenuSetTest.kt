@@ -63,8 +63,17 @@ class CoffeeChatTalkMenuSetTest {
     }
 
     @Test
-    fun `문구 안의 줄바꿈과 탭, 짝이 없는 서로게이트는 받지 않는다`() {
-        listOf("첫 줄\n둘째 줄", "탭\t문자", "널\u0000문자", "깨진\uD83D글자", "\uDE00").forEach { malformed ->
+    fun `문구 안의 줄바꿈과 탭, 유니코드 줄·문단 구분자, 짝이 없는 서로게이트는 받지 않는다`() {
+        // U+2028(LINE SEPARATOR), U+2029(PARAGRAPH SEPARATOR)는 제어 문자로 분류되지 않지만 줄을 나눈다.
+        listOf(
+            "첫 줄\n둘째 줄",
+            "탭\t문자",
+            "널\u0000문자",
+            "첫 줄\u2028둘째 줄",
+            "첫 문단\u2029둘째 문단",
+            "깨진\uD83D글자",
+            "\uDE00",
+        ).forEach { malformed ->
             assertThat(violationOf(contents(7 to malformed)))
                 .describedAs(malformed)
                 .isEqualTo(CoffeeChatTalkMenuViolation.CONTENT_MALFORMED)

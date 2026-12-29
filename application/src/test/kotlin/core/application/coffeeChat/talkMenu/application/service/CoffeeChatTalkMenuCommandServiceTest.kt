@@ -171,7 +171,7 @@ class CoffeeChatTalkMenuCommandServiceTest {
 
     @Test
     fun `비었거나 너무 길거나 줄바꿈이 든 문구는 거절한다`() {
-        listOf(" ", "가".repeat(101), "두\n줄").forEach { bad ->
+        listOf(" ", "가".repeat(101), "두\n줄", "두\u2028줄", "두\u2029문단").forEach { bad ->
             assertThat(codeOf { service.replaceMenus(organizer, DESIGN_CONTENTS.dropLast(1) + bad) })
                 .isEqualTo("COFFEE_CHAT_TALK_MENU-400-02")
         }
