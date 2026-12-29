@@ -92,13 +92,18 @@ class FakeMemberProfileLockPort(
 ) : MemberProfilePersistencePort {
     val profiles = mutableMapOf<Long, MemberProfile>()
 
+    /** 회원 행 잠금을 얻은 직후에 부른다. 잠금을 기다리는 동안 다른 요청이 먼저 처리된 상황을 만들 때 쓴다. */
+    var onLock: (Long) -> Unit = {}
+
     @Synchronized
     override fun lockProfile(memberId: Long): MemberProfile? {
         events += "lock:$memberId"
+        onLock(memberId)
         return profiles[memberId]
     }
 
-    override fun findProfile(memberId: Long): MemberProfile? = throw UnsupportedOperationException()
+    @Synchronized
+    override fun findProfile(memberId: Long): MemberProfile? = profiles[memberId]
 
     override fun completeProfile(
         memberId: Long,

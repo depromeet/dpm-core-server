@@ -457,7 +457,7 @@ class CoffeeChatRequestContractControllerTest {
                 "place",
                 "story",
             )
-        assertThat(response["status"]["enum"].map { it.asText() }).containsExactly("PENDING", "CONFIRMED", "REJECTED", "EXPIRED")
+        assertThat(response["status"]["enum"].map { it.asText() }).containsExactly("PENDING", "CONFIRMED", "REJECTED", "EXPIRED", "WITHDRAWN")
         assertThat(response["requestedAt"]["format"].asText()).isEqualTo("date-time")
         assertThat(response["receiver"]["\$ref"].asText()).endsWith("/CoffeeChatRequestMemberResponse")
         assertThat(response["place"]["\$ref"].asText()).endsWith("/CoffeeChatRequestPlaceResponse")
