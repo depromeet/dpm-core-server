@@ -20,18 +20,16 @@ data class MyBusinessCardResponse(
     val name: String,
     @field:Schema(description = "기수 번호(예: \"19\", 수정 불가)")
     val cohort: String,
-    @field:Schema(description = "팀 번호(수정 불가). 없으면 null(미배정)")
+    @field:Schema(description = "팀 번호(수정 불가). 없으면 null(미배정)", nullable = true)
     val teamNumber: Int?,
-    @field:Schema(
-        description = "파트(수정 불가). 없으면 null(미배정)",
-        allowableValues = ["WEB", "SERVER", "DESIGN", "IOS", "ANDROID"],
-    )
+    // 열거값은 MemberPart 에서 생성된다. allowableValues 를 함께 적으면 문서에 값이 두 번씩 나온다.
+    @field:Schema(description = "파트(수정 불가). 없으면 null(미배정)", nullable = true)
     val part: MemberPart?,
-    @field:Schema(description = "소속 구분(EMPLOYED: 재직, ENROLLED: 재학). 없으면 null")
+    @field:Schema(description = "소속 구분(EMPLOYED: 재직, ENROLLED: 재학). 없으면 null", nullable = true)
     val affiliationType: BusinessCardAffiliationType?,
-    @field:Schema(description = "소속명(회사명 또는 학교명). 없으면 null")
+    @field:Schema(description = "소속명(회사명 또는 학교명). 없으면 null", nullable = true)
     val affiliationName: String?,
-    @field:Schema(description = "소개. 없으면 null")
+    @field:Schema(description = "소개. 없으면 null", nullable = true)
     val introduction: String?,
     @field:Schema(description = "관심사 목록(저장한 순서). 없으면 빈 리스트")
     val interests: List<String>,
