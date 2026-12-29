@@ -58,6 +58,15 @@ class CoffeeChatSettingTestFixture {
         cohorts.activeCohortId = cohortId
     }
 
+    /**
+     * 활성 기수를 없애고 [latest] 를 번호가 가장 큰 기수로 남긴다.
+     * 대체가 있는 활성 기수 조회는 이때 [latest] 를 돌려주므로, 그 조회를 쓰는 코드는 이전 기수의 설정을 읽고 쓰게 된다.
+     */
+    fun deactivateAllCohorts(latest: CohortId = requireNotNull(cohorts.activeCohortId)) {
+        cohorts.latestCohortId = latest
+        cohorts.activeCohortId = null
+    }
+
     /** [cohortId] 기수(기본은 지금 활성 기수)에 저장된 설정. */
     fun stored(
         memberId: MemberId,
@@ -70,6 +79,7 @@ class CoffeeChatSettingTestFixture {
         members.profiles.clear()
         profileCards.clear()
         cohorts.activeCohortId = COHORT
+        cohorts.latestCohortId = null
         events.clear()
     }
 
@@ -111,21 +121,33 @@ class FakeMemberProfileLockPort(
     override fun hasAppleAccount(memberId: Long): Boolean = throw UnsupportedOperationException()
 }
 
-/** 활성 기수 조회만 흉내 낸다. 활성 기수가 없으면 실제 서비스처럼 [CohortNotFoundException] 을 던진다. */
+/**
+ * 활성 기수 조회만 흉내 낸다. 실제 서비스처럼 두 조회의 차이를 그대로 둔다.
+ * - [findActiveCohortId] 는 활성 기수가 없으면 null 이다.
+ * - [getActiveCohortId] 는 활성 기수가 없으면 번호가 가장 큰 기수([latestCohortId])로 대체하고, 그것도 없으면 [CohortNotFoundException] 이다.
+ * 커피챗은 대체 없는 조회만 써야 하므로, 어느 쪽을 불렀는지 [events] 에 "cohort"(대체 없음)와 "cohort-fallback"(대체 있음)으로 남긴다.
+ */
 class FakeActiveCohortQuery(
     private val events: MutableList<String>,
 ) : CohortQueryUseCase {
     var activeCohortId: CohortId? = CoffeeChatSettingTestFixture.COHORT
 
+    /** 활성 기수가 없을 때 [getActiveCohortId] 가 대신 돌려주는 기수. 실제 서비스의 "번호가 가장 큰 기수"에 해당한다. */
+    var latestCohortId: CohortId? = null
+
     @Synchronized
     override fun getActiveCohortId(): CohortId {
-        events += "cohort"
-        return activeCohortId ?: throw CohortNotFoundException()
+        events += "cohort-fallback"
+        return activeCohortId ?: latestCohortId ?: throw CohortNotFoundException()
     }
 
     override fun getActiveCohortValue(): String = getActiveCohortId().value.toString()
 
-    override fun findActiveCohortId(): CohortId? = activeCohortId
+    @Synchronized
+    override fun findActiveCohortId(): CohortId? {
+        events += "cohort"
+        return activeCohortId
+    }
 }
 
 /** 현재 기수 활동 회원 자격(디퍼 프로필 카드 조회 기준)을 (회원, 기수) 집합으로 흉내 낸다. */

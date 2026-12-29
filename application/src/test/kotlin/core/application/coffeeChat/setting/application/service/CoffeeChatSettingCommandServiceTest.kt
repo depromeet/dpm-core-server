@@ -2,6 +2,7 @@ package core.application.coffeeChat.setting.application.service
 
 import core.application.coffeeChat.setting.application.exception.CoffeeChatSettingExceptionCode
 import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
+import core.application.cohort.application.exception.CohortExceptionCode
 import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
@@ -444,7 +445,31 @@ class CoffeeChatSettingCommandServiceTest {
     }
 
     @Test
-    fun `활성 기수가 없으면 활성 기수 조회의 예외가 그대로 나가고 아무것도 저장하지 않는다`() {
+    fun `활성 기수가 없으면 이전 기수에 활동 행이 남은 회원도 설정을 바꿀 수 없고 아무것도 저장하지 않는다`() {
+        // 기수 행은 남아 있고 활성 기수만 없는 기간. 대체가 있는 조회는 번호가 가장 큰 기수(COHORT)를 돌려준다.
+        service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = false)
+        val neverSaved = fixture.addMember(2L)
+        fixture.deactivateAllCohorts(latest = COHORT)
+        fixture.events.clear()
+
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) { service.changeOpen(memberId, true) }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) {
+            service.replaceAvailableTimes(memberId, listOf(line(listOf(FRIDAY), "10:00", "11:00")), true)
+        }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) {
+            service.replaceAvailableTimes(neverSaved, listOf(line(listOf(MONDAY), "19:00", "21:00")), true)
+        }
+
+        // 회원 행을 잠근 뒤 대체 없는 활성 기수 조회에서 끝난다. 자격 확인과 저장소에는 닿지 않는다.
+        assertThat(fixture.events).containsExactly("lock:1", "cohort", "lock:1", "cohort", "lock:2", "cohort")
+        val untouched = fixture.stored(memberId, COHORT)!!
+        assertThat(untouched.isOpen).isFalse()
+        assertThat(untouched.availableTimes.single().daysOfWeek).containsExactly(MONDAY)
+        assertThat(fixture.stored(neverSaved, COHORT)).isNull()
+    }
+
+    @Test
+    fun `기수 행이 하나도 없어도 같은 COHORT-404-1 로 끝난다`() {
         fixture.switchActiveCohort(null)
 
         assertThatThrownBy { service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), true) }

@@ -93,6 +93,15 @@ internal class CoffeeChatSettingMySqlFixture(
         jdbc.update("update cohorts set is_active = (cohort_id = ?)", cohortId)
     }
 
+    /** 기수 행은 그대로 두고 활성 기수만 없앤다. 번호가 가장 큰 기수는 여전히 [CURRENT_COHORT] 다. */
+    fun deactivateAllCohorts() {
+        jdbc.update("update cohorts set is_active = false")
+    }
+
+    fun totalSettingCount(): Int = count("select count(*) from coffee_chat_settings")
+
+    fun totalAvailableTimeCount(): Int = count("select count(*) from coffee_chat_available_times")
+
     /**
      * 서비스를 거치지 않고 설정 행과 가능한 시간 줄을 직접 넣는다.
      * 자격 없는 회원에게 열린 설정이 남은 상태나 이전 기수의 기록을 만들 때 쓴다.
