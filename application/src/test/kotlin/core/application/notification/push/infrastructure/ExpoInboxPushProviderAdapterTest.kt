@@ -16,6 +16,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -44,7 +45,7 @@ class ExpoInboxPushProviderAdapterTest {
 
     @BeforeEach
     fun startServer() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server = createLocalServer()
         server.createContext("/send") { exchange ->
             sendBodies += exchange.requestBody.use { String(it.readAllBytes()) }
             sendHandler(exchange)
@@ -317,6 +318,22 @@ class ExpoInboxPushProviderAdapterTest {
         ),
     )
 
+    /**
+     * 임시 포트에 로컬 서버를 만든다. Windows 에서 임시 포트를 잡은 직후의 listen 이 드물게 실패한 적이 있어
+     * (SocketException: Bad address: listen) 포트를 새로 잡아 몇 번 더 시도한다. 검증 대상인 Expo 호출과는 무관하다.
+     */
+    private fun createLocalServer(): HttpServer {
+        var failure: IOException? = null
+        repeat(SERVER_START_ATTEMPTS) {
+            try {
+                return HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            } catch (e: IOException) {
+                failure = e
+            }
+        }
+        throw checkNotNull(failure)
+    }
+
     /** 연결 하나를 받아 [handle] 대로 답하고 닫는 TCP 서버. TLS 핸드셰이크 단계의 실패를 흉내 낼 때 쓴다. */
     private fun tlsEndpoint(handle: (Socket) -> Unit): ServerSocket {
         val endpoint = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
@@ -345,5 +362,9 @@ class ExpoInboxPushProviderAdapterTest {
         responseHeaders.add("Content-Type", "application/json")
         sendResponseHeaders(status, bytes.size.toLong())
         responseBody.use { it.write(bytes) }
+    }
+
+    companion object {
+        private const val SERVER_START_ATTEMPTS = 5
     }
 }
