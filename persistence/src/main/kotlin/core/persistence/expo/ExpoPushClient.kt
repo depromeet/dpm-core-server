@@ -17,7 +17,6 @@ import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.client.ExchangeStrategies
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.WebClientResponseException
-import reactor.netty.http.Http11SslContextSpec
 import reactor.netty.http.client.HttpClient
 import reactor.netty.resources.ConnectionProvider
 import reactor.util.retry.Retry
@@ -71,9 +70,7 @@ class ExpoPushClient(
      * 응답을 기다리다 실패했는지 구분할 수 있게 연결 제한 시간을 응답 제한 시간보다 짧게 둔다.
      * 서버가 닫은 유휴 연결을 다시 써서 응답 없이 끊기는 일을 줄이려고 유휴 연결은 짧게만 보관한다.
      *
-     * TLS 핸드셰이크 제한 시간도 따로 둔다. 기본값(10초)은 호출 전체 제한 시간과 같아서, 핸드셰이크가 멈추면
-     * 요청을 보내기도 전인데 전체 제한 시간이 먼저 끝나 접수 불명으로 분류될 수 있다.
-     * 인증서 검증과 호스트 이름 확인은 기본 설정 그대로다.
+     * TLS 는 따로 설정하지 않고 기본 설정을 쓴다.
      *
      * 응답 버퍼 한도는 기본 256KiB 에서 올린다. 영수증은 한 번에 1000건까지 조회하는데, 오류 영수증에는 설명과 상세가
      * 붙어 건당 수백 바이트가 되므로 기본 한도를 넘을 수 있다. 넘으면 조회가 매번 실패해 영수증을 끝내 확인하지 못한다.
@@ -91,10 +88,7 @@ class ExpoPushClient(
                                 .build(),
                         ).disableRetry(true)
                         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, OUTCOME_CONNECT_TIMEOUT_MS)
-                        .secure { spec ->
-                            spec.sslContext(Http11SslContextSpec.forClient())
-                                .handshakeTimeout(OUTCOME_TLS_HANDSHAKE_TIMEOUT)
-                        }.responseTimeout(OUTCOME_RESPONSE_TIMEOUT),
+                        .responseTimeout(OUTCOME_RESPONSE_TIMEOUT),
                 ),
             ).build()
 
@@ -306,7 +300,8 @@ class ExpoPushClient(
 
     /**
      * 연결을 맺기 전에 실패했으면 요청은 나가지 않았다. 그 밖의 실패는 요청이 나갔을 수 있다고 본다.
-     * TLS 핸드셰이크가 끝나야 요청을 보내므로 핸드셰이크 실패(제한 시간 초과 포함)도 연결 실패로 본다.
+     * TLS 핸드셰이크가 끝나야 요청을 보내므로 핸드셰이크 실패도 연결 실패로 본다. 다만 핸드셰이크가 답 없이 멈춘 경우는
+     * 기본 핸드셰이크 제한 시간(10초)이 호출 전체 제한 시간과 같아서, 전체 제한 시간이 먼저 끝나면 접수 불명으로 남는다.
      */
     private fun isConnectFailure(error: Throwable): Boolean =
         generateSequence(error) { it.cause }
@@ -323,7 +318,6 @@ class ExpoPushClient(
         private val OUTCOME_RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(8)
         private val OUTCOME_BLOCK_TIMEOUT: Duration = Duration.ofSeconds(10)
         private val OUTCOME_MAX_IDLE_TIME: Duration = Duration.ofSeconds(20)
-        private val OUTCOME_TLS_HANDSHAKE_TIMEOUT: Duration = Duration.ofSeconds(5)
         private const val OUTCOME_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
         private const val REDIRECTION = 300
         private const val CLIENT_ERROR = 400
