@@ -13,6 +13,7 @@ import core.domain.notification.inbox.vo.InboxNotificationTarget
  * 알림함에 남은 알림은 이 결과와 무관하게 그대로 둔다.
  *
  * 발송 작업을 선점한 짧은 트랜잭션 안에서 호출되므로 DB 조회만 하고 외부 호출이나 오래 걸리는 일을 하지 않는다.
+ * 그 트랜잭션의 격리 수준은 READ COMMITTED 라서, 조회하면 그 시점에 커밋된 원본 상태가 보인다.
  */
 interface InboxPushSendGuard {
     val area: InboxNotificationArea

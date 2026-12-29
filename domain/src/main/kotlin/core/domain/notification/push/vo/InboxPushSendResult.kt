@@ -48,4 +48,10 @@ sealed interface InboxPushTicket {
     data class Rejected(
         val code: String,
     ) : InboxPushTicket
+
+    /**
+     * 공급자가 접수도 오류도 아닌, 알 수 없는 상태 값으로 답했다. 접수 여부를 모르므로 접수 불명으로 남기고
+     * 다시 보내지 않는다. 함께 온 오류 코드는 해석하지 않는다.
+     */
+    data object Unrecognized : InboxPushTicket
 }

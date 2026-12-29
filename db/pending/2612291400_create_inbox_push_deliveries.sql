@@ -12,21 +12,22 @@
 -- 상태 값
 --   inbox_push_deliveries.status
 --     PENDING     발송 대기. next_attempt_at 이 지나면 처리한다(예약 발송 시각, 재시도 시각 포함)
---     PROCESSING  실행자 하나가 선점해 처리 중. 이때 next_attempt_at 은 선점 만료 시각이다
+--     PROCESSING  실행자 하나가 선점해 처리 중. 이때 next_attempt_at 은 선점 만료 시각이다(요청 묶음을 준비할 때마다 다시 잡는다)
 --     COMPLETED   전송 단계 종료. 기기별 결과는 inbox_push_delivery_devices 를 본다
 --     EXPIRED     유효 시간(valid_until)이 지나 더 보내지 않고 종료
 --     CANCELLED   발송 직전 재검사에서 수신자가 탈퇴·삭제됐거나 원본이 더는 유효하지 않아 종료
 --   inbox_push_delivery_devices.status
 --     SENDING            요청 직전. 이 상태로 남은 행은 응답을 기록하지 못한 것이다
 --     RETRY_WAITING      공급자가 받지 않았다(연결 실패, 429, 5xx, 속도 제한 티켓). 다음 시도에서 다시 보낸다
---     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했거나 접수 응답에 티켓 ID 가 없다. 자동으로 다시 보내지 않는다
+--     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했거나, 받은 티켓을 믿을 수 없다(티켓 ID 가 없거나 한 응답에서
+--                        겹침, 알 수 없는 상태 값). 자동으로 다시 보내지 않는다
 --     TICKETED           공급자 접수(티켓 ok). 영수증 확인 대기
 --     PROVIDER_ACCEPTED  영수증 ok. FCM/APNs 가 받았다(단말 수신 보장은 아님)
 --     PROVIDER_REJECTED  영수증 error
 --     RECEIPT_MISSING    영수증을 보관 기간 안에 확인하지 못했다
 --     TOKEN_INVALID      등록되지 않은 기기(DeviceNotRegistered). 보낼 때의 토큰 등록이 그대로면 그 등록만 지운다
 --     REJECTED           공급자가 요청이나 메시지를 거부했다. 다시 보내도 결과가 같다
---     GAVE_UP            재시도 횟수를 다 썼다
+--     GAVE_UP            작업의 시도 횟수나 이 기기의 요청 횟수를 다 썼다
 --     EXPIRED            유효 시간이 지나 보내지 않았다
 --     CANCELLED          발송 전에 토큰이 지워졌거나 수신자가 탈퇴·삭제됐거나 원본이 더는 유효하지 않았다
 --

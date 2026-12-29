@@ -51,16 +51,23 @@ class ExpoInboxPushProviderAdapter(
                 )
         }
 
-    private fun toTicket(ticket: ExpoPushTicket): InboxPushTicket {
-        if (ticket.status == STATUS_OK) return InboxPushTicket.Accepted(ticket.id?.takeIf { it.isNotBlank() })
-        return when (val code = errorCode(ticket.details?.get("error") as? String)) {
-            ERROR_DEVICE_NOT_REGISTERED -> InboxPushTicket.DeviceNotRegistered
-            // 티켓의 status 가 error 면 Expo 가 이 메시지를 FCM/APNs 로 넘기지 않은 것이고, MessageRateExceeded 는
-            // 문서가 간격을 늘려 다시 보내라고 안내하는 오류다. 다시 보내도 중복되지 않으므로 재시도 대상으로 둔다.
-            ERROR_MESSAGE_RATE_EXCEEDED -> InboxPushTicket.Throttled(code)
-            else -> InboxPushTicket.Rejected(code)
+    /**
+     * 오류 코드(details.error)는 status 가 error 일 때만 해석한다. status 가 ok·error 가 아니면 문서에 없는 값이라
+     * 접수됐는지 알 수 없다. 오류 코드가 함께 왔더라도 그것만 믿고 다시 보내거나 토큰을 지우지 않는다.
+     */
+    private fun toTicket(ticket: ExpoPushTicket): InboxPushTicket =
+        when (ticket.status) {
+            STATUS_OK -> InboxPushTicket.Accepted(ticket.id?.takeIf { it.isNotBlank() })
+            STATUS_ERROR ->
+                when (val code = errorCode(ticket.details?.get("error") as? String)) {
+                    ERROR_DEVICE_NOT_REGISTERED -> InboxPushTicket.DeviceNotRegistered
+                    // 티켓의 status 가 error 면 Expo 가 이 메시지를 FCM/APNs 로 넘기지 않은 것이고, MessageRateExceeded 는
+                    // 문서가 간격을 늘려 다시 보내라고 안내하는 오류다. 다시 보내도 중복되지 않으므로 재시도 대상으로 둔다.
+                    ERROR_MESSAGE_RATE_EXCEEDED -> InboxPushTicket.Throttled(code)
+                    else -> InboxPushTicket.Rejected(code)
+                }
+            else -> InboxPushTicket.Unrecognized
         }
-    }
 
     /**
      * @return 영수증의 결과. status 가 ok·error 가 아니면 null 이다. 문서에 없는 값이라 거부로 단정하지 않고

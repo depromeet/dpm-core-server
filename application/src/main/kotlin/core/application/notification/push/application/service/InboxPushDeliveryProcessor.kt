@@ -17,6 +17,7 @@ import core.domain.notification.push.vo.InboxPushSendResult
 import core.domain.notification.push.vo.InboxPushTicket
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
@@ -27,8 +28,10 @@ import java.util.UUID
  * 발송 작업 하나를 처리한다. 커밋 직후의 즉시 시도와 복구 주기, 예약 발송이 모두 이 경로를 쓴다.
  *
  * 한 요청에 담을 수 있는 기기 수([InboxPushPolicy.SEND_BATCH_SIZE])만큼씩 묶어, 묶음마다 세 단계를 거친다.
- * 1. 준비(짧은 트랜잭션): 작업을 선점하거나 선점이 그대로인지 확인하고, 그 시점의 유효 시간·수신자 상태·원본 상태·
- *    기기 소유자를 다시 확인한 뒤 이번 묶음의 기기만 SENDING 으로 남기고 커밋한다.
+ * 1. 준비(짧은 트랜잭션): 작업을 선점하거나, 다음 묶음이면 선점이 그대로일 때 선점 만료 시각을 다시 잡는다. 그 시점의
+ *    유효 시간·수신자 상태·원본 상태·기기 소유자를 다시 확인한 뒤 이번 묶음의 기기만 SENDING 으로 남기고 커밋한다.
+ *    이 트랜잭션은 READ COMMITTED 로 연다. 기본 격리 수준(REPEATABLE READ)에서는 선점 직후 작업을 읽을 때 정해진
+ *    시점의 내용만 보여, 그 뒤에 커밋된 토큰 이동이나 탈퇴를 놓친 채 보낼 수 있다.
  * 2. 전송(트랜잭션 없음): DB 잠금과 연결을 쥐지 않은 채 공급자를 호출한다. 요청은 한 번만 보낸다.
  * 3. 기록(짧은 트랜잭션): 선점이 그대로인지 확인하고 그 묶음의 기기별 결과를 남긴다.
  * 마지막 묶음을 기록할 때 기기별 행의 상태를 보고 작업을 끝내거나 재시도를 예약한다.
@@ -42,6 +45,7 @@ import java.util.UUID
  * - 한 작업은 한 번에 한 실행자만 처리한다(선점은 DB 의 행 잠금과 조건부 UPDATE 로 정한다).
  * - 접수됐거나(TICKETED 이후) 접수 여부를 모르는(UNCERTAIN) 기기에는 같은 작업으로 다시 보내지 않는다.
  *   다시 보내는 것은 공급자가 받지 않은 것이 분명한 기기(RETRY_WAITING)뿐이고, 횟수와 유효 시간으로 제한한다.
+ *   횟수는 작업의 시도 횟수와 기기별 요청 횟수 둘 다 [InboxPushPolicy.MAX_ATTEMPTS] 를 넘지 않는다.
  *   한 번의 처리 안에서는 같은 기기에 두 번 요청하지 않는다.
  * - 커밋된 작업은 서버가 중단돼도 DB 에 남아 복구 주기가 이어서 처리한다.
  * - 탈퇴했거나 삭제 처리된 수신자에게는 보내지 않는다.
@@ -68,6 +72,15 @@ class InboxPushDeliveryProcessor(
 
     private val invalidTokenRemover = InboxPushInvalidTokenRemover(notificationPersistencePort)
 
+    /**
+     * 준비 단계 전용. 발송 조건을 그 시점에 커밋된 내용으로 확인하도록 READ COMMITTED 로 연다.
+     * 결과를 기록하는 트랜잭션은 잠금 읽기와 조건부 변경만 하므로 기본 격리 수준 그대로 둔다.
+     */
+    private val prepareTransaction =
+        TransactionTemplate(requireNotNull(transactionTemplate.transactionManager), transactionTemplate).apply {
+            isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        }
+
     private val sendGuards: Map<InboxNotificationArea, InboxPushSendGuard> =
         guards.associateBy { it.area }.also { byArea ->
             require(byArea.size == guards.size) { "영역마다 InboxPushSendGuard 는 하나만 등록할 수 있습니다" }
@@ -82,7 +95,7 @@ class InboxPushDeliveryProcessor(
         val progress = Progress()
         var step =
             try {
-                requireNotNull(transactionTemplate.execute { claimAndPrepare(id, claimToken, progress) })
+                requireNotNull(prepareTransaction.execute { claimAndPrepare(id, claimToken, progress) })
             } catch (e: RuntimeException) {
                 logger.error(e) { "inbox push could not be prepared: deliveryId=$id" }
                 postponeUnclaimed(id)
@@ -103,7 +116,7 @@ class InboxPushDeliveryProcessor(
             record(batch, outcomes, progress)?.let { return it }
             step =
                 try {
-                    requireNotNull(transactionTemplate.execute { prepareNext(batch.delivery, progress) })
+                    requireNotNull(prepareTransaction.execute { prepareNext(batch.delivery, progress) })
                 } catch (e: RuntimeException) {
                     logger.error(e) { "inbox push next batch could not be prepared: deliveryId=$id" }
                     releaseClaimed(batch.delivery)
@@ -138,16 +151,28 @@ class InboxPushDeliveryProcessor(
         return prepareBatch(delivery, progress, now)
     }
 
-    /** 다음 묶음을 준비한다. 앞 묶음을 보내는 동안 선점을 잃었으면 남은 묶음은 보내지 않는다. */
+    /**
+     * 다음 묶음을 준비한다. 선점이 그대로면 선점 만료 시각을 지금부터 다시 잡는다. 다시 잡지 않으면 묶음이 여러 개일 때
+     * 뒤 묶음을 보내는 도중에 만료돼 다른 실행자가 이어받고, 응답을 기다리던 묶음이 접수 불명으로 정리된다.
+     * 앞 묶음을 보내는 동안 다른 실행자가 이어받았으면 남은 묶음은 보내지 않는다.
+     */
     private fun prepareNext(
         delivery: InboxPushDelivery,
         progress: Progress,
     ): Step {
-        if (!inboxPushDeliveryPersistencePort.holdsClaim(delivery.id, delivery.claimToken)) {
+        val now = clock.instant()
+        val renewed =
+            inboxPushDeliveryPersistencePort.renewClaim(
+                id = delivery.id,
+                claimToken = delivery.claimToken,
+                now = now,
+                claimedUntil = now.plus(InboxPushPolicy.CLAIM_LEASE),
+            )
+        if (!renewed) {
             logger.warn { "inbox push stopped because the claim was lost: deliveryId=${delivery.id}" }
             return Step.Finished(InboxPushProcessResult.CLAIM_LOST)
         }
-        return prepareBatch(delivery, progress, clock.instant())
+        return prepareBatch(delivery, progress, now)
     }
 
     /**
@@ -169,10 +194,8 @@ class InboxPushDeliveryProcessor(
         val registered = currentTargets(delivery).associateBy { it.tokenHash }
         val devices = inboxPushDeliveryPersistencePort.findDevices(id).associateBy { it.tokenHash }
 
-        val removed =
-            devices.values
-                .filter { it.status == InboxPushDeviceStatus.RETRY_WAITING && it.tokenHash !in registered }
-                .map { it.tokenHash }
+        val waiting = devices.values.filter { it.status == InboxPushDeviceStatus.RETRY_WAITING }
+        val removed = waiting.filter { it.tokenHash !in registered }.map { it.tokenHash }
         if (removed.isNotEmpty()) {
             inboxPushDeliveryPersistencePort.transitionDevices(
                 id = id,
@@ -184,11 +207,30 @@ class InboxPushDeliveryProcessor(
             )
         }
 
+        // 기기별 요청 횟수에도 작업과 같은 상한을 둔다. 뒤 묶음을 준비하다 예외가 나 선점을 풀 때는 작업의 시도 횟수를
+        // 따지지 않고 다음 시도를 예약하므로, 그런 일이 되풀이되면 작업의 상한만으로는 같은 기기에 요청이 계속 나간다.
+        val exhausted =
+            waiting
+                .filter { it.tokenHash in registered && it.attemptCount >= InboxPushPolicy.MAX_ATTEMPTS }
+                .map { it.tokenHash }
+                .toSet()
+        if (exhausted.isNotEmpty()) {
+            inboxPushDeliveryPersistencePort.transitionDevices(
+                id = id,
+                from = InboxPushDeviceStatus.RETRY_WAITING,
+                to = CloseReason.RETRY_EXHAUSTED.deviceStatus,
+                errorCode = CloseReason.RETRY_EXHAUSTED.errorCode,
+                now = now,
+                tokenHashes = exhausted,
+            )
+            logger.warn { "inbox push gave up at the device request limit: deliveryId=$id, devices=${exhausted.size}" }
+        }
+
         // 아직 보낸 적이 없거나 공급자가 받지 않은 기기만 보낸다. 접수됐거나 접수 여부를 모르는 기기,
-        // 이번 처리에서 이미 요청한 기기는 건너뛴다.
+        // 요청 횟수를 다 쓴 기기, 이번 처리에서 이미 요청한 기기는 건너뛴다.
         val remaining =
             registered.values
-                .filter { it.tokenHash !in progress.attempted }
+                .filter { it.tokenHash !in progress.attempted && it.tokenHash !in exhausted }
                 .filter { target ->
                     val row = devices[target.tokenHash]
                     row == null || row.status == InboxPushDeviceStatus.RETRY_WAITING
@@ -277,17 +319,30 @@ class InboxPushDeliveryProcessor(
                 logger.warn { "inbox push provider call failed: deliveryId=${delivery.id}, error=$error" }
                 InboxPushSendResult.Uncertain(ERROR_CLIENT_FAILURE)
             }
+        val duplicatedTicketIds = duplicatedTicketIds(result)
         val outcomes = LinkedHashMap<Target, DeviceOutcome>()
         batch.targets.forEachIndexed { index, target ->
-            outcomes[target] = outcomeOf(result, index, batch.targets.size)
+            outcomes[target] = outcomeOf(result, index, batch.targets.size, duplicatedTicketIds)
         }
         return outcomes
+    }
+
+    /** 한 응답 안에서 둘 이상의 기기에 붙은 티켓 ID. 티켓은 메시지마다 하나라서 정상 응답에서는 겹치지 않는다. */
+    private fun duplicatedTicketIds(result: InboxPushSendResult): Set<String> {
+        if (result !is InboxPushSendResult.Responded) return emptySet()
+        return result.tickets
+            .mapNotNull { (it as? InboxPushTicket.Accepted)?.ticketId }
+            .groupingBy { it }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
     }
 
     private fun outcomeOf(
         result: InboxPushSendResult,
         index: Int,
         requested: Int,
+        duplicatedTicketIds: Set<String>,
     ): DeviceOutcome =
         when (result) {
             is InboxPushSendResult.Retryable -> DeviceOutcome.Retry(result.reason, providerUnavailable = true)
@@ -299,16 +354,30 @@ class InboxPushDeliveryProcessor(
                     DeviceOutcome.Uncertain(ERROR_TICKET_COUNT_MISMATCH)
                 } else {
                     when (val ticket = result.tickets[index]) {
-                        is InboxPushTicket.Accepted ->
-                            // 접수됐다고 답했지만 티켓 ID 가 없으면 영수증으로 그 뒤를 확인할 수 없다.
-                            // 접수로 닫아 두면 확인되지 않은 채 정상으로 보이므로 접수 불명으로 남긴다. 다시 보내지는 않는다.
-                            ticket.ticketId?.let { DeviceOutcome.Ticketed(it) }
-                                ?: DeviceOutcome.Uncertain(ERROR_TICKET_ID_MISSING)
+                        is InboxPushTicket.Accepted -> acceptedOutcome(ticket.ticketId, duplicatedTicketIds)
                         InboxPushTicket.DeviceNotRegistered -> DeviceOutcome.TokenInvalid
                         is InboxPushTicket.Throttled -> DeviceOutcome.Retry(ticket.code, providerUnavailable = false)
                         is InboxPushTicket.Rejected -> DeviceOutcome.Rejected(ticket.code)
+                        // 접수됐는지 거부됐는지 알 수 없다. 다시 보내지 않고 토큰도 지우지 않는다.
+                        InboxPushTicket.Unrecognized -> DeviceOutcome.Uncertain(ERROR_TICKET_STATUS_UNKNOWN)
                     }
                 }
+        }
+
+    /**
+     * 접수됐다고 답한 티켓의 결과. 티켓 ID 로 영수증을 확인할 수 없으면 접수로 닫지 않는다. 접수로 닫아 두면 확인되지 않은 채
+     * 정상으로 보이므로 접수 불명으로 남긴다. 어느 쪽이든 다시 보내지는 않는다.
+     * - 티켓 ID 가 없으면 영수증을 조회할 수 없다.
+     * - 같은 ID 가 한 응답의 여러 기기에 붙어 있으면 그 ID 의 영수증이 어느 기기의 것인지 알 수 없다.
+     */
+    private fun acceptedOutcome(
+        ticketId: String?,
+        duplicatedTicketIds: Set<String>,
+    ): DeviceOutcome =
+        when {
+            ticketId == null -> DeviceOutcome.Uncertain(ERROR_TICKET_ID_MISSING)
+            ticketId in duplicatedTicketIds -> DeviceOutcome.Uncertain(ERROR_TICKET_ID_DUPLICATED)
+            else -> DeviceOutcome.Ticketed(ticketId)
         }
 
     /**
@@ -364,7 +433,7 @@ class InboxPushDeliveryProcessor(
                 DeviceOutcome.TokenInvalid -> {
                     transition(id, target, InboxPushDeviceStatus.TOKEN_INVALID, ERROR_DEVICE_NOT_REGISTERED, now)
                     // 무효가 된 그 기기만 뺀다. 요청한 뒤에 같은 토큰이 새로 등록됐다면 그 등록은 남긴다.
-                    invalidTokenRemover.remove(delivery.recipientId, target.tokenHash, target.registrationId)
+                    invalidTokenRemover.remove(delivery.recipientId, target.registrationId)
                 }
             }
         }
@@ -452,6 +521,8 @@ class InboxPushDeliveryProcessor(
     /**
      * 뒤 묶음을 준비하다 예외가 났을 때 선점을 풀고 다음 시도를 예약한다. 앞 묶음의 결과는 이미 기록돼 있고 SENDING 으로 남은
      * 기기가 없으므로, 다음 선점은 아직 요청하지 않은 기기부터 이어서 보낸다.
+     * 여기서는 작업의 시도 횟수를 따지지 않는다. 아직 한 번도 요청하지 않은 기기가 남아 있기 때문이다. 유효 시간이 지나면
+     * 다음 선점에서 만료로 끝나고, 그때까지 이미 요청한 기기는 기기별 요청 횟수 상한으로 막는다.
      */
     private fun releaseClaimed(delivery: InboxPushDelivery) {
         try {
@@ -553,6 +624,8 @@ class InboxPushDeliveryProcessor(
         private const val ERROR_CLIENT_FAILURE = "CLIENT_FAILURE"
         private const val ERROR_TICKET_COUNT_MISMATCH = "TICKET_COUNT_MISMATCH"
         private const val ERROR_TICKET_ID_MISSING = "TICKET_ID_MISSING"
+        private const val ERROR_TICKET_ID_DUPLICATED = "TICKET_ID_DUPLICATED"
+        private const val ERROR_TICKET_STATUS_UNKNOWN = "TICKET_STATUS_UNKNOWN"
         private const val ERROR_DEVICE_NOT_REGISTERED = "DEVICE_NOT_REGISTERED"
     }
 }

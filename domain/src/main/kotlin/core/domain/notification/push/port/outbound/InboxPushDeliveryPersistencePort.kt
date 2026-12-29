@@ -59,12 +59,25 @@ interface InboxPushDeliveryPersistencePort {
     ): InboxPushDelivery?
 
     /**
-     * 이 선점이 아직 유효한지 확인하고 작업 행을 잠근다. 결과를 기록하는 트랜잭션의 첫 단계로 호출한다.
-     * 선점이 만료돼 다른 실행자가 이어받았거나 작업이 지워졌으면 false 다.
+     * 이 선점이 그대로인지 확인하고 작업 행을 잠근다. 결과를 기록하는 트랜잭션의 첫 단계로 호출한다.
+     * 다른 실행자가 이어받았거나 작업이 끝났거나 지워졌으면 false 다. 만료 시각만 지났고 아무도 이어받지 않았으면 true 다.
      */
     fun holdsClaim(
         id: InboxPushDeliveryId,
         claimToken: String,
+    ): Boolean
+
+    /**
+     * 이 선점이 그대로면 선점 만료 시각을 [claimedUntil] 로 다시 잡고 작업 행을 잠근다. 다음 묶음을 준비하는 트랜잭션의
+     * 첫 단계로 호출한다. 조건 확인과 변경을 한 문장으로 한다.
+     * 만료 시각이 이미 지났더라도 아직 아무도 이어받지 않았으면 성공한다. 다른 실행자가 이어받았거나 작업이 끝났거나
+     * 지워졌으면 아무것도 바꾸지 않고 false 를 돌려준다.
+     */
+    fun renewClaim(
+        id: InboxPushDeliveryId,
+        claimToken: String,
+        now: Instant,
+        claimedUntil: Instant,
     ): Boolean
 
     /** 선점한 작업을 끝낸다. 선점이 유효하지 않으면 아무것도 바꾸지 않고 false 를 돌려준다. */
@@ -139,6 +152,7 @@ interface InboxPushDeliveryPersistencePort {
     /**
      * 영수증 확인 시각이 지난 접수 행을 [limit] 건까지 잡고, 다음 확인 시각을 [nextCheckAt] 으로 미룬다.
      * 이번 확인이 실패하거나 영수증이 아직 없으면 [nextCheckAt] 에 다시 대상이 된다.
+     * 다른 트랜잭션이 잠그고 있는 행은 기다리지 않고 건너뛴다. 건너뛴 행은 확인 시각이 그대로라 다음 확인 때 대상이 된다.
      */
     fun claimReceiptChecks(
         now: Instant,

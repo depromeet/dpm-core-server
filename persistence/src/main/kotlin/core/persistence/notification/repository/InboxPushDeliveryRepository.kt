@@ -183,6 +183,20 @@ class InboxPushDeliveryRepository(
             .forUpdate()
             .fetchOne() != null
 
+    override fun renewClaim(
+        id: InboxPushDeliveryId,
+        claimToken: String,
+        now: Instant,
+        claimedUntil: Instant,
+    ): Boolean =
+        // 이어받은 실행자가 있으면 claim_token 이 바뀌어 0행이 된다. 조건에 맞으면 값이 같아도 1행으로 센다
+        // (드라이버가 바뀐 행이 아니라 조건에 맞은 행 수를 돌려준다).
+        dsl.update(INBOX_PUSH_DELIVERIES)
+            .set(INBOX_PUSH_DELIVERIES.NEXT_ATTEMPT_AT, claimedUntil.toUtc())
+            .set(INBOX_PUSH_DELIVERIES.UPDATED_AT, now.toUtc())
+            .where(claimedBy(id, claimToken))
+            .execute() == 1
+
     override fun finish(
         id: InboxPushDeliveryId,
         claimToken: String,
@@ -357,7 +371,8 @@ class InboxPushDeliveryRepository(
         nextCheckAt: Instant,
         limit: Int,
     ): List<InboxPushReceiptCheck> {
-        // 잠금 읽기라서 동시에 들어온 다른 확인은 여기서 기다렸다가, 확인 시각이 이미 미뤄진 행을 다시 고르지 않는다.
+        // 잠금 읽기라서 동시에 들어온 다른 확인이 같은 행을 고르지 않는다. 다른 트랜잭션이 잠근 행(다른 확인이 잡은 행,
+        // 결과를 기록 중인 행)은 기다리지 않고 건너뛴다. 기다리면 그 행 하나 때문에 영수증 확인 전체가 잠금 대기에 걸린다.
         val deviceIds =
             dsl.select(INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_DEVICE_ID)
                 .from(INBOX_PUSH_DELIVERY_DEVICES)
@@ -369,6 +384,7 @@ class InboxPushDeliveryRepository(
                     INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_DEVICE_ID.asc(),
                 ).limit(limit)
                 .forUpdate()
+                .skipLocked()
                 .fetch(INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_DEVICE_ID)
                 .filterNotNull()
         if (deviceIds.isEmpty()) return emptyList()

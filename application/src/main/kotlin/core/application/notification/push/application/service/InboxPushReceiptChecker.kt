@@ -106,7 +106,7 @@ class InboxPushReceiptChecker(
                     )
                 // 접수 뒤에 로그아웃했거나 다른 계정으로 넘어갔다면 지울 것이 없고,
                 // 같은 토큰을 다시 등록했다면 그 등록은 요청 뒤에 만든 것이라 남긴다.
-                if (closed) invalidTokenRemover.remove(check.recipientId, check.tokenHash, check.tokenRegistrationId)
+                if (closed) invalidTokenRemover.remove(check.recipientId, check.tokenRegistrationId)
             }
             is InboxPushReceipt.Failed -> {
                 inboxPushDeliveryPersistencePort.closeReceiptCheck(
