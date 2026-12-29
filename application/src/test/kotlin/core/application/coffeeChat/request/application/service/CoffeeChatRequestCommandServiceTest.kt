@@ -383,6 +383,53 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
+    fun `장소 링크의 포트는 생략하거나 1 에서 65535 사이의 숫자여야 한다`() {
+        listOf(
+            // 콜론만 있고 숫자가 없다
+            "https://map.naver.com:/cafe",
+            "https://map.naver.com:",
+            "http://map.naver.com:?q=cafe",
+            "https://[2001:db8::1]:/cafe",
+            // 범위 밖
+            "https://map.naver.com:0/cafe",
+            "https://map.naver.com:00000/cafe",
+            "https://map.naver.com:65536/cafe",
+            "https://map.naver.com:99999/cafe",
+            "https://map.naver.com:123456/cafe",
+            "https://[2001:db8::1]:0/cafe",
+            "https://[2001:db8::1]:65536/cafe",
+            // 숫자가 아니다
+            "https://map.naver.com:80a/cafe",
+            "https://map.naver.com:-1/cafe",
+            "https://map.naver.com:+80/cafe",
+            "https://map.naver.com:８０/cafe",
+            "https://map.naver.com:80:80/cafe",
+        ).forEach { url ->
+            assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
+                .describedAs(url)
+                .isEqualTo("COFFEE_CHAT_REQUEST-400-07")
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.events).isEmpty()
+
+        listOf(
+            "https://map.naver.com/cafe",
+            "https://map.naver.com",
+            "https://map.naver.com:1/cafe",
+            "https://map.naver.com:443/cafe",
+            "https://map.naver.com:65535/cafe",
+            "http://map.naver.com:08080/cafe",
+            "https://[2001:db8::1]/cafe",
+            "https://[2001:db8::1]:65535/cafe",
+        ).forEachIndexed { index, url ->
+            val receiver = fixture.deeper(20L + index)
+            confirmAll()
+            service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
+            assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
+        }
+    }
+
+    @Test
     fun `장소 링크 자리에는 오픈채팅 주소를 넣을 수 없다`() {
         // 오픈채팅 링크는 확정 뒤에만 보여 주는 값이다. 대기 중에도 보이는 장소 링크로 먼저 드러내지 못하게 한다.
         listOf(
@@ -530,6 +577,89 @@ class CoffeeChatRequestCommandServiceTest {
                 .isEqualTo("MEMBER-404-04")
         }
         assertThat(fixture.requests.all()).isEmpty()
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 신청자는 409-15 이고 명함 화면과 같은 사유이며 등록하면 신청할 수 있다`() {
+        val noCard = fixture.deeper(3, card = false)
+        val card = { fixture.deepers.queryService.getDeeperCard(noCard, target).requestEligibility }
+
+        assertThat(card().blockReason).isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+        assertThat(codeOf { service.create(noCard, body()) }).isEqualTo("COFFEE_CHAT_REQUEST-409-15")
+        // 신청자 쪽 사유가 상대 쪽 사유보다 먼저다. 상대가 닫았거나 자격이 없어도 같은 코드다.
+        val closed = fixture.deeper(4, open = false)
+        assertThat(codeOf { service.create(noCard, body(receiverMemberId = closed.value)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-15")
+        fixture.memberRow(5)
+        assertThat(codeOf { service.create(noCard, body(receiverMemberId = 5)) }).isEqualTo("COFFEE_CHAT_REQUEST-409-15")
+        // 본인에게 보내는 요청은 명함보다 먼저 걸린다.
+        assertThat(codeOf { service.create(noCard, body(receiverMemberId = noCard.value)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-400-10")
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+
+        fixture.deepers.registerCard(noCard)
+
+        assertThat(card().requestable).isTrue()
+        assertThat(service.create(noCard, body()).created).isTrue()
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 상대는 열어 두었어도 404-01 이고 등록하면 신청할 수 있다`() {
+        // 명함 없이 열 수 없게 되기 전에 만들어진 설정 행: 열림, 가능한 시간 있음, 명함 없음.
+        val noCard = fixture.deeper(3, card = false)
+
+        assertThat(fixture.deepers.eligibilityChecker.check(requester, noCard).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = noCard.value)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-404-01")
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+
+        fixture.deepers.registerCard(noCard)
+
+        assertThat(service.create(requester, body(receiverMemberId = noCard.value)).created).isTrue()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 COHORT-404-1 이고 번호가 가장 큰 이전 기수로 신청을 만들지 않는다`() {
+        // 기수 행과 두 회원의 그 기수 활동 자격·명함·열린 설정은 그대로 남아 있고 활성 기수만 없다.
+        fixture.deepers.deactivateAllCohorts()
+
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COHORT-404-1")
+        assertThat(codeOf { service.create(requester, body(requestKey = REQUEST_KEY)) }).isEqualTo("COHORT-404-1")
+
+        // 대체가 있는 조회(cohort-fallback)는 한 번도 부르지 않는다.
+        assertThat(fixture.deepers.cohortQueries).containsExactly("cohort", "cohort")
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+    }
+
+    @Test
+    fun `새 신청은 활성 기수를 대체 없이 한 번만 읽어 판정과 가능한 시간 조회와 저장에 같이 쓴다`() {
+        service.create(requester, body())
+
+        assertThat(fixture.deepers.cohortQueries).containsExactly("cohort")
+        assertThat(fixture.requests.all().single().cohortId).isEqualTo(CoffeeChatRequestTestFixture.COHORT)
+    }
+
+    @Test
+    fun `같은 요청 키의 재전송은 활성 기수가 없어졌거나 상대가 닫은 뒤에도 활성 기수를 읽지 않고 처음 신청을 돌려준다`() {
+        val first = service.create(requester, body(requestKey = REQUEST_KEY))
+        fixture.deepers.setting(target, CoffeeChatRequestTestFixture.COHORT, open = false)
+        fixture.deepers.deactivateAllCohorts()
+        fixture.deepers.cohortQueries.clear()
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(first.response)
+        assertThat(fixture.deepers.cohortQueries).isEmpty()
+        assertThat(fixture.requests.all()).hasSize(1)
+        // 같은 키라도 내용이 다르면 활성 기수와 무관하게 409-06 이고, 키 없이 보낸 새 신청은 COHORT-404-1 이다.
+        assertThat(codeOf { service.create(requester, body(requestKey = REQUEST_KEY, story = "다른 이야기")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-06")
+        assertThat(codeOf { service.create(requester, body()) }).isEqualTo("COHORT-404-1")
     }
 
     @Test

@@ -5,6 +5,7 @@ import core.application.coffeeChat.deeper.presentation.response.CoffeeChatDeeper
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestEligibilityChecker
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
 import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
+import core.application.cohort.application.exception.CohortExceptionCode
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
@@ -330,6 +331,9 @@ class CoffeeChatDeeperMySqlIntegrationTest {
             assertThat(card.availableTimes).isEmpty()
         }
         assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND) { service.getDeeperCard(MemberId(VIEWER), MemberId(101)) }
+        // 명함 없이 열려 있는 설정 행이 남은 회원에게는 회원 ID 로 직접 신청해도 판정이 막는다.
+        assertThat(eligibilityChecker.check(MemberId(VIEWER), MemberId(101)).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
         (104L..112L).plus(999L).forEach { memberId ->
             assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, "memberId=$memberId") {
                 service.getDeeperCard(MemberId(VIEWER), MemberId(memberId))
@@ -465,6 +469,95 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         // 상대가 다시 열면 바로 신청 가능으로 바뀐다.
         settingCommands.changeOpen(MemberId(3), true)
         assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(3)).requestEligibility.requestable).isTrue()
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 호출자도 목록과 상세를 볼 수 있고 신청 가능 여부만 명함 미등록 사유로 막힌다`() {
+        seedRotation()
+        val viewer = 50L
+        fixture.deeper(viewer, part = "SERVER", card = false, open = null)
+        fixture.deeper(51, part = "WEB", open = false)
+
+        // 목록: 명함 있는 호출자가 보는 것과 같은 대상이 보인다(조회자 본인만 다르다).
+        assertThat(ids(viewer)).containsExactlyInAnyOrderElementsOf(ROTATION + VIEWER)
+
+        // 상세: 명함과 가능한 시간은 그대로 보이고 신청만 막힌다. 닫아 둔 상대의 화면에서도 같은 사유다.
+        val open = service.getDeeperCard(MemberId(viewer), MemberId(8))
+        assertThat(open.businessCard).isEqualTo(businessCards.getBusinessCard(MemberId(8)))
+        assertThat(open.availableTimes).isNotEmpty()
+        assertThat(open.requestEligibility.requestable).isFalse()
+        assertThat(open.requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+        assertThat(open.requestEligibility.reapplyAvailableAt).isNull()
+        val closed = service.getDeeperCard(MemberId(viewer), MemberId(51))
+        assertThat(closed.availableTimes).isEmpty()
+        assertThat(closed.requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+
+        // 신청 생성이 쓸 판정도 같은 사유다. 없는 상대에게도 신청자 쪽 사유가 먼저다.
+        listOf(8L, 51L, 999L).forEach { target ->
+            assertThat(eligibilityChecker.check(MemberId(viewer), MemberId(target)).blockReason)
+                .describedAs("target=$target")
+                .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+        }
+        // 본인 명함 미리보기는 명함이 없으니 명함 조회와 같은 404 다.
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND) { service.getDeeperCard(MemberId(viewer), MemberId(viewer)) }
+
+        // 명함을 등록하면 바로 풀린다.
+        fixture.card(viewer)
+        assertThat(service.getDeeperCard(MemberId(viewer), MemberId(8)).requestEligibility.requestable).isTrue()
+        assertThat(service.getDeeperCard(MemberId(viewer), MemberId(51)).requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_CLOSED)
+    }
+
+    @Test
+    fun `명함 없이 열려 있는 설정 행은 목록에 나오지 않고 신청 판정도 막으며 명함을 등록하면 함께 풀린다`() {
+        // 명함 없이는 열 수 없게 되기 전에 만들어졌거나 직접 넣은 행: 현재 기수 활동 회원, 이번 기수 열림, 명함 없음.
+        fixture.deeper(VIEWER, part = "SERVER")
+        fixture.deeper(101, part = "DESIGN", card = false, open = true)
+        assertThat(
+            jdbc.queryForObject("select is_open from coffee_chat_settings where member_id = 101", Boolean::class.java),
+        ).isTrue()
+
+        assertThat(list(VIEWER).totalElements).isZero()
+        assertThat(ids(VIEWER, part = MemberPart.DESIGN)).isEmpty()
+        assertThat(eligibilityChecker.check(MemberId(VIEWER), MemberId(101)).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND) { service.getDeeperCard(MemberId(VIEWER), MemberId(101)) }
+        // 그 회원이 신청자가 될 때도 명함이 없어 막힌다. 자기 커피챗이 열려 있는 것과는 무관하다.
+        assertThat(eligibilityChecker.check(MemberId(101), MemberId(VIEWER)).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+
+        fixture.card(101)
+
+        assertThat(ids(VIEWER)).containsExactly(101L)
+        assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(101)).requestEligibility.requestable).isTrue()
+        assertThat(eligibilityChecker.check(MemberId(101), MemberId(VIEWER)).isRequestable).isTrue()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 번호가 가장 큰 기수에 자격과 열린 설정이 남아 있어도 목록과 상세와 판정 모두 COHORT-404-1 이다`() {
+        seedRotation()
+        assertThat(ids(VIEWER)).isEqualTo(ROTATION)
+        // 기수 행은 둘 다 남기고 활성 기수만 없앤다. 회원의 19기 소속·역할·활동 상태·명함·열린 설정은 그대로다.
+        jdbc.update("update cohorts set is_active = false")
+        assertThat(deepers.findOpenDeepers(CohortId(CURRENT_COHORT), MemberId(VIEWER), null, 0, 100).totalCount).isEqualTo(10)
+
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "목록") { list(VIEWER) }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "파트 목록") { list(VIEWER, part = MemberPart.SERVER) }
+        listOf(8L, VIEWER, 999L).forEach { target ->
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "상세 target=$target") {
+                service.getDeeperCard(MemberId(VIEWER), MemberId(target))
+            }
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "판정 target=$target") {
+                eligibilityChecker.check(MemberId(VIEWER), MemberId(target))
+            }
+        }
+
+        // 활성 기수가 돌아오면 기존 동작 그대로다.
+        fixture.activateCohort(CURRENT_COHORT)
+        assertThat(ids(VIEWER)).isEqualTo(ROTATION)
+        assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(8)).requestEligibility.requestable).isTrue()
     }
 
     @Test

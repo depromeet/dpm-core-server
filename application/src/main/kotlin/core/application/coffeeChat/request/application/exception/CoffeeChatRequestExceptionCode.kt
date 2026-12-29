@@ -102,6 +102,13 @@ enum class CoffeeChatRequestExceptionCode(
         "COFFEE_CHAT_REQUEST-409-12",
         "선택한 일시에 이미 확정된 커피챗이 있어 확정할 수 없습니다",
     ),
+
+    // 409-13, 409-14 는 뒤 기능이 쓰는 번호라 건너뛴다.
+    REQUESTER_BUSINESS_CARD_NOT_REGISTERED(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-15",
+        "명함을 등록해야 커피챗을 신청할 수 있습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status

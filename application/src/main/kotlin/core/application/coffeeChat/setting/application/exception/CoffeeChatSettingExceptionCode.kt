@@ -25,6 +25,11 @@ enum class CoffeeChatSettingExceptionCode(
         "COFFEE_CHAT_SETTING-409-01",
         "가능한 시간을 한 개 이상 등록해야 커피챗을 열 수 있습니다",
     ),
+    CANNOT_OPEN_WITHOUT_BUSINESS_CARD(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_SETTING-409-02",
+        "명함을 등록해야 커피챗을 열 수 있습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status

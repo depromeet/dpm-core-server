@@ -52,6 +52,8 @@ class CoffeeChatRequestTestFixture {
     val notificationCalls = mutableListOf<Pair<MemberId, InboxNotificationDraft>>()
     private val notifications =
         RecordingInboxNotificationCommandUseCase(InboxNotificationCommandService(inbox, clock), notificationCalls)
+
+    /** 응답·철회·조회 서비스가 쓰는 활성 기수 대역. 신청 생성과 자격 판정은 [CoffeeChatDeeperTestFixture.cohorts] 를 쓴다. */
     private val cohorts = FakeActiveCohortQueryUseCase(COHORT.value)
     val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
     val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
@@ -61,7 +63,8 @@ class CoffeeChatRequestTestFixture {
             memberProfilePersistencePort = members,
             coffeeChatRequestEligibilityChecker = deepers.eligibilityChecker,
             coffeeChatSettingQueryUseCase = deepers.settingQueryService,
-            cohortQueryUseCase = cohorts,
+            // 신청 생성과 자격 판정·설정 조회가 같은 활성 기수 대역을 본다([CoffeeChatDeeperTestFixture.cohortQueries] 에 조회가 남는다).
+            cohortQueryUseCase = deepers.cohorts,
             inboxNotificationCommandUseCase = notifications,
             clock = clock,
         )
