@@ -45,5 +45,19 @@ class CoffeeChatReviewPeriod private constructor(
                 closesAt = firstDay.plusDays(WRITABLE_DAYS).atStartOfDay(zone).toInstant(),
             )
         }
+
+        /**
+         * [now] 에 작성 기간이 이미 끝난 약속을 시작 시각으로 고르는 경계. 약속 시작 시각이 이 값보다 앞이면
+         * `of(시작 시각).hasClosedAt(now)` 가 참이고, 같거나 뒤면 거짓이다.
+         *
+         * 저장소가 작성 기간이 끝난 약속만 한 번의 조회로 고를 때 쓴다. 약속마다 [of] 로 판정한 결과와 항상 같도록
+         * 같은 상수와 같은 시간대로 계산한다. 작성 기한은 KST 날짜의 시작이므로, [now] 의 KST 날짜에서
+         * 기한까지의 날 수를 거꾸로 센 날의 00:00 KST 가 경계다.
+         */
+        fun closedStartCutoffAt(now: Instant): Instant {
+            val zone = CoffeeChatAvailableSlotCalculator.ZONE
+            val today = now.atZone(zone).toLocalDate()
+            return today.minusDays(OPENS_AFTER_DAYS + WRITABLE_DAYS - 1).atStartOfDay(zone).toInstant()
+        }
     }
 }
