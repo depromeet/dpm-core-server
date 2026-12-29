@@ -13,4 +13,10 @@ enum class CoffeeChatRequestAction {
 
     /** 응답을 받기 전에 신청을 거둔다. 처음 신청한 회원만 할 수 있다. */
     WITHDRAW,
+
+    /**
+     * 응답할 회원을 직접 콕 찌른다. 처음 신청한 회원이 신청 후 48시간이 지난 뒤 회차마다 한 번만 할 수 있다.
+     * 찌른 기록은 신청 객체 밖에 있어 [core.domain.coffeeChat.request.service.CoffeeChatReminderPolicy.availableActions] 가 더한다.
+     */
+    NUDGE,
 }

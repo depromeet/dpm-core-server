@@ -43,8 +43,9 @@ data class CoffeeChatRequestDetailResponse(
     val currentResponder: Boolean,
     @field:Schema(
         description =
-            "내가 지금 할 수 있는 행동. ACCEPT: 후보 하나를 골라 확정, REJECT: 거절, WITHDRAW: 철회. " +
+            "내가 지금 할 수 있는 행동. ACCEPT: 후보 하나를 골라 확정, REJECT: 거절, WITHDRAW: 철회, NUDGE: 콕 찌르기. " +
                 "응답 대기 중일 때만 값이 있다. 두 후보가 모두 지났으면 ACCEPT 는 빠진다. " +
+                "NUDGE 는 내가 보낸 신청이고 신청 후 48시간이 지났으며 아직 찌르지 않았을 때만 있다. " +
                 "신청의 상태·회차·후보 일시만으로 정한 화면 표시용 값이다. 두 사람의 현재 기수 활동 자격과 " +
                 "확정 일정 충돌은 반영하지 않으며, 수락 요청 때 서버가 다시 검사해 ACCEPT 가 있어도 " +
                 "COFFEE_CHAT_REQUEST-409-11·409-12, MEMBER-404-04 로 거절될 수 있다. 값이 늘어날 수 있다",
@@ -82,6 +83,7 @@ data class CoffeeChatRequestDetailResponse(
             counterpart: MemberProfile,
             counterpartBusinessCard: BusinessCardResponse?,
             reapplyAvailableAt: Instant?,
+            availableActions: List<CoffeeChatRequestAction>,
             now: Instant,
         ): CoffeeChatRequestDetailResponse =
             CoffeeChatRequestDetailResponse(
@@ -90,7 +92,7 @@ data class CoffeeChatRequestDetailResponse(
                 direction = request.directionFor(viewerId),
                 currentRound = CoffeeChatRequestRoundResponse.from(request.currentRound),
                 currentResponder = request.isCurrentResponder(viewerId),
-                availableActions = request.availableActionsFor(viewerId, now),
+                availableActions = availableActions,
                 counterpart =
                     CoffeeChatRequestCounterpartResponse(
                         memberId = counterpart.memberId,

@@ -9,6 +9,7 @@ import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.notification.CoffeeChatNotificationType
+import core.domain.coffeeChat.notification.CoffeeChatPushPolicy
 import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
 import core.domain.coffeeChat.request.exception.InvalidCoffeeChatRequestException
@@ -25,6 +26,8 @@ import core.domain.notification.inbox.aggregate.InboxNotificationDraft
 import core.domain.notification.inbox.enums.InboxNotificationCategory
 import core.domain.notification.inbox.port.inbound.InboxNotificationCommandUseCase
 import core.domain.notification.inbox.vo.InboxNotificationTarget
+import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
+import core.domain.notification.push.vo.InboxPushOptions
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -75,7 +78,10 @@ import java.time.temporal.ChronoUnit
  *   "지금 회차의 응답자"와 "지금 회차의 후보"를 기준으로 하므로 그대로 통한다. 조건부 갱신이 회차 번호를 함께 확인해,
  *   회차가 바뀐 뒤 늦게 도착한 이전 회차의 응답은 바뀌지 않는다. 역제안의 기한과 횟수는 기획에서 정해지면 더한다.
  * - 확정된 약속의 취소: [CoffeeChatRequestStatus.WITHDRAWN] 과 다른 상태로 더한다. 같은 잠금 순서를 쓴다.
- * - OS 푸시: 지금은 알림함 기록만 한다(pushRequested = false). 발송 처리(#853)와 합칠 때 [notify] 가 바꿀 자리다.
+ *
+ * OS 푸시
+ * 확정과 거절 알림은 OS 푸시도 함께 요청한다. 발송 작업은 상태 변경과 같은 트랜잭션에서 만들어지고 커밋된 뒤에 전송된다.
+ * 열람과 철회 알림은 알림함에만 남긴다. 유효 시각은 [CoffeeChatPushPolicy] 가 정한다.
  */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -85,6 +91,7 @@ class CoffeeChatRequestResponseService(
     private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
     private val inboxNotificationCommandUseCase: InboxNotificationCommandUseCase,
+    private val inboxNotificationPushCommandUseCase: InboxNotificationPushCommandUseCase,
     private val clock: Clock,
 ) {
     /**
@@ -176,6 +183,7 @@ class CoffeeChatRequestResponseService(
             title = CONFIRMED_TITLE,
             body = CONFIRMED_BODY,
             occurredAt = now,
+            push = InboxPushOptions.immediate(CoffeeChatPushPolicy.confirmedValidUntil(confirmed)),
         )
         return CoffeeChatRequestStateResponse.of(confirmed, responderId, now)
     }
@@ -219,6 +227,7 @@ class CoffeeChatRequestResponseService(
             title = REJECTED_TITLE,
             body = REJECTED_BODY,
             occurredAt = now,
+            push = InboxPushOptions.immediate(CoffeeChatPushPolicy.rejectedValidUntil(rejected)),
         )
         return CoffeeChatRequestStateResponse.of(rejected, responderId, now)
     }
@@ -346,7 +355,7 @@ class CoffeeChatRequestResponseService(
      * - 분류는 받는 회원이 처음에 이 신청을 보냈는지 받았는지로 정한다(보낸 회원은 "보냄", 받은 회원은 "받음").
      * - 중복 방지 키는 신청 ID 와 사건 이름으로 만든다. 열람·확정·거절·철회는 신청 한 건에 한 번만 일어나는 사건이라
      *   회차를 넣지 않는다. 같은 사건으로 다시 기록해도 수신자마다 한 건만 남는다.
-     * - 수신자 ID 오름차순으로 기록한다. OS 푸시는 보내지 않는다.
+     * - 수신자 ID 오름차순으로 기록한다. [push] 를 주면 OS 푸시 발송 작업도 함께 만든다.
      */
     private fun notify(
         request: CoffeeChatRequest,
@@ -356,14 +365,14 @@ class CoffeeChatRequestResponseService(
         title: String,
         body: String,
         occurredAt: Instant,
+        push: InboxPushOptions? = null,
     ) {
         val requestId = request.requireId().value
         val target = InboxNotificationTarget(type = CoffeeChatNotificationType.REQUEST_TARGET_TYPE, id = requestId)
         recipientIds
             .sortedBy { it.value }
             .forEach { recipientId ->
-                inboxNotificationCommandUseCase.record(
-                    recipientId,
+                val draft =
                     InboxNotificationDraft.of(
                         type = type,
                         category =
@@ -377,14 +386,18 @@ class CoffeeChatRequestResponseService(
                         body = body,
                         occurredAt = occurredAt,
                         dedupKey = "coffee-chat:request:$requestId:$event",
-                        pushRequested = false,
+                        pushRequested = push != null,
                         payload =
                             mapOf(
                                 CoffeeChatNotificationType.COUNTERPART_PAYLOAD_KEY to
                                     request.counterpartOf(recipientId).toString(),
                             ),
-                    ),
-                )
+                    )
+                if (push != null) {
+                    inboxNotificationPushCommandUseCase.recordWithPush(recipientId, draft, push)
+                } else {
+                    inboxNotificationCommandUseCase.record(recipientId, draft)
+                }
             }
     }
 

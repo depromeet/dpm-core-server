@@ -196,8 +196,9 @@ class CoffeeChatRequestQueryServiceTest {
         val detail = service.getDetail(receiver, request.requireId())
         assertThat(detail.status).isEqualTo(CoffeeChatRequestStatus.PENDING)
         assertThat(detail.availableActions).containsExactly(CoffeeChatRequestAction.REJECT)
+        // 신청한 지 48시간이 넘었으므로 신청자는 콕 찌르기도 할 수 있다.
         assertThat(service.getDetail(requester, request.requireId()).availableActions)
-            .containsExactly(CoffeeChatRequestAction.WITHDRAW)
+            .containsExactly(CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
     }
 
     @Test

@@ -1,10 +1,16 @@
 package core.application.support
 
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestActionResolver
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestHistoryQueryService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestInboxActionResolver
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestNudgeService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestPushSendGuard
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestReminderNotifier
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestScheduleProcessor
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestScheduleService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestCreateRequest
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestPlaceRequest
 import core.application.notification.inbox.application.service.InboxNotificationCommandService
@@ -30,7 +36,8 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * 커피챗 신청 생성과 응답(상세 조회, 열람 기록, 수락·거절·철회, 알림함 행동 조회)을 Fake 포트 위에 조립한다.
+ * 커피챗 신청 생성과 응답(상세 조회, 열람 기록, 수락·거절·철회, 알림함 행동 조회), 콕 찌르기와 주기 작업
+ * (만료 전환, 무응답 안내, 리마인드), 푸시 발송 직전 재검사를 Fake 포트 위에 조립한다.
  * 신청 서비스·이력 판정·신청 가능 여부 판정·알림 기록은 실제 구현이다.
  * 명함 화면(디퍼 명함 상세)도 같은 이력 판정을 쓰도록 [deepers] 에 함께 연결해, 신청 뒤 화면의 신청 가능 여부가
  * 어떻게 바뀌는지 볼 수 있다.
@@ -52,6 +59,13 @@ class CoffeeChatRequestTestFixture {
     val notificationCalls = mutableListOf<Pair<MemberId, InboxNotificationDraft>>()
     private val notifications =
         RecordingInboxNotificationCommandUseCase(InboxNotificationCommandService(inbox, clock), notificationCalls)
+
+    /** OS 푸시와 함께 기록한 호출. 알림 자체는 [notificationCalls] 에도 남는다. */
+    val pushCalls = mutableListOf<RecordedPush>()
+    private val pushNotifications = RecordingInboxNotificationPushCommandUseCase(notifications, pushCalls)
+    val reminders = FakeCoffeeChatRequestReminderPersistencePort(requests, events)
+    private val reminderNotifier = CoffeeChatRequestReminderNotifier(notifications, pushNotifications)
+    val requestActionResolver = CoffeeChatRequestActionResolver(reminders)
     private val cohorts = FakeActiveCohortQueryUseCase(COHORT.value)
     val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
     val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
@@ -63,6 +77,7 @@ class CoffeeChatRequestTestFixture {
             coffeeChatSettingQueryUseCase = deepers.settingQueryService,
             cohortQueryUseCase = cohorts,
             inboxNotificationCommandUseCase = notifications,
+            inboxNotificationPushCommandUseCase = pushNotifications,
             clock = clock,
         )
     val responseService =
@@ -72,6 +87,7 @@ class CoffeeChatRequestTestFixture {
             memberProfileCardPersistencePort = deepers.profiles,
             cohortQueryUseCase = cohorts,
             inboxNotificationCommandUseCase = notifications,
+            inboxNotificationPushCommandUseCase = pushNotifications,
             clock = clock,
         )
     val queryService =
@@ -82,9 +98,28 @@ class CoffeeChatRequestTestFixture {
             businessCardPersistencePort = deepers.cards,
             businessCardQueryService = deepers.businessCardQueryService,
             cohortQueryUseCase = cohorts,
+            coffeeChatRequestActionResolver = requestActionResolver,
             clock = clock,
         )
-    val actionResolver = CoffeeChatRequestInboxActionResolver(requests, clock)
+    val actionResolver = CoffeeChatRequestInboxActionResolver(requests, requestActionResolver, clock)
+    val nudgeService =
+        CoffeeChatRequestNudgeService(
+            coffeeChatRequestPersistencePort = requests,
+            coffeeChatRequestReminderPersistencePort = reminders,
+            memberProfilePersistencePort = members,
+            coffeeChatRequestReminderNotifier = reminderNotifier,
+            clock = clock,
+        )
+    val scheduleProcessor =
+        CoffeeChatRequestScheduleProcessor(
+            coffeeChatRequestPersistencePort = requests,
+            coffeeChatRequestReminderPersistencePort = reminders,
+            memberProfilePersistencePort = members,
+            coffeeChatRequestReminderNotifier = reminderNotifier,
+            clock = clock,
+        )
+    val scheduleService = CoffeeChatRequestScheduleService(reminders, scheduleProcessor, clock)
+    val pushSendGuard = CoffeeChatRequestPushSendGuard(requests, clock)
 
     /**
      * 현재 기수 활동 회원을 만든다. 기본은 명함을 등록하고 커피챗을 열어 둔 상태(월요일 19:00 ~ 21:00)다.

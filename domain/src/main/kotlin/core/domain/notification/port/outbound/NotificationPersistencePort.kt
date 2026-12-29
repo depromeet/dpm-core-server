@@ -28,6 +28,17 @@ interface NotificationPersistencePort {
         token: String,
     )
 
+    /**
+     * 등록 행 ID 가 [id] 이고 주인이 [memberId] 인 행만 삭제 한 문장으로 지운다.
+     * 같은 토큰을 지웠다가 다시 등록한 행은 ID 가 달라 지워지지 않는다.
+     *
+     * @return 지운 행 수(0 또는 1)
+     */
+    fun deleteByIdAndMemberId(
+        id: NotificationTokenId,
+        memberId: MemberId,
+    ): Int
+
     fun deleteByMemberId(memberId: MemberId)
 
     fun findById(id: NotificationTokenId): NotificationToken?
