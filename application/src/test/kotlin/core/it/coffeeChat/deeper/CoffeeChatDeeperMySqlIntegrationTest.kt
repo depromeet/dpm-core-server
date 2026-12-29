@@ -212,23 +212,65 @@ class CoffeeChatDeeperMySqlIntegrationTest {
     }
 
     @Test
-    fun `파트가 없는 회원은 목록에서 빠지지 않고 다섯 파트 뒤의 묶음으로 돌아간다`() {
+    fun `파트가 없는 회원은 목록에서 빠지지 않고 다섯 파트의 순환이 모두 끝난 뒤에 회원 ID 순으로 붙는다`() {
         seedRotation()
-        fixture.deeper(4, part = null)
         fixture.deeper(44, part = null, roleId = ORGANIZER)
+        fixture.deeper(4, part = null)
         // 알 수 없는 파트 값도 응답에서는 미배정(null)이므로 같은 묶음에 둔다.
         fixture.deeper(6, part = "PM")
+        val expected = ROTATION + listOf(4L, 6L, 44L)
 
         val response = list(VIEWER)
 
-        assertThat(response.deepers.map { it.memberId })
-            .containsExactly(8L, 5L, 3L, 2L, 4L, 20L, 40L, 9L, 6L, 31L, 17L, 44L, 25L)
-        assertThat(response.deepers.filter { it.memberId in setOf(4L, 6L, 44L) }.map { it.part }).containsOnlyNulls()
+        // 미배정 회원은 순환에 끼지 않는다. 회원 ID 가 작아도 다섯 파트가 모두 끝난 뒤에 나온다.
+        assertThat(response.deepers.map { it.memberId }).containsExactlyElementsOf(expected)
+        assertThat(response.deepers.takeLast(3).map { it.part }).containsOnlyNulls()
+        assertThat(response.deepers.dropLast(3).map { it.part }).doesNotContainNull()
         assertThat(response.totalElements).isEqualTo(13)
         // 파트 필터에는 잡히지 않는다.
         assertThat(MemberPart.entries.sumOf { list(VIEWER, part = it).totalElements }).isEqualTo(10)
         // 목록에 뜬 미배정 회원도 상세가 열린다.
         assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(4)).businessCard.part).isNull()
+
+        // 어떤 크기로 넘겨도 같은 순서가 이어지고 중복도 누락도 없다.
+        (1..14).forEach { size ->
+            val pages = generateSequence(1) { it + 1 }.map { list(VIEWER, page = it, size = size) }.takeWhile { it.deepers.isNotEmpty() }.toList()
+            assertThat(pages.flatMap { page -> page.deepers.map { it.memberId } }).describedAs("size=$size").containsExactlyElementsOf(expected)
+            assertThat(pages.map { it.totalElements }).describedAs("size=$size").containsOnly(13L)
+        }
+        // 순환의 끝과 미배정 묶음의 경계가 페이지 한가운데에 걸리는 크기
+        assertThat(ids(VIEWER, page = 3, size = 4)).containsExactly(17L, 25L, 4L, 6L)
+        assertThat(ids(VIEWER, page = 4, size = 4)).containsExactly(44L)
+        // 경계가 페이지 사이에 정확히 놓이는 크기
+        assertThat(ids(VIEWER, page = 1, size = 10)).containsExactlyElementsOf(ROTATION)
+        assertThat(ids(VIEWER, page = 2, size = 10)).containsExactly(4L, 6L, 44L)
+        // 미배정 묶음 안에서 페이지가 갈리는 크기
+        assertThat(ids(VIEWER, page = 1, size = 11)).containsExactlyElementsOf(ROTATION + 4L)
+        assertThat(ids(VIEWER, page = 2, size = 11)).containsExactly(6L, 44L)
+    }
+
+    @Test
+    fun `파트 이름과 대소문자가 다른 저장값은 명함과 같은 기준으로 미배정이다`() {
+        seedRotation()
+        // 정렬 규칙이 대소문자를 구분하지 않는 컬럼에서도 design 을 DESIGN 으로 잡지 않는다.
+        fixture.deeper(50, part = "design")
+        fixture.deeper(51, part = "Server")
+
+        val response = list(VIEWER)
+
+        // 디자인·서버의 순환에 끼지 않고 미배정 자리에 온다.
+        assertThat(response.deepers.map { it.memberId }).containsExactlyElementsOf(ROTATION + listOf(50L, 51L))
+        assertThat(response.deepers.takeLast(2).map { it.part }).containsOnlyNulls()
+        assertThat(response.totalElements).isEqualTo(12)
+        // 파트 필터에도 잡히지 않는다. 목록의 part 가 null 인 회원이 파트 필터 결과에 나오지 않는다.
+        assertThat(ids(VIEWER, part = MemberPart.DESIGN)).containsExactly(8L, 20L, 31L)
+        assertThat(list(VIEWER, part = MemberPart.DESIGN).totalElements).isEqualTo(3)
+        assertThat(ids(VIEWER, part = MemberPart.SERVER)).containsExactly(2L, 9L, 17L, 25L)
+        // 같은 회원의 명함도 part 를 null 로 준다.
+        listOf(50L, 51L).forEach { memberId ->
+            assertThat(businessCards.getBusinessCard(MemberId(memberId)).part).describedAs("memberId=$memberId").isNull()
+            assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(memberId)).businessCard.part).isNull()
+        }
     }
 
     @Test
@@ -451,6 +493,7 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         val smallRepository = selectStatements { deepers.findOpenDeepers(cohortId, MemberId(VIEWER), null, 0, 100) }
         val smallService = selectStatements { list(VIEWER) }
         val smallPart = selectStatements { list(VIEWER, part = MemberPart.SERVER) }
+        val smallCard = selectStatements { service.getDeeperCard(MemberId(VIEWER), MemberId(8)) }
 
         // 60명을 더 넣어 한 페이지에 70명이 담기게 한다.
         (1000L until 1060L).forEach { fixture.deeper(it, part = MemberPart.entries[(it % 5).toInt()].name, teamId = CURRENT_TEAM_2) }
@@ -465,6 +508,8 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         // 서비스 전체(활성 기수 조회, 호출자 자격 확인 포함)도 행 수와 무관하다.
         assertThat(selectStatements { list(VIEWER) }).isEqualTo(smallService)
         assertThat(selectStatements { list(VIEWER, part = MemberPart.SERVER) }).isEqualTo(smallPart)
+        // 디퍼 상세도 회원 수와 무관하다.
+        assertThat(selectStatements { service.getDeeperCard(MemberId(VIEWER), MemberId(8)) }).isEqualTo(smallCard)
     }
 
     /** 디자인 3명, iOS 1명, Android 0명, 웹 2명, 서버 4명과 조회자(서버). 회원 ID 는 파트 순서와 무관하게 섞어 둔다. */

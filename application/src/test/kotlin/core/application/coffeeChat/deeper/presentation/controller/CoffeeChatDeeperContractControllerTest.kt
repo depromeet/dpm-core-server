@@ -325,6 +325,8 @@ class CoffeeChatDeeperContractControllerTest {
             listOf("400", "401", "403", "404").forEach { status ->
                 assertThat(ref(operation, status)).describedAs(status).isEqualTo("#/components/schemas/CustomResponseVoid")
             }
+            // 토큰이 없을 때와 토큰이 유효하지 않을 때의 코드가 다르다. 디퍼 명함 조회 문서와 같은 표기다.
+            assertThat(operation["responses"]["401"]["description"].asText()).contains("GLOBAL-401-01", "JWT-401-1")
         }
         assertThat(ref(list, "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatDeeperListResponse")
         assertThat(ref(card, "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatDeeperCardResponse")
@@ -345,7 +347,7 @@ class CoffeeChatDeeperContractControllerTest {
         }
         assertThat(listParameters.getValue("size")["description"].asText()).contains("1 ~ 100")
         assertThat(card["parameters"].map { it["name"].asText() to it["in"].asText() }).containsExactly("memberId" to "path")
-        assertThat(list["description"].asText()).contains("디자인 → iOS → Android → 웹 → 서버", "두 번 보이거나", "미배정")
+        assertThat(list["description"].asText()).contains("디자인 → iOS → Android → 웹 → 서버", "두 번 보이거나", "순환이 모두 끝난 뒤")
         assertThat(card["description"].asText()).contains("24:00", "BUSINESS_CARD-404-01", "reapplyAvailableAt")
 
         val schemas = document["components"]["schemas"]

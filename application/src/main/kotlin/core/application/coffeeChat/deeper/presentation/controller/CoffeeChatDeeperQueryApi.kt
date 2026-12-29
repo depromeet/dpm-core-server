@@ -23,7 +23,7 @@ interface CoffeeChatDeeperQueryApi {
                 "커피챗을 닫으면 목록에서 빠지고 다시 열면 들어온다. 이전 기수에서 열어 둔 설정은 반영되지 않는다. " +
                 "QA(@dpm.test) 계정은 목록에 나오지 않는다. " +
                 "part 를 생략하면 전체를 디자인 → iOS → Android → 웹 → 서버 순으로 한 명씩 번갈아 반환하고, " +
-                "인원이 소진된 파트는 건너뛴다. 파트가 없는(미배정) 회원은 다섯 파트 뒤에 이어서 돌아간다. " +
+                "인원이 소진된 파트는 건너뛴다. 파트가 없는(미배정) 회원은 다섯 파트의 순환이 모두 끝난 뒤에 회원 ID 순으로 이어진다. " +
                 "part 를 주면 그 파트만 반환한다. 파트 안에서는 회원 ID 오름차순이다. " +
                 "totalElements 는 같은 조건(전체 또는 고른 파트)의 전체 인원 수이고, 대상이 없으면 0 과 빈 리스트다. " +
                 "페이지를 넘겨도 순서가 이어지지만, 넘기는 사이에 누군가 커피챗을 열거나 닫으면 " +
@@ -40,7 +40,9 @@ interface CoffeeChatDeeperQueryApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
+                description =
+                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -94,7 +96,9 @@ interface CoffeeChatDeeperQueryApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "GLOBAL-401-01 로그인하지 않음(토큰 없음) / 토큰이 유효하지 않음",
+                description =
+                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
