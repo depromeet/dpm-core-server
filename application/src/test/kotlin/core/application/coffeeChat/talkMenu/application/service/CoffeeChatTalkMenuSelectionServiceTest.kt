@@ -251,7 +251,7 @@ class CoffeeChatTalkMenuSelectionServiceTest {
     // ---------- 잠금과 재확인 ----------
 
     @Test
-    fun `두 당사자의 회원 행을 ID 오름차순으로 잠근 뒤 신청을 다시 읽고 나서 기록을 바꾼다`() {
+    fun `두 당사자의 회원 행을 ID 오름차순으로 잠근 뒤 신청을 다시 읽고 메뉴 행을 잠그고 나서 기록을 바꾼다`() {
         val before = fixture.events.size
 
         service.changeSelection(receiver, requestId, menus[0].id, selected = true)
@@ -262,6 +262,7 @@ class CoffeeChatTalkMenuSelectionServiceTest {
                 "lock:$REQUESTER",
                 "lock:$RECEIVER",
                 "findById:$requestId",
+                "lockMenu:${menus[0].id}",
                 "select:$requestId:$receiver:${menus[0].id}",
             )
     }
@@ -274,7 +275,8 @@ class CoffeeChatTalkMenuSelectionServiceTest {
         service.changeSelection(MemberId(8), reversed, menus[0].id, selected = false)
 
         assertThat(fixture.events.drop(before).filter { it.startsWith("lock:") }).containsExactly("lock:5", "lock:8")
-        assertThat(fixture.events.last()).isEqualTo("deselect:$reversed:${MemberId(8)}:${menus[0].id}")
+        assertThat(fixture.events.takeLast(2))
+            .containsExactly("lockMenu:${menus[0].id}", "deselect:$reversed:${MemberId(8)}:${menus[0].id}")
     }
 
     @Test

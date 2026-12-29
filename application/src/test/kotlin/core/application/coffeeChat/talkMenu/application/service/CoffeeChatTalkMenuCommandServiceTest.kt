@@ -108,9 +108,9 @@ class CoffeeChatTalkMenuCommandServiceTest {
         assertThat(second.menus[4].menuId).isNotIn(first.menus.map { it.menuId })
         assertThat(second.menus.filterIndexed { index, _ -> index != 4 })
             .containsExactlyElementsOf(first.menus.filterIndexed { index, _ -> index != 4 })
-        val retired = fixture.menus.findById(CoffeeChatTalkMenuId(replaced.menuId))
-        assertThat(retired?.content).isEqualTo(replaced.content)
-        assertThat(retired?.displayOrder).isNull()
+        val retired = fixture.menus.row(CoffeeChatTalkMenuId(replaced.menuId)).menu
+        assertThat(retired.content).isEqualTo(replaced.content)
+        assertThat(retired.displayOrder).isNull()
         assertThat(fixture.menus.all()).hasSize(10)
         assertThat(fixture.menus.row(CoffeeChatTalkMenuId(replaced.menuId)).updatedAt)
             .isEqualTo(fixture.clock.instant())

@@ -33,8 +33,8 @@ import java.time.Instant
 
 /**
  * 인메모리 토크 메뉴 저장소. 운영 테이블과 같이 행을 지우지 않고, 한 기수의 같은 자리에 메뉴가 두 개 올라가면
- * 유니크 제약 위반으로 실패한다. [events] 에 쓰기 호출을 남겨 교체가 "모두 내린 뒤 올린다"는 순서를 지키는지,
- * 바뀐 것이 없는 요청이 아무것도 쓰지 않는지 볼 수 있게 한다.
+ * 유니크 제약 위반으로 실패한다. [events] 에 쓰기 호출과 잠금 조회를 남겨 교체가 "모두 내린 뒤 올린다"는 순서를 지키는지,
+ * 바뀐 것이 없는 요청이 아무것도 쓰지 않는지, 선택·해제가 메뉴 행을 잠근 뒤에만 기록을 바꾸는지 볼 수 있게 한다.
  */
 class FakeCoffeeChatTalkMenuPersistencePort(
     private val events: MutableList<String> = mutableListOf(),
@@ -57,7 +57,10 @@ class FakeCoffeeChatTalkMenuPersistencePort(
         rows.values.map { it.menu }.filter { it.cohortId == cohortId }.sortedBy { it.id.value }
 
     @Synchronized
-    override fun findById(id: CoffeeChatTalkMenuId): CoffeeChatTalkMenu? = rows[id.value]?.menu
+    override fun lockById(id: CoffeeChatTalkMenuId): CoffeeChatTalkMenu? {
+        events += "lockMenu:$id"
+        return rows[id.value]?.menu
+    }
 
     @Synchronized
     override fun retireAll(

@@ -33,9 +33,10 @@ import java.time.temporal.ChronoUnit
  * 2. 두 당사자의 회원 행(members)을 member_id 오름차순으로 잠근다(FOR UPDATE). 신청 생성·응답과 같은 순서다.
  *    잠근 행으로 요청한 회원이 아직 회원인지 본다. 탈퇴했거나 지워졌으면 MEMBER-404-04 로 끝낸다.
  * 3. 잠근 뒤에 신청을 다시 읽어 일정이 확정된 신청인지 본다. 확정이 아니면 COFFEE_CHAT_TALK_MENU-409-01 이다.
- * 4. 메뉴가 그 신청이 만들어진 기수의 지금 세트에 있는지 본다. 없는 메뉴, 다른 기수의 메뉴, 세트에서 내려간 메뉴는
- *    모두 COFFEE_CHAT_TALK_MENU-404-01 이다.
+ * 4. 메뉴 행을 공유 잠금(FOR SHARE)으로 읽어 그 신청이 만들어진 기수의 지금 세트에 있는지 본다. 없는 메뉴,
+ *    다른 기수의 메뉴, 세트에서 내려간 메뉴는 모두 COFFEE_CHAT_TALK_MENU-404-01 이고 아무것도 바꾸지 않는다.
  * 5. 고르면 선택 기록을 남기고(이미 있으면 그대로), 풀면 지운다(없으면 그대로). 바뀐 뒤의 메뉴판을 돌려준다.
+ *    메뉴 행 잠금이 트랜잭션 끝까지 유지되므로, 돌려주는 메뉴판에는 방금 바꾼 메뉴가 요청한 상태로 들어 있다.
  *
  * 약속 시각이 지났는지, 오늘이 약속 날인지는 보지 않는다. 확정된 신청이면 언제든 고르고 풀 수 있다.
  *
@@ -47,7 +48,15 @@ import java.time.temporal.ChronoUnit
  * - 회원 영구 삭제는 회원 행을 먼저 잠그고 그 회원의 신청과 거기에 딸린 선택 기록을 지운다. 선택이 먼저면 삭제가
  *   기다렸다가 그 기록까지 지우고, 삭제가 먼저면 요청한 회원이 지워진 경우 2번에서 MEMBER-404-04, 상대가 지워진 경우
  *   3번에서 신청이 보이지 않아 404 다. 그래서 지워진 신청을 가리키는 선택 기록이 남지 않는다.
- * - 운영진의 세트 교체와는 잠금을 나누지 않는다. 4번을 지난 직후 그 메뉴가 세트에서 내려가면 기록은 남고 세지 않는다.
+ * - 운영진의 세트 교체와는 대상 메뉴 행에서 순서가 정해진다. 교체는 내리거나 자리를 바꾸는 메뉴 행을 배타 잠금으로
+ *   바꾸므로 4번의 공유 잠금과 서로 기다린다. 교체가 먼저 커밋되면 4번이 내려간 메뉴를 읽어 404-01 로 끝나고,
+ *   선택·해제가 먼저면 교체가 이 트랜잭션의 커밋을 기다린다. 뒤의 경우 그 기록은 내려간 메뉴를 가리킨 채 남고
+ *   세지 않으며, 같은 문구가 다시 올라오면 함께 돌아온다([CoffeeChatTalkMenuCommandService]).
+ * - 잠금 순서는 회원 행(배타) → 메뉴 행 하나(공유) → 선택 기록이다. 선택 기록을 넣을 때 외래키 검사가 잡는 메뉴 행의
+ *   공유 잠금은 4번에서 이미 가진 잠금이라 기다리지 않는다. 교체는 기수 → 메뉴 행(배타)만 잡고 회원 행과 선택 기록을
+ *   건드리지 않으며, 회원 영구 삭제는 메뉴 행을 잠그지 않는다. 이 트랜잭션은 메뉴 행을 하나만, 공유로만 잡고 그 뒤에는
+ *   다른 메뉴 행이나 기수를 기다리지 않으므로 교체와 서로를 기다리는 순환이 없다. 같은 메뉴를 고르는 여러 요청은
+ *   공유 잠금을 함께 잡는다.
  * - 교착이나 잠금 대기 시간 초과가 나면 다시 시도하지 않고 그대로 실패한다.
  */
 @Service
@@ -69,7 +78,8 @@ class CoffeeChatTalkMenuSelectionService(
         if (request.status != CoffeeChatRequestStatus.CONFIRMED) {
             throw CoffeeChatTalkMenuException(CoffeeChatTalkMenuExceptionCode.REQUEST_NOT_CONFIRMED)
         }
-        coffeeChatTalkMenuPersistencePort.findById(menuId)?.takeIf { it.isSelectableIn(request.cohortId) }
+        // 잠금 없이 읽으면 이 판정과 저장 사이에 세트 교체가 메뉴를 내릴 수 있다. 판정은 반드시 잠금 조회의 반환값으로 한다.
+        coffeeChatTalkMenuPersistencePort.lockById(menuId)?.takeIf { it.isSelectableIn(request.cohortId) }
             ?: throw CoffeeChatTalkMenuException(CoffeeChatTalkMenuExceptionCode.MENU_NOT_FOUND)
 
         if (selected) {

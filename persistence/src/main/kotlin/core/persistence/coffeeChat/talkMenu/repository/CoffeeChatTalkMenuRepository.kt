@@ -20,6 +20,7 @@ import java.time.temporal.ChronoUnit
  *
  * 메뉴 행은 지우지 않는다. 세트에서 내리는 것은 display_order 를 NULL 로 바꾸는 것이다.
  * 쓰기는 세트 교체가 기수 잠금을 잡은 트랜잭션 안에서만 부른다. 서비스를 거치지 않고 불러도 트랜잭션 없이는 실행되지 않는다.
+ * 선택·해제가 쓰는 잠금 조회([lockById])도 트랜잭션 안에서만 실행된다.
  */
 @Repository
 class CoffeeChatTalkMenuRepository(
@@ -42,11 +43,17 @@ class CoffeeChatTalkMenuRepository(
             .orderBy(COFFEE_CHAT_TALK_MENUS.COFFEE_CHAT_TALK_MENU_ID.asc())
             .fetch(::toMenu)
 
-    override fun findById(id: CoffeeChatTalkMenuId): CoffeeChatTalkMenu? =
+    /**
+     * PK 한 행만 공유 잠금으로 읽는다. 선택·해제는 READ_COMMITTED 로 실행되므로 간격 잠금 없이 그 행만 잠기고,
+     * 없는 ID 는 아무것도 잠그지 않는다. 세트 교체의 UPDATE 가 잡는 배타 잠금과 서로 기다린다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockById(id: CoffeeChatTalkMenuId): CoffeeChatTalkMenu? =
         dsl
             .select(MENU_FIELDS)
             .from(COFFEE_CHAT_TALK_MENUS)
             .where(COFFEE_CHAT_TALK_MENUS.COFFEE_CHAT_TALK_MENU_ID.eq(id.value))
+            .forShare()
             .fetchOne(::toMenu)
 
     @Transactional(propagation = Propagation.MANDATORY)

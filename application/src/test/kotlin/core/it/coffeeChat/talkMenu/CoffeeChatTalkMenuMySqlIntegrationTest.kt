@@ -281,7 +281,7 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
     }
 
     @Test
-    fun `저장소의 쓰기는 트랜잭션 없이는 실행되지 않는다`() {
+    fun `저장소의 쓰기와 메뉴 잠금 조회는 트랜잭션 없이는 실행되지 않는다`() {
         val menus = fixture.menuSet()
         val requestId = fixture.appointment(1, 2)
 
@@ -292,6 +292,9 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
         assertThatThrownBy {
             selectionPort.deselect(CoffeeChatRequestId(requestId), requester, CoffeeChatTalkMenuId(menus[0]))
         }.isInstanceOf(IllegalTransactionStateException::class.java)
+        // 잠금 조회는 트랜잭션 밖에서 부르면 잠금이 바로 풀려 판정과 저장 사이를 지키지 못한다.
+        assertThatThrownBy { menuPort.lockById(CoffeeChatTalkMenuId(menus[0])) }
+            .isInstanceOf(IllegalTransactionStateException::class.java)
         assertThatThrownBy { menuPort.retireAll(CohortId(CURRENT_COHORT), NOW) }
             .isInstanceOf(IllegalTransactionStateException::class.java)
         assertThatThrownBy { menuPort.place(CoffeeChatTalkMenuId(menus[0]), 1, NOW) }
