@@ -1,5 +1,6 @@
 package core.application.support
 
+import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.notification.aggregate.NotificationToken
 import core.domain.notification.inbox.aggregate.InboxNotificationDraft
@@ -24,11 +25,13 @@ import core.domain.notification.push.vo.InboxPushSendResult
 import core.domain.notification.push.vo.InboxPushTicket
 import core.domain.notification.vo.NotificationTokenId
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.SimpleTransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
 
@@ -96,8 +99,14 @@ class FakeInboxPushDeliveryPersistencePort(
     /** 결과 기록 트랜잭션이 실패하는 상황을 흉내 낸다. 남은 횟수만큼 [holdsClaim] 이 예외를 던진다. */
     @Volatile var recordFailures = 0
 
+    /** [holdsClaim] 이 불릴 때마다 먼저 실행한다. 묶음 사이에 벌어지는 일을 끼워 넣을 때 쓴다. */
+    @Volatile var beforeHoldsClaim: (() -> Unit)? = null
+
     /** 이 작업은 선점할 때 예외를 던진다. */
     val brokenIds = mutableSetOf<InboxPushDeliveryId>()
+
+    /** 남은 횟수만큼 [closeReceiptCheck] 가 예외를 던진다. */
+    @Volatile var receiptCloseFailures = 0
 
     @Synchronized
     override fun createIfAbsent(
@@ -190,6 +199,7 @@ class FakeInboxPushDeliveryPersistencePort(
         id: InboxPushDeliveryId,
         claimToken: String,
     ): Boolean {
+        beforeHoldsClaim?.invoke()
         if (recordFailures > 0) {
             recordFailures--
             error("결과 기록 실패를 흉내 냅니다")
@@ -224,6 +234,18 @@ class FakeInboxPushDeliveryPersistencePort(
     }
 
     @Synchronized
+    override fun postpone(
+        id: InboxPushDeliveryId,
+        now: Instant,
+        delayAfter: (attemptCount: Int) -> Duration,
+    ): Boolean {
+        val row = deliveries[id.value] ?: return false
+        if (row.status !in OPEN_STATUSES || row.nextAttemptAt.isAfter(now)) return false
+        deliveries[id.value] = row.copy(nextAttemptAt = now.plus(delayAfter(row.attemptCount)))
+        return true
+    }
+
+    @Synchronized
     override fun findDevices(id: InboxPushDeliveryId): List<InboxPushDevice> =
         devices.values.filter { it.deliveryId == id }.map {
             InboxPushDevice(
@@ -238,10 +260,10 @@ class FakeInboxPushDeliveryPersistencePort(
     @Synchronized
     override fun markSending(
         id: InboxPushDeliveryId,
-        tokenHashes: Collection<String>,
+        tokenRegistrations: Map<String, Long>,
         now: Instant,
     ) {
-        tokenHashes.distinct().forEach { hash ->
+        tokenRegistrations.forEach { (hash, registrationId) ->
             val existing = devices.values.firstOrNull { it.deliveryId == id && it.tokenHash == hash }
             if (existing == null) {
                 val deviceId = deviceSequence.incrementAndGet()
@@ -250,12 +272,14 @@ class FakeInboxPushDeliveryPersistencePort(
                         id = deviceId,
                         deliveryId = id,
                         tokenHash = hash,
+                        tokenRegistrationId = registrationId,
                         status = InboxPushDeviceStatus.SENDING,
                         attemptCount = 1,
                     )
             } else {
                 devices[existing.id] =
                     existing.copy(
+                        tokenRegistrationId = registrationId,
                         status = InboxPushDeviceStatus.SENDING,
                         attemptCount = existing.attemptCount + 1,
                         errorCode = null,
@@ -285,9 +309,9 @@ class FakeInboxPushDeliveryPersistencePort(
     override fun markTicketed(
         id: InboxPushDeliveryId,
         tokenHash: String,
-        ticketId: String?,
+        ticketId: String,
         ticketedAt: Instant,
-        receiptCheckAfter: Instant?,
+        receiptCheckAfter: Instant,
     ): Boolean {
         val row =
             devices.values.firstOrNull {
@@ -323,6 +347,7 @@ class FakeInboxPushDeliveryPersistencePort(
                     deviceId = row.id,
                     recipientId = notifications.byId(notificationId)!!.recipientId,
                     tokenHash = row.tokenHash,
+                    tokenRegistrationId = row.tokenRegistrationId,
                     ticketId = row.ticketId!!,
                     ticketedAt = row.ticketedAt!!,
                 )
@@ -335,6 +360,10 @@ class FakeInboxPushDeliveryPersistencePort(
         errorCode: String?,
         now: Instant,
     ): Boolean {
+        if (receiptCloseFailures > 0) {
+            receiptCloseFailures--
+            error("영수증 결과 기록 실패를 흉내 냅니다")
+        }
         val row = devices[deviceId]?.takeIf { it.status == InboxPushDeviceStatus.TICKETED } ?: return false
         devices[deviceId] = row.copy(status = status, errorCode = errorCode, receiptCheckAfter = null)
         return true
@@ -372,6 +401,7 @@ class FakeInboxPushDeliveryPersistencePort(
         val id: Long,
         val deliveryId: InboxPushDeliveryId,
         val tokenHash: String,
+        val tokenRegistrationId: Long,
         val status: InboxPushDeviceStatus,
         val attemptCount: Int,
         val ticketId: String? = null,
@@ -391,13 +421,12 @@ class FakeNotificationTokenPort : NotificationPersistencePort {
     private val sequence = AtomicLong(0)
     private val rows = linkedMapOf<Long, NotificationToken>()
 
+    /** @return 새로 만든 등록 행의 ID */
     @Synchronized
     fun register(
         memberId: MemberId,
         token: String,
-    ) {
-        save(NotificationToken.create(memberId, token))
-    }
+    ): Long = save(NotificationToken.create(memberId, token)).id!!.value
 
     @Synchronized
     fun tokensOf(memberId: MemberId): List<String> = findByMemberId(memberId).map { it.token }
@@ -525,6 +554,9 @@ class FakeInboxPushSendGuard(
 ) : InboxPushSendGuard {
     val calls = mutableListOf<Pair<MemberId, InboxNotificationTarget>>()
 
+    /** null 이 아니면 재검사가 이 예외로 끝난다. 원본 조회가 실패하는 상황이다. */
+    @Volatile var failure: RuntimeException? = null
+
     @Synchronized
     override fun canSend(
         recipientId: MemberId,
@@ -532,16 +564,28 @@ class FakeInboxPushSendGuard(
         target: InboxNotificationTarget,
     ): Boolean {
         calls += recipientId to target
+        failure?.let { throw it }
         return sendable
     }
 }
 
 object InboxPushTestSupport {
+    /**
+     * 회원 포트 목. 발송 경로가 쓰는 탈퇴·삭제 확인만 답한다. [withdrawn] 에 든 회원은 탈퇴·삭제된 것으로 본다.
+     * 실제 조건(삭제 시각, 탈퇴 상태)은 MySQL 통합 테스트에서 검증한다.
+     */
+    fun members(withdrawn: Set<Long> = emptySet()): MemberPersistencePort =
+        mock(MemberPersistencePort::class.java).also { members ->
+            given(members.isLoginAvailable(anyLong())).willAnswer { it.getArgument<Long>(0) !in withdrawn }
+        }
+
     /** 스프링 없이 쓰는 트랜잭션 템플릿. 콜백을 그대로 실행한다. */
-    fun transactionTemplate(): TransactionTemplate =
-        TransactionTemplate(
-            mock(PlatformTransactionManager::class.java).also { manager ->
-                given(manager.getTransaction(any())).willReturn(SimpleTransactionStatus())
-            },
-        )
+    fun transactionTemplate(manager: PlatformTransactionManager = transactionManager()): TransactionTemplate =
+        TransactionTemplate(manager)
+
+    /** 트랜잭션을 몇 번 열었는지 세고 싶을 때 따로 만들어 [transactionTemplate] 에 넘긴다. */
+    fun transactionManager(): PlatformTransactionManager =
+        mock(PlatformTransactionManager::class.java).also { manager ->
+            given(manager.getTransaction(any())).willReturn(SimpleTransactionStatus())
+        }
 }

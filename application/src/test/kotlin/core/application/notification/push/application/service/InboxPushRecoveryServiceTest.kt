@@ -30,6 +30,7 @@ class InboxPushRecoveryServiceTest {
         InboxPushDeliveryProcessor(
             inboxPushDeliveryPersistencePort = deliveries,
             notificationPersistencePort = tokens,
+            memberPersistencePort = InboxPushTestSupport.members(),
             inboxPushProviderPort = provider,
             guards = emptyList(),
             transactionTemplate = InboxPushTestSupport.transactionTemplate(),
@@ -124,6 +125,30 @@ class InboxPushRecoveryServiceTest {
         assertThat(attempted).isEqualTo(2)
         assertThat(provider.sentTokens).containsExactly("token-2")
         assertThat(deliveries.delivery(broken).status).isEqualTo(InboxPushDeliveryStatus.PENDING)
+        assertThat(deliveries.delivery(healthy).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+    }
+
+    @Test
+    fun `준비 단계에서 계속 실패하는 작업이 한 주기 분량만큼 앞에 쌓여 있어도 뒤의 작업을 다음 주기에 처리한다`() {
+        val broken = (1L..InboxPushPolicy.RECOVERY_BATCH_SIZE).map { delivery(member = it) }
+        val healthy = delivery(member = 1_000)
+        deliveries.brokenIds += broken
+
+        // 첫 주기는 앞의 작업만으로 한 주기 분량을 다 쓴다.
+        assertThat(recovery.processDue()).isEqualTo(InboxPushPolicy.RECOVERY_BATCH_SIZE)
+        assertThat(provider.sendRequests).isEmpty()
+        // 실패한 작업은 상태와 시도 횟수는 그대로 두고 다음 시도 시각만 미룬다.
+        assertThat(broken.map { deliveries.delivery(it) }).allSatisfy { row ->
+            assertThat(row.status).isEqualTo(InboxPushDeliveryStatus.PENDING)
+            assertThat(row.attemptCount).isZero()
+            assertThat(row.nextAttemptAt).isEqualTo(now.plus(Duration.ofMinutes(1)))
+        }
+
+        // 다음 주기에는 실패한 작업들이 다시 대상이 되더라도 미뤄진 만큼 뒤로 가서, 기다리던 작업이 먼저 잡힌다.
+        clock.now = now.plus(Duration.ofMinutes(1))
+        recovery.processDue()
+
+        assertThat(provider.sentTokens).containsExactly("token-1000")
         assertThat(deliveries.delivery(healthy).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
     }
 

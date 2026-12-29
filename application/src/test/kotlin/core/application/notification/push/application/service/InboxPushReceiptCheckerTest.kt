@@ -16,6 +16,9 @@ import core.domain.notification.push.vo.InboxPushReceiptResult
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import java.time.Duration
 import java.time.Instant
 
@@ -32,17 +35,19 @@ class InboxPushReceiptCheckerTest {
         InboxPushDeliveryProcessor(
             inboxPushDeliveryPersistencePort = deliveries,
             notificationPersistencePort = tokens,
+            memberPersistencePort = InboxPushTestSupport.members(),
             inboxPushProviderPort = provider,
             guards = emptyList(),
             transactionTemplate = InboxPushTestSupport.transactionTemplate(),
             clock = clock,
         )
+    private val checkerTransactions = InboxPushTestSupport.transactionManager()
     private val checker =
         InboxPushReceiptChecker(
             inboxPushDeliveryPersistencePort = deliveries,
             notificationPersistencePort = tokens,
             inboxPushProviderPort = provider,
-            transactionTemplate = InboxPushTestSupport.transactionTemplate(),
+            transactionTemplate = InboxPushTestSupport.transactionTemplate(checkerTransactions),
             clock = clock,
         )
 
@@ -163,6 +168,41 @@ class InboxPushReceiptCheckerTest {
 
         assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.TOKEN_INVALID)
         assertThat(tokens.tokensOf(member)).containsExactly("token-b")
+    }
+
+    @Test
+    fun `접수 뒤 같은 토큰을 지웠다가 다시 등록했으면 영수증이 무효여도 새 등록은 지우지 않는다`() {
+        val sentWith = device("token-a").tokenRegistrationId
+        tokens.deleteByMemberIdAndToken(member, "token-a")
+        val registeredAgain = tokens.register(member, "token-a")
+        clock.now = firstCheckAt
+        provider.receipts["ticket-token-a"] = InboxPushReceipt.DeviceNotRegistered
+
+        checker.checkDue()
+
+        assertThat(registeredAgain).isNotEqualTo(sentWith)
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.TOKEN_INVALID)
+        assertThat(tokens.tokensOf(member)).containsExactlyInAnyOrder("token-a", "token-b")
+    }
+
+    @Test
+    fun `영수증 결과는 기기별 행마다 따로 커밋해 한 행의 기록이 실패해도 나머지는 남긴다`() {
+        clock.now = firstCheckAt
+        provider.receipts["ticket-token-a"] = InboxPushReceipt.Accepted
+        provider.receipts["ticket-token-b"] = InboxPushReceipt.Accepted
+        deliveries.receiptCloseFailures = 1
+
+        assertThat(checker.checkDue()).isEqualTo(2)
+
+        // 확인할 행을 잡는 트랜잭션 하나와 기기별 행마다 하나씩.
+        verify(checkerTransactions, times(3)).getTransaction(any())
+        assertThat(deliveries.devices().map { it.status })
+            .containsExactlyInAnyOrder(InboxPushDeviceStatus.TICKETED, InboxPushDeviceStatus.PROVIDER_ACCEPTED)
+
+        // 기록하지 못한 행은 미뤄 둔 다음 확인 시각에 다시 확인한다.
+        clock.now = firstCheckAt.plus(InboxPushPolicy.RECEIPT_RETRY_INTERVAL)
+        assertThat(checker.checkDue()).isEqualTo(1)
+        assertThat(deliveries.devices().map { it.status }).containsOnly(InboxPushDeviceStatus.PROVIDER_ACCEPTED)
     }
 
     private fun device(token: String) = deliveries.device(InboxPushDeviceToken.hash(token))
