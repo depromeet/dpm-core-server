@@ -1,0 +1,538 @@
+package core.application.coffeeChat.request.application.service
+
+import core.application.support.CoffeeChatRequestTestFixture
+import core.application.support.CoffeeChatRequestTestFixture.Companion.FIRST_PROPOSED_AT
+import core.application.support.CoffeeChatRequestTestFixture.Companion.NOW
+import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
+import core.domain.coffeeChat.request.enums.CoffeeChatReminderKind
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatReminderCandidate
+import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.member.enums.MemberStatus
+import core.domain.notification.inbox.enums.InboxNotificationCategory
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
+/**
+ * 주기 작업: 만료 전환, 24시간 무응답 안내, 48시간 자동 응답 리마인드, 약속 전날·당일 리마인드.
+ * 시각 경계, 한 번만 처리되는지, 뒤늦은 실행에서 무엇을 보내고 무엇을 보내지 않는지를 본다.
+ * 실제 잠금·트랜잭션·동시 실행은 MySQL 통합 테스트에서 본다.
+ */
+class CoffeeChatRequestScheduleServiceTest {
+    private val fixture = CoffeeChatRequestTestFixture()
+    private val service = fixture.scheduleService
+    private val requester = fixture.deeper(1)
+    private val receiver = fixture.deeper(2)
+
+    @Test
+    fun `응답 기한이 된 순간부터 만료로 바꾸고 신청한 회원에게 푸시와 함께 알린다`() {
+        val request = pending()
+
+        fixture.clock.now = DUE_AT.minus(MICRO)
+        assertThat(service.expireOverdue()).isZero()
+        assertThat(stored(request).status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+
+        fixture.clock.now = DUE_AT.plusSeconds(120)
+        assertThat(service.expireOverdue()).isEqualTo(1)
+
+        val expired = stored(request)
+        assertThat(expired.status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+        // 만료된 시점은 작업이 실행된 시각이 아니라 응답 기한이다.
+        assertThat(expired.statusChangedAt).isEqualTo(DUE_AT)
+        val notification = fixture.inbox.all().single()
+        assertThat(notification.recipientId).isEqualTo(requester)
+        assertThat(notification.type).isEqualTo("REQUEST_EXPIRED")
+        assertThat(notification.category).isEqualTo(InboxNotificationCategory.SENT)
+        assertThat(notification.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "2"))
+        assertThat(notification.occurredAt).isEqualTo(DUE_AT.plusSeconds(120))
+        assertThat(notification.pushRequested).isTrue()
+        val push = fixture.pushCalls.single()
+        assertThat(push.recipientId).isEqualTo(requester)
+        assertThat(push.draft.dedupKey).isEqualTo("coffee-chat:request:1:expired")
+        assertThat(push.options.sendAt).isNull()
+        assertThat(push.options.validUntil).isEqualTo(DUE_AT.plus(Duration.ofHours(24)))
+        // 만료는 처리 기록을 따로 남기지 않는다. 바뀐 상태가 곧 기록이다.
+        assertThat(fixture.reminders.all()).isEmpty()
+        assertThat(fixture.events).containsExactly("lock:1", "lock:2", "findById:1", "expire:1")
+    }
+
+    @Test
+    fun `정확히 응답 기한인 시각에도 만료로 바꾼다`() {
+        val request = pending()
+        fixture.clock.now = DUE_AT
+
+        assertThat(service.expireOverdue()).isEqualTo(1)
+
+        assertThat(stored(request).status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+    }
+
+    @Test
+    fun `만료 작업을 다시 실행해도 한 번만 바꾸고 알림도 한 건이다`() {
+        pending()
+        fixture.clock.now = DUE_AT
+        service.expireOverdue()
+
+        fixture.clock.now = DUE_AT.plusSeconds(600)
+        assertThat(service.expireOverdue()).isZero()
+
+        assertThat(fixture.notificationCalls).hasSize(1)
+        assertThat(fixture.pushCalls).hasSize(1)
+    }
+
+    @Test
+    fun `만료로 바꾼 뒤에도 재신청 가능 시각은 응답 기한에서 7일 뒤 그대로다`() {
+        val request = pending()
+        fixture.clock.now = DUE_AT.plusSeconds(3600)
+        val before = fixture.queryService.getDetail(requester, request.requireId())
+
+        service.expireOverdue()
+
+        val after = fixture.queryService.getDetail(requester, request.requireId())
+        assertThat(before.status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+        assertThat(after.status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+        assertThat(before.reapplyAvailableAt).isEqualTo(DUE_AT.plus(Duration.ofDays(7)))
+        assertThat(after.reapplyAvailableAt).isEqualTo(before.reapplyAvailableAt)
+    }
+
+    @Test
+    fun `잠금을 기다리는 동안 수락 거절 철회가 끝났으면 만료로 덮지 않는다`() {
+        listOf(CoffeeChatRequestStatus.CONFIRMED, CoffeeChatRequestStatus.REJECTED, CoffeeChatRequestStatus.WITHDRAWN).forEach { status ->
+            val request = fixture.existingRequest(1, 2, requestedAt = NOW)
+            fixture.clock.now = DUE_AT
+            whenLocked { fixture.requests.changeStatus(request.requireId(), status, DUE_AT.minusSeconds(1)) }
+
+            assertThat(service.expireOverdue()).describedAs("$status").isZero()
+
+            assertThat(stored(request).status).isEqualTo(status)
+            assertThat(stored(request).statusChangedAt).isEqualTo(DUE_AT.minusSeconds(1))
+        }
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.events).noneMatch { it.startsWith("expire:") }
+    }
+
+    @Test
+    fun `조건부 갱신이 바꾸지 못했으면 만료 알림을 남기지 않는다`() {
+        val request = pending()
+        fixture.clock.now = DUE_AT
+        val candidate = CoffeeChatReminderCandidate(request.requireId(), requester, receiver)
+        // 신청을 다시 읽은 뒤 갱신 직전에 상태가 바뀐 상황: 처리기는 대기로 읽었지만 갱신은 0건이다.
+        fixture.reminders.beforeExpire = {
+            fixture.requests.changeStatus(request.requireId(), CoffeeChatRequestStatus.WITHDRAWN, DUE_AT.minusSeconds(1))
+        }
+
+        assertThat(fixture.scheduleProcessor.expire(candidate)).isFalse()
+
+        assertThat(fixture.events).contains("expire:1")
+        assertThat(stored(request).status).isEqualTo(CoffeeChatRequestStatus.WITHDRAWN)
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.pushCalls).isEmpty()
+    }
+
+    @Test
+    fun `후보로 읽은 뒤 신청이 지워졌으면 아무것도 하지 않는다`() {
+        val request = pending()
+        fixture.clock.now = DUE_AT
+        whenLocked { fixture.requests.delete(request.requireId()) }
+
+        assertThat(service.expireOverdue()).isZero()
+        assertThat(fixture.notificationCalls).isEmpty()
+    }
+
+    @Test
+    fun `당사자가 탈퇴했어도 만료로 바꾼다`() {
+        val request = pending()
+        fixture.memberRow(1, status = MemberStatus.WITHDRAWN, deletedAt = NOW)
+        fixture.memberRow(2, status = MemberStatus.WITHDRAWN, deletedAt = NOW)
+        fixture.clock.now = DUE_AT
+
+        assertThat(service.expireOverdue()).isEqualTo(1)
+
+        assertThat(stored(request).status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+    }
+
+    @Test
+    fun `후보를 묶음 크기대로 나눠 끝까지 읽고 실패한 신청은 건너뛴다`() {
+        repeat(250) { index -> fixture.existingRequest(1, if (index == 120) 3 else 2, requestedAt = NOW) }
+        fixture.memberRow(3)
+        fixture.clock.now = DUE_AT
+        // 회원 3 이 낀 신청(121번째)은 잠금에서 실패한다.
+        fixture.members.onLock = { lockedId -> if (lockedId == 3L) error("잠금 대기 시간 초과를 흉내 냅니다") }
+
+        assertThat(service.expireOverdue()).isEqualTo(249)
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(100, 100, 50)
+        assertThat(fixture.requests.all().count { it.status == CoffeeChatRequestStatus.EXPIRED }).isEqualTo(249)
+        assertThat(fixture.requests.get(CoffeeChatRequestId(121)).status)
+            .isEqualTo(CoffeeChatRequestStatus.PENDING)
+
+        // 실패한 신청은 다음 실행에서 다시 대상이 된다.
+        fixture.members.onLock = {}
+        assertThat(service.expireOverdue()).isEqualTo(1)
+    }
+
+    @Test
+    fun `한 번 실행이 시간 상한을 넘기면 남은 묶음은 다음 실행으로 넘긴다`() {
+        repeat(150) { fixture.existingRequest(1, 2, requestedAt = NOW) }
+        fixture.clock.now = DUE_AT
+        var locks = 0
+        fixture.members.onLock = {
+            if (++locks == 1) fixture.clock.now = DUE_AT.plus(CoffeeChatRequestScheduleService.TIME_BUDGET)
+        }
+
+        assertThat(service.expireOverdue()).isEqualTo(100)
+        assertThat(fixture.reminders.candidatePages).containsExactly(100)
+
+        assertThat(service.expireOverdue()).isEqualTo(50)
+    }
+
+    @Test
+    fun `신청 후 정확히 24시간이 되면 신청한 회원에게 알림함으로만 한 번 안내한다`() {
+        val request = pending()
+
+        fixture.clock.now = hours(24).minus(MICRO)
+        assertThat(service.noticeNoResponse()).isZero()
+
+        fixture.clock.now = hours(24)
+        assertThat(service.noticeNoResponse()).isEqualTo(1)
+        assertThat(service.noticeNoResponse()).isZero()
+        fixture.clock.now = hours(30)
+        assertThat(service.noticeNoResponse()).isZero()
+
+        val notification = fixture.inbox.all().single()
+        assertThat(notification.recipientId).isEqualTo(requester)
+        assertThat(notification.type).isEqualTo("REQUEST_NO_RESPONSE")
+        assertThat(notification.category).isEqualTo(InboxNotificationCategory.SENT)
+        assertThat(notification.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "2"))
+        assertThat(notification.pushRequested).isFalse()
+        assertThat(fixture.pushCalls).isEmpty()
+        assertThat(fixture.notificationCalls.single().second.dedupKey).isEqualTo("coffee-chat:request:1:round:1:no-response")
+        val record = fixture.reminders.all().single()
+        assertThat(record.kind).isEqualTo(CoffeeChatReminderKind.NO_RESPONSE_NOTICE)
+        assertThat(record.processedAt).isEqualTo(hours(24))
+        assertThat(stored(request).status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+    }
+
+    @Test
+    fun `신청 후 정확히 48시간이 되면 응답할 회원에게 푸시와 함께 한 번 리마인드한다`() {
+        pending()
+
+        fixture.clock.now = hours(48).minus(MICRO)
+        assertThat(service.remindResponse()).isZero()
+
+        fixture.clock.now = hours(48)
+        assertThat(service.remindResponse()).isEqualTo(1)
+        assertThat(service.remindResponse()).isZero()
+        fixture.clock.now = hours(100)
+        assertThat(service.remindResponse()).isZero()
+
+        val notification = fixture.inbox.all().single()
+        assertThat(notification.recipientId).isEqualTo(receiver)
+        assertThat(notification.type).isEqualTo("REQUEST_RESPONSE_REMINDER")
+        assertThat(notification.category).isEqualTo(InboxNotificationCategory.REMINDER)
+        assertThat(notification.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "1"))
+        assertThat(notification.pushRequested).isTrue()
+        val push = fixture.pushCalls.single()
+        assertThat(push.recipientId).isEqualTo(receiver)
+        assertThat(push.draft.dedupKey).isEqualTo("coffee-chat:request:1:round:1:response-reminder")
+        assertThat(push.options.sendAt).isNull()
+        assertThat(push.options.validUntil).isEqualTo(DUE_AT)
+        assertThat(fixture.reminders.all().single().kind).isEqualTo(CoffeeChatReminderKind.RESPONSE_REMINDER)
+    }
+
+    @Test
+    fun `받은 회원이 신청을 열어 봤어도 응답이 없으면 리마인드한다`() {
+        fixture.existingRequest(1, 2, requestedAt = NOW, firstViewedAt = hours(1))
+        fixture.clock.now = hours(48)
+
+        assertThat(service.remindResponse()).isEqualTo(1)
+    }
+
+    @Test
+    fun `직접 찌른 뒤 24시간 동안은 자동 리마인드를 보내지 않고 그 뒤에 한 번 보낸다`() {
+        val request = pending()
+        fixture.clock.now = hours(48)
+        fixture.nudgeService.nudge(requester, request.requireId())
+        fixture.pushCalls.clear()
+
+        assertThat(service.remindResponse()).isZero()
+        fixture.clock.now = hours(72).minus(MICRO)
+        assertThat(service.remindResponse()).isZero()
+        assertThat(fixture.pushCalls).isEmpty()
+        assertThat(fixture.reminders.all().map { it.kind }).containsExactly(CoffeeChatReminderKind.NUDGE)
+
+        fixture.clock.now = hours(72)
+        assertThat(service.remindResponse()).isEqualTo(1)
+        assertThat(service.remindResponse()).isZero()
+
+        assertThat(fixture.pushCalls.single().draft.type).isEqualTo("REQUEST_RESPONSE_REMINDER")
+        assertThat(fixture.inbox.all().map { it.type }).containsExactlyInAnyOrder("REQUEST_NUDGED", "REQUEST_RESPONSE_REMINDER")
+    }
+
+    @Test
+    fun `후보로 읽은 뒤 잠금을 기다리는 동안 찔렀으면 자동 리마인드를 보내지 않는다`() {
+        val request = pending()
+        fixture.clock.now = hours(48)
+        // 후보 조회 뒤, 처리기가 회원 행을 잠그기 전에 콕 찌르기가 먼저 끝난 상황이다.
+        whenLocked { fixture.reminders.put(request.requireId(), CoffeeChatReminderKind.NUDGE, hours(48)) }
+
+        assertThat(service.remindResponse()).isZero()
+
+        assertThat(fixture.pushCalls).isEmpty()
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.reminders.all().map { it.kind }).containsExactly(CoffeeChatReminderKind.NUDGE)
+    }
+
+    @Test
+    fun `자동 리마인드가 나간 뒤에도 직접 찌를 수 있고 푸시는 다시 나가지 않는다`() {
+        val request = pending()
+        fixture.clock.now = hours(48)
+        service.remindResponse()
+
+        fixture.nudgeService.nudge(requester, request.requireId())
+
+        assertThat(fixture.pushCalls).hasSize(1)
+        assertThat(fixture.inbox.all().map { it.type }).containsExactlyInAnyOrder("REQUEST_RESPONSE_REMINDER", "REQUEST_NUDGED")
+    }
+
+    @Test
+    fun `응답이 끝났거나 기한이 지난 신청에는 안내도 리마인드도 보내지 않는다`() {
+        listOf(
+            CoffeeChatRequestStatus.CONFIRMED,
+            CoffeeChatRequestStatus.REJECTED,
+            CoffeeChatRequestStatus.WITHDRAWN,
+            CoffeeChatRequestStatus.EXPIRED,
+        ).forEach { fixture.existingRequest(1, 2, status = it, requestedAt = NOW) }
+        val overdue = fixture.existingRequest(1, 2, requestedAt = NOW, responseDueAt = hours(60))
+        fixture.clock.now = hours(60)
+
+        assertThat(service.noticeNoResponse()).isZero()
+        assertThat(service.remindResponse()).isZero()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.reminders.all()).isEmpty()
+        assertThat(stored(overdue).status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+    }
+
+    @Test
+    fun `잠금을 기다리는 동안 응답이 끝났으면 안내와 리마인드를 남기지 않는다`() {
+        val request = pending()
+        fixture.clock.now = hours(48)
+        whenLocked { fixture.requests.changeStatus(request.requireId(), CoffeeChatRequestStatus.CONFIRMED, hours(48)) }
+        assertThat(service.remindResponse()).isZero()
+
+        val other = fixture.existingRequest(1, 2, requestedAt = NOW)
+        whenLocked { fixture.requests.changeStatus(other.requireId(), CoffeeChatRequestStatus.WITHDRAWN, hours(48)) }
+        assertThat(service.noticeNoResponse()).isZero()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.reminders.all()).isEmpty()
+    }
+
+    @Test
+    fun `서버가 멈췄다 켜지면 아직 응답이 없는 신청의 안내와 리마인드를 뒤늦게 한 번씩 보낸다`() {
+        pending()
+        fixture.clock.now = hours(100)
+
+        assertThat(service.noticeNoResponse()).isEqualTo(1)
+        assertThat(service.remindResponse()).isEqualTo(1)
+        assertThat(service.noticeNoResponse()).isZero()
+        assertThat(service.remindResponse()).isZero()
+
+        assertThat(fixture.inbox.all().map { it.recipientId to it.type })
+            .containsExactlyInAnyOrder(requester to "REQUEST_NO_RESPONSE", receiver to "REQUEST_RESPONSE_REMINDER")
+    }
+
+    @Test
+    fun `약속 전날 20시 KST 가 되면 두 당사자에게 푸시와 함께 한 번 리마인드한다`() {
+        confirmed()
+
+        fixture.clock.now = EVE_AT.minus(MICRO)
+        assertThat(service.remindMeeting()).isZero()
+
+        fixture.clock.now = EVE_AT
+        assertThat(service.remindMeeting()).isEqualTo(1)
+        assertThat(service.remindMeeting()).isZero()
+        fixture.clock.now = EVE_AT.plusSeconds(3600)
+        assertThat(service.remindMeeting()).isZero()
+
+        val notifications = fixture.inbox.all()
+        assertThat(notifications.map { it.recipientId }).containsExactlyInAnyOrder(requester, receiver)
+        notifications.forEach {
+            assertThat(it.type).isEqualTo("MEETING_EVE_REMINDER")
+            assertThat(it.category).isEqualTo(InboxNotificationCategory.REMINDER)
+            assertThat(it.pushRequested).isTrue()
+            assertThat(it.occurredAt).isEqualTo(EVE_AT)
+        }
+        assertThat(notifications.single { it.recipientId == requester }.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "2"))
+        assertThat(notifications.single { it.recipientId == receiver }.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "1"))
+        assertThat(fixture.pushCalls.map { it.recipientId }).containsExactly(requester, receiver)
+        fixture.pushCalls.forEach {
+            assertThat(it.draft.dedupKey).isEqualTo("coffee-chat:request:1:round:1:meeting-eve")
+            assertThat(it.options.sendAt).isNull()
+            // 약속 날짜(KST)가 시작되는 0시
+            assertThat(it.options.validUntil).isEqualTo(Instant.parse("2027-01-03T15:00:00Z"))
+        }
+        assertThat(fixture.reminders.all().single().kind).isEqualTo(CoffeeChatReminderKind.MEETING_EVE)
+    }
+
+    @Test
+    fun `약속 2시간 전이 되면 두 당사자에게 푸시와 함께 한 번 리마인드하고 약속이 시작되면 보내지 않는다`() {
+        confirmed()
+        fixture.clock.now = EVE_AT
+        service.remindMeeting()
+        fixture.pushCalls.clear()
+
+        fixture.clock.now = DAY_AT.minus(MICRO)
+        assertThat(service.remindMeeting()).isZero()
+
+        fixture.clock.now = DAY_AT
+        assertThat(service.remindMeeting()).isEqualTo(1)
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.pushCalls.map { it.recipientId }).containsExactly(requester, receiver)
+        fixture.pushCalls.forEach {
+            assertThat(it.draft.type).isEqualTo("MEETING_DAY_REMINDER")
+            assertThat(it.draft.dedupKey).isEqualTo("coffee-chat:request:1:round:1:meeting-day")
+            assertThat(it.options.validUntil).isEqualTo(START_AT)
+        }
+        assertThat(fixture.reminders.all().map { it.kind })
+            .containsExactly(CoffeeChatReminderKind.MEETING_EVE, CoffeeChatReminderKind.MEETING_DAY)
+    }
+
+    @Test
+    fun `서버가 멈춰 있다가 약속 당일에 켜지면 전날 리마인드는 버리고 당일 리마인드만 보낸다`() {
+        confirmed()
+
+        // 약속 날짜가 시작된 뒤, 2시간 전이 되기 전: 전날 리마인드는 의미가 없고 당일 리마인드는 아직이다.
+        fixture.clock.now = Instant.parse("2027-01-03T15:00:00Z")
+        assertThat(service.remindMeeting()).isZero()
+
+        fixture.clock.now = DAY_AT.plusSeconds(1800)
+        assertThat(service.remindMeeting()).isEqualTo(1)
+        assertThat(fixture.inbox.all().map { it.type }.distinct()).containsExactly("MEETING_DAY_REMINDER")
+
+        // 약속이 시작된 뒤에는 아무것도 보내지 않는다.
+        fixture.clock.now = START_AT
+        assertThat(service.remindMeeting()).isZero()
+    }
+
+    @Test
+    fun `약속이 이미 시작됐으면 놓친 리마인드를 보내지 않는다`() {
+        confirmed()
+        fixture.clock.now = START_AT
+
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.reminders.all()).isEmpty()
+    }
+
+    @Test
+    fun `확정한 시각에 이미 지난 리마인드는 보내지 않는다`() {
+        // 전날 20시 뒤에 확정: 전날 리마인드는 없고 당일 리마인드만 있다.
+        confirmed(confirmedAt = EVE_AT.plusSeconds(60))
+        fixture.clock.now = EVE_AT.plusSeconds(120)
+        assertThat(service.remindMeeting()).isZero()
+        fixture.clock.now = DAY_AT
+        assertThat(service.remindMeeting()).isEqualTo(1)
+        assertThat(fixture.inbox.all().map { it.type }.distinct()).containsExactly("MEETING_DAY_REMINDER")
+    }
+
+    @Test
+    fun `약속 2시간 전보다 늦게 확정했으면 만남 리마인드가 없다`() {
+        confirmed(confirmedAt = DAY_AT.plusSeconds(60))
+        fixture.clock.now = DAY_AT.plusSeconds(120)
+
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+    }
+
+    @Test
+    fun `보낼 리마인드가 없는 약속은 회원 행을 잠그지 않는다`() {
+        confirmed()
+        fixture.clock.now = EVE_AT.minusSeconds(3600)
+
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.events).noneMatch { it.startsWith("lock:") }
+    }
+
+    @Test
+    fun `잠금을 기다리는 동안 확정 상태가 아니게 됐으면 만남 리마인드를 남기지 않는다`() {
+        val request = confirmed()
+        fixture.clock.now = EVE_AT
+        whenLocked { fixture.requests.changeStatus(request.requireId(), CoffeeChatRequestStatus.WITHDRAWN, EVE_AT) }
+
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.notificationCalls).isEmpty()
+        assertThat(fixture.reminders.all()).isEmpty()
+    }
+
+    @Test
+    fun `확정되지 않은 신청과 먼 약속에는 만남 리마인드가 없다`() {
+        pending()
+        fixture.existingRequest(1, 2, status = CoffeeChatRequestStatus.REJECTED, requestedAt = NOW)
+        // 2027-01-11(월) 19:00 KST 약속. 2027-01-03 20:00 KST 는 이 약속의 전날이 아니다.
+        fixture.existingRequest(
+            1,
+            2,
+            status = CoffeeChatRequestStatus.CONFIRMED,
+            requestedAt = NOW,
+            confirmedStartAt = START_AT.plus(Duration.ofDays(7)),
+        )
+        fixture.clock.now = EVE_AT
+
+        assertThat(service.remindMeeting()).isZero()
+    }
+
+    @Test
+    fun `만남 리마인드가 아닌 종류로 부르면 예외다`() {
+        val request = confirmed()
+        val candidate = CoffeeChatReminderCandidate(request.requireId(), requester, receiver)
+
+        assertThatThrownBy { fixture.scheduleProcessor.remindMeeting(candidate, CoffeeChatReminderKind.NUDGE) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    private fun pending(): CoffeeChatRequest = fixture.existingRequest(requesterId = 1, receiverId = 2, requestedAt = NOW)
+
+    /** 2027-01-04(월) 19:00 KST 약속. 기본은 신청한 날([NOW]) 확정했다. */
+    private fun confirmed(confirmedAt: Instant = NOW): CoffeeChatRequest =
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.CONFIRMED,
+            requestedAt = NOW.minusSeconds(3600),
+            statusChangedAt = confirmedAt,
+        )
+
+    private fun stored(request: CoffeeChatRequest): CoffeeChatRequest = fixture.requests.get(request.requireId())
+
+    private fun hours(hours: Long): Instant = NOW.plus(Duration.ofHours(hours))
+
+    /** 두 회원 행을 모두 잠근 직후(신청을 다시 읽기 전)에 [change] 를 한 번 실행한다. */
+    private fun whenLocked(change: () -> Unit) {
+        var locked = 0
+        fixture.members.onLock = {
+            if (++locked == 2) change()
+        }
+    }
+
+    private companion object {
+        val DUE_AT: Instant = NOW.plus(CoffeeChatRequest.RESPONSE_PERIOD)
+        val MICRO: Duration = Duration.of(1, ChronoUnit.MICROS)
+        val START_AT: Instant = FIRST_PROPOSED_AT
+
+        /** 2027-01-03(일) 20:00 KST */
+        val EVE_AT: Instant = Instant.parse("2027-01-03T11:00:00Z")
+
+        /** 2027-01-04(월) 17:00 KST */
+        val DAY_AT: Instant = Instant.parse("2027-01-04T08:00:00Z")
+    }
+}
