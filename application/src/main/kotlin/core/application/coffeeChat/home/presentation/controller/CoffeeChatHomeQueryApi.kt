@@ -52,7 +52,7 @@ interface CoffeeChatHomeQueryApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "COHORT-404-1 기수가 하나도 없어 현재 기수를 정할 수 없음(커피챗 설정 조회와 같다)",
+                description = "COHORT-404-1 현재 기수를 정할 수 없음(커피챗 설정 조회와 같다)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

@@ -414,7 +414,7 @@ class CoffeeChatHomeMySqlIntegrationTest {
     }
 
     @Test
-    fun `상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 확정 약속은 남고 팀은 현재 기수 것만 준다`() {
+    fun `상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 확정 약속은 남고 팀은 현재 기수 활동 회원의 것만 준다`() {
         val withWithdrawn = confirmed(2, 1, NOW.plus(Duration.ofDays(1)))
         val withInactive = confirmed(1, 3, NOW.plus(Duration.ofDays(2)))
         val withPreviousTeam = confirmed(4, 1, NOW.plus(Duration.ofDays(3)))
@@ -430,9 +430,9 @@ class CoffeeChatHomeMySqlIntegrationTest {
         assertThat(home.upcomingAppointments.map { it.requestId }).containsExactly(withWithdrawn, withInactive, withPreviousTeam)
         assertThat(home.upcomingAppointments.map { it.counterpart })
             .containsExactly(
-                // 탈퇴는 회원 행과 팀 배정 행을 지우지 않는다.
-                CoffeeChatHomeCounterpartResponse(2, "디퍼2", MemberPart.DESIGN, 3),
-                CoffeeChatHomeCounterpartResponse(3, "디퍼3", MemberPart.WEB, 2),
+                // 팀 배정 행이 남아 있어도 현재 기수 활동 회원이 아니면 팀은 주지 않는다. 이름·파트는 남는다.
+                CoffeeChatHomeCounterpartResponse(2, "디퍼2", MemberPart.DESIGN, null),
+                CoffeeChatHomeCounterpartResponse(3, "디퍼3", MemberPart.WEB, null),
                 // 이전 기수의 팀은 주지 않는다.
                 CoffeeChatHomeCounterpartResponse(4, "디퍼4", MemberPart.SERVER, null),
             )

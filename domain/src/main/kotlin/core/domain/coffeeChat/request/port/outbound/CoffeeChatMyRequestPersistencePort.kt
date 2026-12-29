@@ -136,7 +136,8 @@ interface CoffeeChatMyRequestPersistencePort {
 
     /**
      * [findCounterparts] 와 같은 표시 정보에 [cohortId] 기수의 팀 번호를 더해 한 번의 조회로 읽는다.
-     * 회원의 상태와 기수 소속으로 거르지 않는 것도 같다. 그 기수에 배정된 팀이 없으면 팀 번호만 null 이다.
+     * 회원의 상태와 기수 소속으로 거르지 않는 것도 같다. 팀 번호는 상대가 그 기수의 활동 회원이고 배정된 팀이 있을 때만 주고,
+     * 그 밖에는 팀 번호만 null 이다.
      */
     fun findCounterpartsWithTeam(
         memberIds: Collection<MemberId>,

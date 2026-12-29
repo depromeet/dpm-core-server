@@ -15,6 +15,7 @@ import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
 import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
+import core.persistence.member.repository.currentCohortActiveMemberCondition
 import core.persistence.member.repository.currentCohortTeamNumberField
 import org.jooq.Condition
 import org.jooq.DSLContext
@@ -200,13 +201,22 @@ class CoffeeChatMyRequestRepository(
             .associateBy { it.memberId }
     }
 
-    /** 팀 번호는 디퍼 목록과 같은 식([currentCohortTeamNumberField])으로 회원마다 한 값을 읽는다. 조회는 한 번이다. */
+    /**
+     * 팀 번호는 디퍼 목록과 같은 식([currentCohortTeamNumberField])으로 회원마다 한 값을 읽는다. 조회는 한 번이다.
+     * 팀 번호는 명함과 같이 그 기수의 활동 회원([currentCohortActiveMemberCondition])일 때만 준다.
+     * 탈퇴했거나 활동이 끝난 상대는 팀 배정 행이 남아 있어도 null 이다. 이름·파트는 상태와 무관하게 준다.
+     */
     override fun findCounterpartsWithTeam(
         memberIds: Collection<MemberId>,
         cohortId: CohortId,
     ): Map<MemberId, CoffeeChatTeamCounterpart> {
         if (memberIds.isEmpty()) return emptyMap()
-        val teamNumber = currentCohortTeamNumberField(cohortId.value)
+        val teamNumber =
+            DSL
+                .`when`(
+                    currentCohortActiveMemberCondition(cohortId.value),
+                    currentCohortTeamNumberField(cohortId.value),
+                ).`as`("counterpart_team_number")
         return dsl
             .select(MEMBERS.MEMBER_ID, MEMBERS.NAME, MEMBERS.PART, teamNumber)
             .from(MEMBERS)
