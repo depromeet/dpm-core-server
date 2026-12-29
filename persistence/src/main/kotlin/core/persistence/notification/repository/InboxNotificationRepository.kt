@@ -15,6 +15,7 @@ import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.dsl.tables.records.InboxNotificationsRecord
 import org.jooq.dsl.tables.references.INBOX_NOTIFICATIONS
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.Instant
 import java.time.LocalDateTime
@@ -115,16 +116,29 @@ class InboxNotificationRepository(
     override fun findUnreadAreas(
         recipientId: MemberId,
         visibleFrom: Instant,
-    ): Set<InboxNotificationArea> =
-        dsl.selectDistinct(INBOX_NOTIFICATIONS.AREA)
-            .from(INBOX_NOTIFICATIONS)
-            .where(
-                INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
-                INBOX_NOTIFICATIONS.READ_AT.isNull,
-                INBOX_NOTIFICATIONS.OCCURRED_AT.ge(visibleFrom.toUtc()),
-            )
-            .fetch(INBOX_NOTIFICATIONS.AREA)
-            .mapTo(mutableSetOf()) { InboxNotificationArea.valueOf(requireNotNull(it)) }
+    ): Set<InboxNotificationArea> {
+        // 영역마다 EXISTS 로 묻는다. 영역을 동등 조건으로 줘야 (수신자, 영역, 발생 시각) 인덱스에서
+        // 보관 기간 안의 행만 범위로 읽고, 읽지 않은 행을 하나 찾으면 바로 멈춘다.
+        val areas = InboxNotificationArea.entries
+        val from = visibleFrom.toUtc()
+        val hasUnread =
+            areas.map { area ->
+                DSL.field(
+                    DSL.exists(
+                        dsl.selectOne()
+                            .from(INBOX_NOTIFICATIONS)
+                            .where(
+                                INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(recipientId.value),
+                                INBOX_NOTIFICATIONS.AREA.eq(area.name),
+                                INBOX_NOTIFICATIONS.OCCURRED_AT.ge(from),
+                                INBOX_NOTIFICATIONS.READ_AT.isNull,
+                            ),
+                    ),
+                ).`as`(area.name)
+            }
+        val row = requireNotNull(dsl.select(hasUnread).fetchOne())
+        return areas.filterIndexedTo(mutableSetOf()) { index, _ -> row.get(index, Boolean::class.java) == true }
+    }
 
     override fun markAsRead(
         id: InboxNotificationId,
