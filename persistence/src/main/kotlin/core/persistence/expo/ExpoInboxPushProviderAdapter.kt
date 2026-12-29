@@ -45,26 +45,37 @@ class ExpoInboxPushProviderAdapter(
         when (val outcome = expoPushClient.fetchReceipts(ticketIds)) {
             is ExpoReceiptOutcome.Failed -> InboxPushReceiptResult.Failed(outcome.reason)
             is ExpoReceiptOutcome.Receipts ->
-                InboxPushReceiptResult.Responded(outcome.receipts.mapValues { (_, receipt) -> toReceipt(receipt) })
+                InboxPushReceiptResult.Responded(
+                    outcome.receipts.mapNotNull { (ticketId, receipt) -> toReceipt(receipt)?.let { ticketId to it } }
+                        .toMap(),
+                )
         }
 
     private fun toTicket(ticket: ExpoPushTicket): InboxPushTicket {
         if (ticket.status == STATUS_OK) return InboxPushTicket.Accepted(ticket.id?.takeIf { it.isNotBlank() })
         return when (val code = errorCode(ticket.details?.get("error") as? String)) {
             ERROR_DEVICE_NOT_REGISTERED -> InboxPushTicket.DeviceNotRegistered
-            // 티켓 단계의 속도 제한은 Expo 가 이 메시지를 받지 않은 것이라 다시 보낼 수 있다.
+            // 티켓의 status 가 error 면 Expo 가 이 메시지를 FCM/APNs 로 넘기지 않은 것이고, MessageRateExceeded 는
+            // 문서가 간격을 늘려 다시 보내라고 안내하는 오류다. 다시 보내도 중복되지 않으므로 재시도 대상으로 둔다.
             ERROR_MESSAGE_RATE_EXCEEDED -> InboxPushTicket.Throttled(code)
             else -> InboxPushTicket.Rejected(code)
         }
     }
 
-    private fun toReceipt(receipt: ExpoPushReceipt): InboxPushReceipt {
-        if (receipt.status == STATUS_OK) return InboxPushReceipt.Accepted
-        return when (val code = errorCode(receipt.error)) {
-            ERROR_DEVICE_NOT_REGISTERED -> InboxPushReceipt.DeviceNotRegistered
-            else -> InboxPushReceipt.Failed(code)
+    /**
+     * @return 영수증의 결과. status 가 ok·error 가 아니면 null 이다. 문서에 없는 값이라 거부로 단정하지 않고
+     *   영수증이 아직 없는 것처럼 다뤄 다음 확인 때 다시 본다. 보관 기간이 지나도 그대로면 확인 못 함으로 끝난다.
+     */
+    private fun toReceipt(receipt: ExpoPushReceipt): InboxPushReceipt? =
+        when (receipt.status) {
+            STATUS_OK -> InboxPushReceipt.Accepted
+            STATUS_ERROR ->
+                when (val code = errorCode(receipt.error)) {
+                    ERROR_DEVICE_NOT_REGISTERED -> InboxPushReceipt.DeviceNotRegistered
+                    else -> InboxPushReceipt.Failed(code)
+                }
+            else -> null
         }
-    }
 
     /** Expo 가 준 오류 코드를 저장·로그에 쓸 짧은 식별 값으로 줄인다. 형식이 다르면 내용을 옮기지 않는다. */
     private fun errorCode(raw: String?): String = raw?.takeIf(ERROR_CODE_PATTERN::matches) ?: ERROR_UNSPECIFIED
@@ -72,6 +83,7 @@ class ExpoInboxPushProviderAdapter(
     companion object {
         private const val DEFAULT_SOUND = "default"
         private const val STATUS_OK = "ok"
+        private const val STATUS_ERROR = "error"
         private const val ERROR_DEVICE_NOT_REGISTERED = "DeviceNotRegistered"
         private const val ERROR_MESSAGE_RATE_EXCEEDED = "MessageRateExceeded"
         private const val ERROR_UNSPECIFIED = "UNSPECIFIED"

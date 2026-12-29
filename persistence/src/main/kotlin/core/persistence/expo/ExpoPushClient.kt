@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.client.ExchangeStrategies
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.WebClientResponseException
+import reactor.netty.http.Http11SslContextSpec
 import reactor.netty.http.client.HttpClient
 import reactor.netty.resources.ConnectionProvider
 import reactor.util.retry.Retry
@@ -24,6 +25,7 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Duration
+import javax.net.ssl.SSLHandshakeException
 
 @Component
 class ExpoPushClient(
@@ -68,9 +70,18 @@ class ExpoPushClient(
      * 결과를 분류해 돌려주는 호출 전용. 요청은 한 번만 보내고(Netty 의 재연결 재시도도 끔), 연결 단계에서 실패했는지
      * 응답을 기다리다 실패했는지 구분할 수 있게 연결 제한 시간을 응답 제한 시간보다 짧게 둔다.
      * 서버가 닫은 유휴 연결을 다시 써서 응답 없이 끊기는 일을 줄이려고 유휴 연결은 짧게만 보관한다.
+     *
+     * TLS 핸드셰이크 제한 시간도 따로 둔다. 기본값(10초)은 호출 전체 제한 시간과 같아서, 핸드셰이크가 멈추면
+     * 요청을 보내기도 전인데 전체 제한 시간이 먼저 끝나 접수 불명으로 분류될 수 있다.
+     * 인증서 검증과 호스트 이름 확인은 기본 설정 그대로다.
+     *
+     * 응답 버퍼 한도는 기본 256KiB 에서 올린다. 영수증은 한 번에 1000건까지 조회하는데, 오류 영수증에는 설명과 상세가
+     * 붙어 건당 수백 바이트가 되므로 기본 한도를 넘을 수 있다. 넘으면 조회가 매번 실패해 영수증을 끝내 확인하지 못한다.
+     * 기존 발송 메서드가 쓰는 클라이언트의 한도는 바꾸지 않는다.
      */
     private val outcomeClient =
         webClient.mutate()
+            .codecs { it.defaultCodecs().maxInMemorySize(OUTCOME_MAX_RESPONSE_BYTES) }
             .clientConnector(
                 ReactorClientHttpConnector(
                     HttpClient
@@ -80,7 +91,10 @@ class ExpoPushClient(
                                 .build(),
                         ).disableRetry(true)
                         .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, OUTCOME_CONNECT_TIMEOUT_MS)
-                        .responseTimeout(OUTCOME_RESPONSE_TIMEOUT),
+                        .secure { spec ->
+                            spec.sslContext(Http11SslContextSpec.forClient())
+                                .handshakeTimeout(OUTCOME_TLS_HANDSHAKE_TIMEOUT)
+                        }.responseTimeout(OUTCOME_RESPONSE_TIMEOUT),
                 ),
             ).build()
 
@@ -193,9 +207,13 @@ class ExpoPushClient(
     /**
      * 메시지를 한 요청으로 한 번만 보내고 결과를 분류해 돌려준다. 예외를 던지지 않으며 스스로 재시도하지 않는다.
      *
-     * - 연결하지 못했거나 Expo 가 429·5xx 로 답하면 [ExpoSendOutcome.NotAccepted]
+     * - 연결하지 못했거나(TLS 핸드셰이크 실패 포함) Expo 가 429·5xx 로 답하면 [ExpoSendOutcome.NotAccepted]
      * - 그 밖의 4xx 는 [ExpoSendOutcome.Rejected]
      * - 요청을 보낸 뒤 응답이 끊겼거나 응답을 해석하지 못하면 [ExpoSendOutcome.Unknown]
+     * - 2xx 인데 본문을 읽지 못했으면(버퍼 한도 초과 등) [ExpoSendOutcome.Unknown]. Expo 는 이미 요청을 처리했을 수 있다.
+     * - 3xx 도 [ExpoSendOutcome.Unknown]. 리다이렉트를 따라가지 않으므로 대개는 처리되지 않은 요청이지만,
+     *   303 처럼 처리한 뒤 다른 주소를 알려 주는 응답과 구분할 수 없고 중간 프록시가 무엇을 했는지도 알 수 없다.
+     *   대개 주소 설정이 잘못된 경우라 다시 보내도 결과가 같다. 자동으로 다시 보내지 않고 상태 코드를 남겨 사람이 확인하게 한다.
      *
      * 응답 본문과 예외 메시지에는 토큰이 들어 있을 수 있어 로그에 남기지 않는다.
      */
@@ -203,15 +221,20 @@ class ExpoPushClient(
         if (messages.isEmpty()) return ExpoSendOutcome.Tickets(emptyList())
         val body =
             try {
-                outcomeClient.post().bodyValue(messages).retrieve().bodyToMono(String::class.java)
+                outcomeClient.post().bodyValue(messages).retrieve()
+                    // 3xx 는 기본으로는 오류가 아니라 빈 본문으로 넘어온다. 상태 코드를 남기도록 오류로 다룬다.
+                    .onStatus({ it.is3xxRedirection }) { it.createException() }
+                    .bodyToMono(String::class.java)
                     .block(OUTCOME_BLOCK_TIMEOUT)
             } catch (e: WebClientResponseException) {
                 val status = e.statusCode.value()
                 logger.warn("Expo push request failed: status={}", status)
-                return if (status == TOO_MANY_REQUESTS || status >= SERVER_ERROR) {
-                    ExpoSendOutcome.NotAccepted("HTTP_$status")
-                } else {
-                    ExpoSendOutcome.Rejected("HTTP_$status")
+                return when {
+                    status == TOO_MANY_REQUESTS || status >= SERVER_ERROR -> ExpoSendOutcome.NotAccepted("HTTP_$status")
+                    status >= CLIENT_ERROR -> ExpoSendOutcome.Rejected("HTTP_$status")
+                    status >= REDIRECTION -> ExpoSendOutcome.Unknown("HTTP_$status")
+                    // 2xx 로 답했는데 본문을 읽다 실패했다. 요청은 이미 처리됐을 수 있다.
+                    else -> ExpoSendOutcome.Unknown(REASON_UNREADABLE_RESPONSE)
                 }
             } catch (e: Exception) {
                 val connectFailed = isConnectFailure(e)
@@ -281,22 +304,35 @@ class ExpoPushClient(
             "details",
         )?.get("error")?.takeIf { it.isTextual }?.asText()
 
-    /** 연결을 맺기 전에 실패했으면 요청은 나가지 않았다. 그 밖의 실패는 요청이 나갔을 수 있다고 본다. */
+    /**
+     * 연결을 맺기 전에 실패했으면 요청은 나가지 않았다. 그 밖의 실패는 요청이 나갔을 수 있다고 본다.
+     * TLS 핸드셰이크가 끝나야 요청을 보내므로 핸드셰이크 실패(제한 시간 초과 포함)도 연결 실패로 본다.
+     */
     private fun isConnectFailure(error: Throwable): Boolean =
         generateSequence(error) { it.cause }
             .take(MAX_CAUSE_DEPTH)
-            .any { it is ConnectException || it is UnknownHostException || it is NoRouteToHostException }
+            .any {
+                it is ConnectException ||
+                    it is UnknownHostException ||
+                    it is NoRouteToHostException ||
+                    it is SSLHandshakeException
+            }
 
     companion object {
         private const val OUTCOME_CONNECT_TIMEOUT_MS = 3_000
         private val OUTCOME_RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(8)
         private val OUTCOME_BLOCK_TIMEOUT: Duration = Duration.ofSeconds(10)
         private val OUTCOME_MAX_IDLE_TIME: Duration = Duration.ofSeconds(20)
+        private val OUTCOME_TLS_HANDSHAKE_TIMEOUT: Duration = Duration.ofSeconds(5)
+        private const val OUTCOME_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val REDIRECTION = 300
+        private const val CLIENT_ERROR = 400
         private const val TOO_MANY_REQUESTS = 429
         private const val SERVER_ERROR = 500
         private const val MAX_CAUSE_DEPTH = 10
         private const val REASON_CONNECT_FAILED = "CONNECT_FAILED"
         private const val REASON_RESPONSE_LOST = "RESPONSE_LOST"
+        private const val REASON_UNREADABLE_RESPONSE = "UNREADABLE_RESPONSE"
         private const val REASON_REQUEST_FAILED = "REQUEST_FAILED"
         private const val REASON_MALFORMED_RESPONSE = "MALFORMED_RESPONSE"
         private const val REASON_TICKET_COUNT_MISMATCH = "TICKET_COUNT_MISMATCH"

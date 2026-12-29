@@ -5,6 +5,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import core.domain.notification.push.vo.InboxPushMessage
+import core.domain.notification.push.vo.InboxPushPolicy
 import core.domain.notification.push.vo.InboxPushReceipt
 import core.domain.notification.push.vo.InboxPushReceiptResult
 import core.domain.notification.push.vo.InboxPushSendResult
@@ -15,10 +16,16 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * 실제 Expo 대신 로컬 HTTP 서버를 세워, 응답 종류에 따라 다시 보내도 되는 실패와 접수 여부를 모르는 실패를
@@ -161,6 +168,68 @@ class ExpoInboxPushProviderAdapterTest {
     }
 
     @Test
+    fun `2xx 로 답했는데 본문을 읽지 못하면 이미 처리됐을 수 있으므로 거부가 아니라 접수 불명으로 돌려준다`() {
+        // 응답 버퍼 한도를 넘는 본문. 상태 코드는 200 이지만 클라이언트는 본문을 읽다 실패한다.
+        val oversized = "x".repeat(5 * 1024 * 1024)
+        sendHandler = { it.respond(200, oversized) }
+
+        val result = adapter.send(listOf(message("token-a")))
+
+        assertThat(result).isEqualTo(InboxPushSendResult.Uncertain("UNREADABLE_RESPONSE"))
+        assertThat(sendBodies).hasSize(1)
+    }
+
+    @Test
+    fun `3xx 응답은 따라가지 않고 상태 코드를 남겨 접수 불명으로 돌려준다`() {
+        listOf(302, 303, 307).forEach { status ->
+            sendBodies.clear()
+            sendHandler = {
+                it.responseHeaders.add("Location", "http://127.0.0.1:${server.address.port}/elsewhere")
+                it.respond(status, "")
+            }
+
+            val result = adapter.send(listOf(message("token-a")))
+
+            assertThat(result).isEqualTo(InboxPushSendResult.Uncertain("HTTP_$status"))
+            assertThat(sendBodies).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `TLS 핸드셰이크가 거부되면 요청이 나가지 않았으므로 다시 보낼 수 있는 실패로 돌려준다`() {
+        // ClientHello 를 받고 치명적 경보(handshake_failure)로 답하는 서버.
+        val fatalHandshakeFailure = byteArrayOf(0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28)
+        tlsEndpoint { socket ->
+            socket.getInputStream().read(ByteArray(4096))
+            socket.getOutputStream().apply {
+                write(fatalHandshakeFailure)
+                flush()
+            }
+        }.use { endpoint ->
+            val result = adapterFor(endpoint.localPort, scheme = "https").send(listOf(message("token-a")))
+
+            assertThat(result).isEqualTo(InboxPushSendResult.Retryable("CONNECT_FAILED"))
+        }
+    }
+
+    @Test
+    fun `TLS 핸드셰이크가 멈추면 호출 전체 제한 시간보다 먼저 끊고 다시 보낼 수 있는 실패로 돌려준다`() {
+        val release = CountDownLatch(1)
+        // 연결은 받지만 핸드셰이크에 답하지 않는 서버.
+        tlsEndpoint { release.await(30, TimeUnit.SECONDS) }.use { endpoint ->
+            val startedAt = System.nanoTime()
+
+            val result = adapterFor(endpoint.localPort, scheme = "https").send(listOf(message("token-a")))
+
+            val elapsed = Duration.ofNanos(System.nanoTime() - startedAt)
+            release.countDown()
+            assertThat(result).isEqualTo(InboxPushSendResult.Retryable("CONNECT_FAILED"))
+            // 핸드셰이크 제한 시간(5초)에 끊긴다. 호출 전체 제한 시간(10초)까지 가면 접수 불명으로 분류된다.
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(9))
+        }
+    }
+
+    @Test
     fun `보낼 메시지가 없으면 요청하지 않는다`() {
         assertThat(adapter.send(emptyList())).isEqualTo(InboxPushSendResult.Responded(emptyList()))
         assertThat(adapter.fetchReceipts(emptyList())).isEqualTo(InboxPushReceiptResult.Responded(emptyMap()))
@@ -179,16 +248,18 @@ class ExpoInboxPushProviderAdapterTest {
                   "t-ok":{"status":"ok"},
                   "t-gone":{"status":"error","message":"gone","details":{"error":"DeviceNotRegistered"}},
                   "t-cred":{"status":"error","message":"cred","details":{"error":"InvalidCredentials"}},
-                  "t-odd":{"status":"error","message":"설명만 있는 오류"}
+                  "t-odd":{"status":"error","message":"설명만 있는 오류"},
+                  "t-unknown":{"status":"queued"}
                 }}
                 """.trimIndent(),
             )
         }
 
-        val result = adapter.fetchReceipts(listOf("t-ok", "t-gone", "t-cred", "t-odd", "t-pending"))
+        val result = adapter.fetchReceipts(listOf("t-ok", "t-gone", "t-cred", "t-odd", "t-unknown", "t-pending"))
 
         assertThat(mapper.readValue<Map<String, List<String>>>(receiptBodies.single()))
-            .isEqualTo(mapOf("ids" to listOf("t-ok", "t-gone", "t-cred", "t-odd", "t-pending")))
+            .isEqualTo(mapOf("ids" to listOf("t-ok", "t-gone", "t-cred", "t-odd", "t-unknown", "t-pending")))
+        // ok·error 가 아닌 상태는 거부로 단정하지 않고 아직 없는 영수증처럼 결과에서 뺀다.
         assertThat(result).isEqualTo(
             InboxPushReceiptResult.Responded(
                 mapOf(
@@ -199,6 +270,26 @@ class ExpoInboxPushProviderAdapterTest {
                 ),
             ),
         )
+    }
+
+    @Test
+    fun `한 번에 조회하는 최대 건수의 오류 영수증이 와도 응답을 끝까지 읽는다`() {
+        val ticketIds = (1..InboxPushPolicy.RECEIPT_BATCH_SIZE).map { "ticket-%04d".format(it) }
+        val detail = "설명".repeat(200)
+        val body =
+            ticketIds.joinToString(prefix = "{\"data\":{", postfix = "}}", separator = ",") { id ->
+                "\"$id\":{\"status\":\"error\",\"message\":\"$detail\",\"details\":{\"error\":\"MessageRateExceeded\"}}"
+            }
+        // 기본 응답 버퍼 한도(256KiB)로는 읽지 못하는 크기다.
+        assertThat(body.toByteArray().size).isGreaterThan(256 * 1024)
+        receiptHandler = { it.respond(200, body) }
+
+        val result = adapter.fetchReceipts(ticketIds)
+
+        assertThat(result).isInstanceOf(InboxPushReceiptResult.Responded::class.java)
+        val receipts = (result as InboxPushReceiptResult.Responded).receipts
+        assertThat(receipts.keys).containsExactlyInAnyOrderElementsOf(ticketIds)
+        assertThat(receipts.values.toSet()).containsExactly(InboxPushReceipt.Failed("MessageRateExceeded"))
     }
 
     @Test
@@ -215,14 +306,25 @@ class ExpoInboxPushProviderAdapterTest {
         assertThat(receiptBodies).hasSize(3)
     }
 
-    private fun adapterFor(port: Int) =
-        ExpoInboxPushProviderAdapter(
-            ExpoPushClient(
-                expoPushUrl = "http://127.0.0.1:$port/send",
-                expoAccessToken = null,
-                expoReceiptsUrl = "http://127.0.0.1:$port/receipts",
-            ),
-        )
+    private fun adapterFor(
+        port: Int,
+        scheme: String = "http",
+    ) = ExpoInboxPushProviderAdapter(
+        ExpoPushClient(
+            expoPushUrl = "$scheme://127.0.0.1:$port/send",
+            expoAccessToken = null,
+            expoReceiptsUrl = "$scheme://127.0.0.1:$port/receipts",
+        ),
+    )
+
+    /** 연결 하나를 받아 [handle] 대로 답하고 닫는 TCP 서버. TLS 핸드셰이크 단계의 실패를 흉내 낼 때 쓴다. */
+    private fun tlsEndpoint(handle: (Socket) -> Unit): ServerSocket {
+        val endpoint = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            runCatching { endpoint.accept().use(handle) }
+        }
+        return endpoint
+    }
 
     private fun message(
         token: String,
