@@ -1,6 +1,7 @@
 package core.domain.coffeeChat.request.vo
 
 import java.net.IDN
+import java.text.Normalizer
 
 /**
  * 신청에 담는 장소 지도 링크의 형식 검사.
@@ -63,7 +64,11 @@ internal object CoffeeChatPlaceMapUrl {
         if ('%' in host) return null
         if (':' in host) return host
         return try {
-            IDN.toASCII(host, IDN.ALLOW_UNASSIGNED).lowercase().trimEnd('.')
+            // IDN 변환은 오래된 유니코드 표만 알아서, 그 뒤에 추가된 호환 문자(예: U+1D52)를 그대로 통과시킨다.
+            // 브라우저는 이런 글자를 일반 글자로 풀어 읽으므로 먼저 호환 정규화를 한다.
+            IDN.toASCII(Normalizer.normalize(host, Normalizer.Form.NFKC), IDN.ALLOW_UNASSIGNED)
+                .lowercase()
+                .trimEnd('.')
         } catch (e: IllegalArgumentException) {
             null
         }

@@ -61,6 +61,17 @@ class CoffeeChatRequest private constructor(
         )
 
     /**
+     * [now] 에 보여 줄 상태. 응답 기한이 지난 대기 신청은 저장된 값이 아직 PENDING 이어도 만료다.
+     * 신청 이력 판정([core.domain.coffeeChat.request.service.CoffeeChatRequestHistoryPolicy])과 같은 경계를 쓴다.
+     */
+    fun statusAt(now: Instant): CoffeeChatRequestStatus =
+        if (status == CoffeeChatRequestStatus.PENDING && !responseDueAt.isAfter(now)) {
+            CoffeeChatRequestStatus.EXPIRED
+        } else {
+            status
+        }
+
+    /**
      * 처음 신청할 때 보낸 내용이 [content] 와 같은지. 같은 요청 키로 다시 들어온 요청이 재전송인지 가릴 때 쓴다.
      * 일정은 최초 회차의 두 후보를 순서까지 비교한다. 그 뒤에 오간 되제안은 처음 보낸 내용이 아니므로 보지 않는다.
      */
