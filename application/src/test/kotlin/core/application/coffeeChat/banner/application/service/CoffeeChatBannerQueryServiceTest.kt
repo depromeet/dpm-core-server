@@ -3,6 +3,7 @@ package core.application.coffeeChat.banner.application.service
 import core.application.coffeeChat.banner.CoffeeChatBannerTestFixture
 import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.image.application.exception.ImageStorageUnavailableException
+import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
 import core.domain.coffeeChat.banner.port.inbound.CoffeeChatBannerQueryUseCase
 import core.domain.image.vo.ImageId
 import core.domain.member.vo.MemberId
@@ -156,6 +157,32 @@ class CoffeeChatBannerQueryServiceTest {
 
         fixture.storage.createParFailure = ImageStorageUnavailableException()
         assertThat(visibleIds()).isEmpty()
+    }
+
+    @Test
+    fun `API 를 거치지 않고 저장된 https 가 아닌 링크의 배너는 노출하지 않고 이미지 URL 도 만들지 않는다`() {
+        listOf("http://example.com", "dpmcore://coffee-chat", "example.com/events", "javascript:alert(1)").forEach { linkUrl ->
+            fixture.banners.save(
+                CoffeeChatBanner(
+                    cohortId = cohortId,
+                    imageId = imageId,
+                    text = "잘못된 링크",
+                    linkUrl = linkUrl,
+                    startAt = now.minus(Duration.ofDays(1)),
+                    endAt = now.plus(Duration.ofDays(1)),
+                    displayOrder = 0,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+
+        assertThat(visibleIds()).isEmpty()
+        assertThat(fixture.storage.calls).isEmpty()
+
+        fixture.banners.clear()
+        val normal = fixture.saveBanner(cohortId, imageId, text = "정상", displayOrder = 1)
+        assertThat(visibleIds()).containsExactly(normal.id)
     }
 
     @Test

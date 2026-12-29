@@ -9,6 +9,9 @@
 --       컬럼 타입·이름은 CoffeeChatBannerEntity 와 정확히 일치한다.
 --       물리 FK 는 두지 않는다(레포 관례). cohort_id 는 cohorts, image_id 는 images 의 행을 가리킨다.
 --       start_at <= 현재 < end_at 인 배너만 노출한다(종료 시각은 포함하지 않는다).
+--       노출은 display_order 오름차순, 같으면 coffee_chat_banner_id 오름차순으로 최대 3개다.
+--       text VARCHAR(255), link_url VARCHAR(2048) 은 기획에서 정한 글자 수가 아니라 저장 가능한 최대 길이(기술적 한도)다.
+--       link_url 은 애플리케이션이 https 주소만 저장한다. DB 제약으로 강제하지 않으므로 수동으로 넣지 않는다.
 --       MySQL DDL 은 암묵적으로 COMMIT 되므로 START TRANSACTION 으로 DDL 롤백을 보장하지 않는다.
 --       IF NOT EXISTS 는 기존 구조를 보정하지 않으므로 재실행 시에도 VERIFY 를 확인한다.
 

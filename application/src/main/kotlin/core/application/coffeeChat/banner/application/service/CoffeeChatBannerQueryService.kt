@@ -32,11 +32,15 @@ class CoffeeChatBannerQueryService(
     /**
      * 홈 노출 배너. 회원의 최신 소속 기수가 현재 활성 기수일 때만 그 기수의 배너를 준다(홈 다음 세션 조회와 같은 기준).
      *
-     * 노출 중인 배너가 [CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS] 개를 넘으면 표시 순서가 작은 것부터,
-     * 같으면 먼저 등록한(ID 가 작은) 것부터 고른다. 이 선택·정렬 기준은 기획에서 확정한 값이 아니라 서버 기본 규칙이다.
+     * 노출 기간 안의 배너를 표시 순서가 작은 것부터, 같으면 먼저 등록한(ID 가 작은) 것부터
+     * 최대 [CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS] 개 고른다.
+     *
+     * 이동 링크는 저장할 때 https 만 받는다. API 를 거치지 않고 들어간 행까지 막도록 내려주기 전에 한 번 더 확인하고,
+     * https 가 아닌 링크의 배너는 목록에서 뺀다.
      *
      * 배너 이미지는 회원이 직접 읽을 권한이 없는 운영진 소유 이미지라 여기서 읽기 URL 을 만들어 함께 준다.
      * 읽기 URL 을 만들지 못한 배너는 홈 전체가 실패하지 않도록 목록에서 뺀다.
+     * 고른 뒤에 빼므로 그만큼 적게 내려갈 수 있다.
      */
     override fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner> {
         val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: return emptyList()
@@ -63,6 +67,10 @@ class CoffeeChatBannerQueryService(
         banner: CoffeeChatBanner,
     ): VisibleCoffeeChatBanner? {
         val bannerId = requireNotNull(banner.id)
+        if (!CoffeeChatBanner.isValidLinkUrl(banner.linkUrl)) {
+            logger.warn { "배너 이동 링크가 https 주소가 아니어서 노출에서 제외합니다: bannerId=$bannerId" }
+            return null
+        }
         val image =
             try {
                 imageQueryService.getImage(memberId, banner.imageId, canReadOthers = true)

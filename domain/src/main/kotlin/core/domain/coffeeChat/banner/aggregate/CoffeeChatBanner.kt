@@ -80,10 +80,10 @@ class CoffeeChatBanner(
         "CoffeeChatBanner(id=$id, cohortId=$cohortId, startAt=$startAt, endAt=$endAt, displayOrder=$displayOrder)"
 
     companion object {
-        /** 문구 컬럼(VARCHAR(255)) 크기. 기획에서 정한 글자 수 제한이 아니라 저장 가능한 최대 길이다. */
+        /** 문구 컬럼(VARCHAR(255)) 크기. 기획에서 정한 글자 수 제한이 아니라 저장 가능한 최대 길이(기술적 한도)다. */
         const val MAX_TEXT_LENGTH = 255
 
-        /** 이동 링크 컬럼(VARCHAR(2048)) 크기. */
+        /** 이동 링크 컬럼(VARCHAR(2048)) 크기. 기획에서 정한 값이 아니라 저장 가능한 최대 길이(기술적 한도)다. */
         const val MAX_LINK_URL_LENGTH = 2048
 
         private const val LINK_SCHEME = "https"
@@ -134,6 +134,7 @@ class CoffeeChatBanner(
             endAt: Instant,
         ): Boolean = startAt.isBefore(endAt)
 
+        /** 표시 순서는 0 이상만 받는다. 기획에서 정한 범위가 아니라 정렬 값을 단순하게 유지하려는 기술적 제한이다. */
         fun isValidDisplayOrder(displayOrder: Int): Boolean = displayOrder >= 0
 
         private fun requireValid(
