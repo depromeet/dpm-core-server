@@ -20,7 +20,7 @@ interface CoffeeChatRequestQueryApi {
                 "응답은 조회한 회원 기준이다: direction(내가 보낸 신청인지 받은 신청인지), currentResponder(지금 회차에 응답할 회원이 나인지), " +
                 "availableActions(지금 할 수 있는 행동), counterpart(상대). " +
                 "status 는 응답 기한이 지난 대기 신청을 EXPIRED 로 내려준다. " +
-                "availableActions 는 신청의 상태·회차·후보 일시 기준이다. 수락할 때 서버가 두 사람의 활동 자격과 " +
+                "availableActions 는 신청의 상태·회차·후보 일시와 찌른 기록 기준이다. 수락할 때 서버가 두 사람의 활동 자격과 " +
                 "확정 일정 충돌을 다시 검사하므로 ACCEPT 가 있어도 수락이 409-11·409-12 로 거절될 수 있다. " +
                 "openChatUrl 은 일정이 확정된 상태에서만 내려가고, 거절 사유는 어떤 경우에도 내려가지 않는다. " +
                 "reapplyAvailableAt 은 내가 보낸 신청이 거절·만료됐을 때만 내려간다. " +
