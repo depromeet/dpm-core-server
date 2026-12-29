@@ -144,6 +144,9 @@ class CoffeeChatRequestMySqlIntegrationTest {
             // 이력 판정은 기수로 거르지 않는다. 신청자 인덱스에 cohort_id 가 없다.
             "coffee_chat_requests:idx_coffee_chat_requests_requester_status_receiver:1:" +
                 "requester_member_id,status,receiver_member_id",
+            // 주기 작업(만료 전환, 안내·리마인드)이 회원과 무관하게 상태와 시각으로 읽는다.
+            "coffee_chat_requests:idx_coffee_chat_requests_status_confirmed_start:1:status,confirmed_start_at",
+            "coffee_chat_requests:idx_coffee_chat_requests_status_response_due:1:status,response_due_at",
             "coffee_chat_requests:PRIMARY:0:coffee_chat_request_id",
             "coffee_chat_requests:uk_coffee_chat_requests_requester_request_key:0:requester_member_id,request_key",
         )
@@ -314,7 +317,8 @@ class CoffeeChatRequestMySqlIntegrationTest {
             assertThat(row["dedup_key"]).isEqualTo("coffee-chat:request:${result.response.requestId}:requested")
             assertThat(row["occurred"]).isEqualTo("2026-12-29 03:00:00.000000")
             assertThat(row["read_at"]).isNull()
-            assertThat(row["push_requested"]).isEqualTo(false)
+            // OS 푸시는 받은 회원의 "신청 도착"에만 붙는다.
+            assertThat(row["push_requested"]).isEqualTo(row["type"] == "REQUEST_RECEIVED")
             // 알림의 모든 컬럼에 오픈채팅 링크·이야기 원문·장소가 없다.
             val text = row.values.joinToString("\n")
             assertThat(text).doesNotContain("open.kakao", "sAbCdEfg", "://", STORY, "이야기 나누고", PLACE_NAME, PLACE_ADDRESS)
