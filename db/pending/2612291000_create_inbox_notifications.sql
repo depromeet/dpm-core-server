@@ -8,16 +8,18 @@
 -- 주의: ddl-auto=validate → 이 SQL 적용 후 앱 배포
 --
 -- 인덱스
---   uk_inbox_notifications_recipient_dedup (recipient_member_id, dedup_key)
+--   uk_inbox_notifications_recipient_area_dedup (recipient_member_id, area, dedup_key)
 --     같은 사건을 다시 기록해도 수신자별 한 건만 남긴다.
 --     기록은 INSERT ... ON DUPLICATE KEY UPDATE 로 하므로 이 제약이 없으면 중복이 쌓인다.
+--     영역(area)을 포함해 커피챗과 모임이 같은 모양의 키를 써도 서로의 알림을 막지 않는다.
 --   idx_inbox_notifications_recipient_area_occurred (recipient_member_id, area, occurred_at)
 --     목록: 수신자·탭으로 좁힌 뒤 occurred_at DESC, inbox_notification_id DESC 로 읽는다.
 --           InnoDB 보조 인덱스 끝에 PK 가 붙어 있어 같은 시각의 ID 순서까지 인덱스 순서로 해결된다.
---     미읽음: 같은 인덱스로 수신자의 최근 30일 행만 훑어 read_at IS NULL 을 확인한다.
+--     미읽음: 영역마다 EXISTS 로 물어 같은 인덱스에서 최근 30일 행만 범위로 읽고 read_at IS NULL 을 확인한다.
 --     분류(category) 필터는 수신자·탭의 30일치 안에서 걸러도 행 수가 적어 별도 인덱스를 두지 않는다.
 --
--- dedup_key 는 테이블 기본 콜레이션으로 비교하므로 대소문자만 다른 키는 같은 키로 본다.
+-- dedup_key 는 테이블 기본 콜레이션으로 비교해 대소문자를 구분하지 않는다.
+-- 애플리케이션이 소문자·숫자와 : _ . - 만 허용하므로 대소문자만 다른 키는 저장되지 않는다.
 -- 컬럼 타입·이름은 InboxNotificationEntity 와 정확히 일치한다.
 -- 물리 FK 는 걸지 않는다. recipient_member_id 는 members.member_id 논리 참조이고
 -- 회원을 완전히 삭제할 때 애플리케이션이 이 테이블의 행도 함께 지운다.
@@ -43,7 +45,7 @@ CREATE TABLE IF NOT EXISTS inbox_notifications (
     read_at               DATETIME(6)   NULL,
     created_at            DATETIME(6)   NOT NULL,
     PRIMARY KEY (inbox_notification_id),
-    CONSTRAINT uk_inbox_notifications_recipient_dedup UNIQUE (recipient_member_id, dedup_key),
+    CONSTRAINT uk_inbox_notifications_recipient_area_dedup UNIQUE (recipient_member_id, area, dedup_key),
     INDEX idx_inbox_notifications_recipient_area_occurred (recipient_member_id, area, occurred_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -81,7 +83,7 @@ ORDER BY INDEX_NAME;
 -- 기대값(3행):
 --   PRIMARY                                          0  inbox_notification_id
 --   idx_inbox_notifications_recipient_area_occurred  1  recipient_member_id,area,occurred_at
---   uk_inbox_notifications_recipient_dedup           0  recipient_member_id,dedup_key
+--   uk_inbox_notifications_recipient_area_dedup      0  recipient_member_id,area,dedup_key
 
 -- 롤백이 필요하면(앱을 이전 버전으로 되돌린 뒤):
 --   DROP TABLE IF EXISTS inbox_notifications;

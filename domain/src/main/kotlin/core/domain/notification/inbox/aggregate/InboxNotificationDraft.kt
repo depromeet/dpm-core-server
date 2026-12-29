@@ -14,8 +14,11 @@ import java.time.temporal.ChronoUnit
  * [payload] 는 화면 이동이나 표시에 필요한 짧은 식별 값만 담는다.
  * 오픈채팅 링크, 거절 사유, 후기 원문처럼 당사자만 봐야 하는 값은 제목·본문·[payload] 어디에도 넣지 않는다.
  * 그런 값은 알림을 눌렀을 때 원본 도메인이 권한을 다시 확인하고 내려준다.
+ * 링크가 실수로 복사되지 않도록 [payload] 값에 URL(`://`)이 들어 있으면 만들지 않는다.
  *
- * @property dedupKey 같은 사건을 가리키는 키. 수신자별로 이 키가 같은 알림은 한 건만 남는다.
+ * @property dedupKey 같은 사건을 가리키는 키. 수신자와 영역이 같고 이 키가 같은 알림은 한 건만 남는다.
+ *   소문자·숫자와 `:` `_` `.` `-` 만 쓴다. 원본 ID 와 사건 이름처럼 저장된 값으로 만들어
+ *   같은 사건을 언제 다시 기록해도 같은 키가 나와야 한다. 현재 시각이나 난수는 넣지 않는다.
  * @property pushRequested OS 푸시도 함께 보내려는 알림인지 여부. 알림함 저장과는 무관하다.
  */
 class InboxNotificationDraft private constructor(
@@ -38,8 +41,9 @@ class InboxNotificationDraft private constructor(
         const val MAX_PAYLOAD_VALUE_LENGTH = 80
 
         private val TYPE_PATTERN = Regex("^[A-Z][A-Z0-9_]{0,49}$")
-        private val DEDUP_KEY_PATTERN = Regex("^[A-Za-z0-9:_.\\-]{1,$MAX_DEDUP_KEY_LENGTH}$")
+        private val DEDUP_KEY_PATTERN = Regex("^[a-z0-9:_.\\-]{1,$MAX_DEDUP_KEY_LENGTH}$")
         private val PAYLOAD_KEY_PATTERN = Regex("^[A-Za-z][A-Za-z0-9_]{0,29}$")
+        private const val URL_SCHEME_SEPARATOR = "://"
 
         /**
          * 형식에 맞지 않는 값은 호출한 쪽의 코드 오류이므로 [IllegalArgumentException] 을 던진다.
@@ -68,6 +72,7 @@ class InboxNotificationDraft private constructor(
                     "payload value must be at most $MAX_PAYLOAD_VALUE_LENGTH characters"
                 }
                 require(value.none { it.isISOControl() }) { "payload value must not contain control characters" }
+                require(URL_SCHEME_SEPARATOR !in value) { "payload value must not contain a URL" }
             }
             return InboxNotificationDraft(
                 area = type.area,

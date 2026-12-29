@@ -20,8 +20,8 @@ import java.time.Instant
     name = "inbox_notifications",
     uniqueConstraints = [
         UniqueConstraint(
-            name = "uk_inbox_notifications_recipient_dedup",
-            columnNames = ["recipient_member_id", "dedup_key"],
+            name = "uk_inbox_notifications_recipient_area_dedup",
+            columnNames = ["recipient_member_id", "area", "dedup_key"],
         ),
     ],
     indexes = [

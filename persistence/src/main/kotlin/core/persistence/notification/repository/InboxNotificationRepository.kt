@@ -36,7 +36,7 @@ class InboxNotificationRepository(
         val occurredAt = draft.occurredAt.toUtc()
         val created = createdAt.toUtc()
         // 수신자 순서를 고정해 같은 사건을 동시에 기록하는 트랜잭션끼리 같은 순서로 잠그게 한다.
-        recipientIds.map { it.value }.distinct().sorted().chunked(INSERT_CHUNK_SIZE).forEach { chunk ->
+        recipientIds.map { it.value }.distinct().sorted().chunked(RECIPIENT_CHUNK_SIZE).forEach { chunk ->
             val insert =
                 dsl.insertInto(
                     INBOX_NOTIFICATIONS,
@@ -71,7 +71,7 @@ class InboxNotificationRepository(
                     created,
                 )
             }
-            // (수신자, 중복 방지 키)가 이미 있으면 아무것도 바꾸지 않는다. 중복 키 오류가 나지 않으므로 호출한 트랜잭션이
+            // (수신자, 영역, 중복 방지 키)가 이미 있으면 아무것도 바꾸지 않는다. 중복 키 오류가 나지 않으므로 호출한 트랜잭션이
             // 롤백 전용으로 바뀌지 않는다. INSERT IGNORE 는 중복 외의 오류까지 삼켜서 쓰지 않는다.
             insert
                 .onDuplicateKeyUpdate()
@@ -180,7 +180,7 @@ class InboxNotificationRepository(
     private fun Instant.toUtc(): LocalDateTime = LocalDateTime.ofInstant(this, ZoneOffset.UTC)
 
     companion object {
-        private const val INSERT_CHUNK_SIZE = 500
+        private const val RECIPIENT_CHUNK_SIZE = 500
         private val PAYLOAD_MAPPER = jacksonObjectMapper()
     }
 }
