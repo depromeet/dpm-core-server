@@ -400,6 +400,7 @@ class CoffeeChatRequestCommandServiceTest {
             "https://open%2Ekakao%2Ecom/o/sAbCdEfg",
             "https://ｏｐｅｎ.kakao.com/o/sAbCdEfg",
             "https://open。kakao。com/o/sAbCdEfg",
+            "https://\u1D52pen.kakao.com/o/sAbCdEfg",
         ).forEach { url ->
             assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
                 .describedAs(url)
@@ -808,6 +809,28 @@ class CoffeeChatRequestCommandServiceTest {
                 assertThat(replayed.response.copy(status = CoffeeChatRequestStatus.PENDING)).isEqualTo(first.response)
             }
         assertThat(fixture.requests.all()).hasSize(4)
+    }
+
+    @Test
+    fun `응답 기한이 지난 대기 신청을 재전송하면 응답의 상태는 만료다`() {
+        val first = service.create(requester, body(requestKey = REQUEST_KEY))
+        val dueAt = first.response.responseDueAt
+
+        fixture.clock.now = dueAt.minusMillis(1)
+        assertThat(service.create(requester, body(requestKey = REQUEST_KEY)).response.status)
+            .isEqualTo(CoffeeChatRequestStatus.PENDING)
+
+        // 이력 판정과 같은 경계다. 기한 시각부터 만료로 본다.
+        listOf(dueAt, dueAt.plusSeconds(1)).forEach { now ->
+            fixture.clock.now = now
+            val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+            assertThat(replayed.created).isFalse()
+            assertThat(replayed.response.status).isEqualTo(CoffeeChatRequestStatus.EXPIRED)
+            assertThat(replayed.response.copy(status = CoffeeChatRequestStatus.PENDING)).isEqualTo(first.response)
+        }
+        // 저장된 상태를 바꾸지는 않는다.
+        assertThat(fixture.requests.all().single().status).isEqualTo(CoffeeChatRequestStatus.PENDING)
     }
 
     @Test

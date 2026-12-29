@@ -16,8 +16,8 @@ data class CoffeeChatRequestCreateResponse(
     val requestId: Long,
     @field:Schema(
         description =
-            "신청 상태. 새로 만든 신청은 PENDING 이다. 같은 요청 키로 다시 보낸 경우에는 그 신청의 지금 상태가 나간다. " +
-                "값이 늘어날 수 있다",
+            "신청 상태. 새로 만든 신청은 PENDING 이다. 같은 요청 키로 다시 보낸 경우에는 그 신청의 지금 상태가 나간다" +
+                "(응답 기한이 지난 대기 신청은 EXPIRED). 값이 늘어날 수 있다",
     )
     val status: CoffeeChatRequestStatus,
     @field:Schema(description = "신청 시각(UTC, ISO-8601)")
@@ -43,10 +43,11 @@ data class CoffeeChatRequestCreateResponse(
         fun of(
             request: CoffeeChatRequest,
             receiver: MemberProfile,
+            now: Instant,
         ): CoffeeChatRequestCreateResponse =
             CoffeeChatRequestCreateResponse(
                 requestId = request.requireId().value,
-                status = request.status,
+                status = request.statusAt(now),
                 requestedAt = request.requestedAt,
                 responseDueAt = request.firstRound.responseDueAt,
                 receiver =

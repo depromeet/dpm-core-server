@@ -98,6 +98,7 @@ class CoffeeChatRequestCommandService(
             throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
         }
         val receiverProfile = profiles[content.receiverId.value]
+        val now = clock.instant()
 
         // 요청 키 판단이 상대 존재 확인보다 먼저다. 같은 키로 다른 상대를 적어 보내면 그 상대가 없는 회원이어도 409 다.
         if (requestKey != null) {
@@ -112,6 +113,7 @@ class CoffeeChatRequestCommandService(
                         CoffeeChatRequestCreateResponse.of(
                             existing,
                             receiverProfile ?: throw targetNotEligible(),
+                            now,
                         ),
                     created = false,
                 )
@@ -119,7 +121,6 @@ class CoffeeChatRequestCommandService(
         }
         val receiver = receiverProfile ?: throw targetNotEligible()
 
-        val now = clock.instant()
         if (content.proposedTimes.any { !it.isAfter(now) }) {
             throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.PROPOSED_TIME_NOT_FUTURE)
         }
@@ -145,7 +146,7 @@ class CoffeeChatRequestCommandService(
             )
         recordNotifications(saved)
         return CoffeeChatRequestCreateResult(
-            response = CoffeeChatRequestCreateResponse.of(saved, receiver),
+            response = CoffeeChatRequestCreateResponse.of(saved, receiver, now),
             created = true,
         )
     }
