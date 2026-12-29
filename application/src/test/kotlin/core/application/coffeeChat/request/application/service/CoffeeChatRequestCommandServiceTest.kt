@@ -663,6 +663,106 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
+    fun `후보 일시가 신청자나 상대의 확정된 약속과 시작 시각이 같으면 409-16 이고 아무것도 만들지 않는다`() {
+        (4L..5L).forEach { fixture.deeper(it) }
+        // 신청자(1)와 상대(2)가 각각 다른 신청의 신청자·받은 회원으로 확정해 둔 경우.
+        val others = listOf(1L to 4L, 4L to 1L, 2L to 5L, 5L to 2L)
+        // 첫째 후보와 겹치는 경우와, 두 후보 중 둘째 후보만 겹치는 경우.
+        val confirmedAts =
+            listOf(CoffeeChatRequestTestFixture.FIRST_PROPOSED_AT, CoffeeChatRequestTestFixture.SECOND_PROPOSED_AT)
+
+        others.forEach { (otherRequester, otherReceiver) ->
+            confirmedAts.forEach { confirmedAt ->
+                val other =
+                    fixture.existingRequest(
+                        requesterId = otherRequester,
+                        receiverId = otherReceiver,
+                        status = CoffeeChatRequestStatus.CONFIRMED,
+                        confirmedStartAt = confirmedAt,
+                    )
+
+                assertThat(codeOf { service.create(requester, body(requestKey = REQUEST_KEY)) })
+                    .describedAs("$otherRequester -> $otherReceiver, $confirmedAt")
+                    .isEqualTo("COFFEE_CHAT_REQUEST-409-16")
+
+                fixture.requests.delete(other.requireId())
+            }
+        }
+        assertThat(fixture.requests.all()).isEmpty()
+        assertThat(fixture.inbox.all()).isEmpty()
+
+        // 충돌하던 약속이 없어지면 같은 요청 키로 그대로 만들어진다.
+        assertThat(service.create(requester, body(requestKey = REQUEST_KEY)).created).isTrue()
+    }
+
+    @Test
+    fun `확정된 약속과의 충돌은 두 사람을 함께 넣어 후보마다 충돌 규칙이 정한 범위로만 읽는다`() {
+        service.create(requester, body())
+
+        assertThat(fixture.requests.conflictQueries.map { Triple(it.memberIds, it.from, it.to) })
+            .containsExactly(
+                Triple(
+                    setOf(requester, target),
+                    CoffeeChatRequestTestFixture.FIRST_PROPOSED_AT,
+                    CoffeeChatRequestTestFixture.FIRST_PROPOSED_AT,
+                ),
+                Triple(
+                    setOf(requester, target),
+                    CoffeeChatRequestTestFixture.SECOND_PROPOSED_AT,
+                    CoffeeChatRequestTestFixture.SECOND_PROPOSED_AT,
+                ),
+            )
+        // 두 회원 행을 잠근 뒤, 저장하기 전에 읽는다.
+        val conflictQueryAt = fixture.events.indexOf("conflicts:1,2")
+        assertThat(conflictQueryAt).isGreaterThan(fixture.events.indexOf("lock:2"))
+        assertThat(conflictQueryAt).isLessThan(fixture.events.indexOf("save:1->2"))
+    }
+
+    @Test
+    fun `확정되지 않은 신청의 후보 일시와 시작 시각이 다른 확정 약속과 두 사람과 무관한 확정 약속은 신청을 막지 않는다`() {
+        (4L..9L).forEach { fixture.deeper(it) }
+        // 같은 후보 일시(월요일 19:00, 20:00)를 가진 대기·거절·철회·만료 신청. 확정된 약속이 아니다.
+        fixture.existingRequest(requesterId = 4, receiverId = 2)
+        fixture.existingRequest(requesterId = 5, receiverId = 2, status = CoffeeChatRequestStatus.REJECTED)
+        fixture.existingRequest(requesterId = 6, receiverId = 1, status = CoffeeChatRequestStatus.WITHDRAWN)
+        fixture.existingRequest(requesterId = 7, receiverId = 1, status = CoffeeChatRequestStatus.EXPIRED)
+        // 신청자와 상대의 확정 약속이지만 시작 시각이 다르다(30분 뒤). 약속 길이는 정해지지 않아 시작 시각이 같을 때만 겹침이다.
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 8,
+            status = CoffeeChatRequestStatus.CONFIRMED,
+            confirmedStartAt = CoffeeChatRequestTestFixture.FIRST_PROPOSED_AT.plusSeconds(1800),
+        )
+        fixture.existingRequest(
+            requesterId = 9,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.CONFIRMED,
+            confirmedStartAt = CoffeeChatRequestTestFixture.SECOND_PROPOSED_AT.plusSeconds(1800),
+        )
+        // 같은 시작 시각이지만 두 사람과 무관한 확정 약속.
+        fixture.existingRequest(requesterId = 8, receiverId = 9, status = CoffeeChatRequestStatus.CONFIRMED)
+
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `이미 거절되던 신청은 확정된 약속과 겹쳐도 기존 오류 코드 그대로다`() {
+        val closed = fixture.deeper(4, open = false)
+        fixture.deeper(5)
+        fixture.existingRequest(requesterId = 1, receiverId = 5, status = CoffeeChatRequestStatus.CONFIRMED)
+
+        assertThat(codeOf { service.create(requester, body(receiverMemberId = closed.value)) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-01")
+        assertThat(codeOf { service.create(requester, body(firstProposedAt = "2027-01-05T19:00:00+09:00")) })
+            .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
+        // 같은 요청 키의 재전송은 그 뒤에 충돌하는 약속이 생겨도 처음 신청을 돌려준다.
+        fixture.requests.all().forEach { fixture.requests.delete(it.requireId()) }
+        val first = service.create(requester, body(requestKey = REQUEST_KEY))
+        fixture.existingRequest(requesterId = 1, receiverId = 5, status = CoffeeChatRequestStatus.CONFIRMED)
+        assertThat(service.create(requester, body(requestKey = REQUEST_KEY)).response).isEqualTo(first.response)
+    }
+
+    @Test
     fun `자신이 커피챗을 닫아 두어도 다른 사람에게 신청할 수 있다`() {
         val closedRequester = fixture.deeper(3, open = false)
 
@@ -791,7 +891,13 @@ class CoffeeChatRequestCommandServiceTest {
 
     @Test
     fun `확정된 신청은 재신청 제한과 대기 한도에 들어가지 않는다`() {
-        fixture.existingRequest(requesterId = 1, receiverId = 2, status = CoffeeChatRequestStatus.CONFIRMED)
+        // 확정된 약속의 시작 시각은 새 후보 일시와 다르다. 같은 시작 시각이면 이력 제한이 아니라 일정 충돌(409-16)로 막힌다.
+        fixture.existingRequest(
+            requesterId = 1,
+            receiverId = 2,
+            status = CoffeeChatRequestStatus.CONFIRMED,
+            confirmedStartAt = CoffeeChatRequestTestFixture.FIRST_PROPOSED_AT.minus(Duration.ofDays(7)),
+        )
 
         assertThat(service.create(requester, body()).created).isTrue()
     }

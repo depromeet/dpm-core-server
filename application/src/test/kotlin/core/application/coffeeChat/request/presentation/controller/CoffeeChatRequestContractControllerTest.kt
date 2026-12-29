@@ -363,6 +363,19 @@ class CoffeeChatRequestContractControllerTest {
     }
 
     @Test
+    fun `후보 일시에 신청자나 상대의 확정된 커피챗이 있으면 409-16 이고 아무것도 만들지 않는다`() {
+        fixture.deeper(3)
+        fixture.existingRequest(requesterId = 3, receiverId = 2, status = CoffeeChatRequestStatus.CONFIRMED)
+
+        expectError(body(), 409, "COFFEE_CHAT_REQUEST-409-16")
+        assertThat(fixture.requests.all()).hasSize(1)
+        assertThat(fixture.inbox.all()).isEmpty()
+
+        // 두 후보 모두 그 약속과 시작 시각이 다르면 만들어진다.
+        data(authenticated(json(body(first = MONDAY_20, second = "2027-01-04T20:30:00+09:00"))), expectedStatus = 201)
+    }
+
+    @Test
     fun `요청 본문에 다른 신청자 ID 를 넣어도 로그인한 회원의 신청으로 만들어진다`() {
         val withForgedRequester = body().replaceFirst("{", """{"requesterMemberId":2,"memberId":2,"status":"CONFIRMED",""")
 

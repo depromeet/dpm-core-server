@@ -13,6 +13,7 @@ import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.exception.InvalidCoffeeChatRequestException
 import core.domain.coffeeChat.request.port.outbound.CoffeeChatRequestPersistencePort
+import core.domain.coffeeChat.request.service.CoffeeChatAppointmentConflictRule
 import core.domain.coffeeChat.request.service.CoffeeChatProposedTimeRule
 import core.domain.coffeeChat.request.vo.CoffeeChatOpenChatUrl
 import core.domain.coffeeChat.request.vo.CoffeeChatPlace
@@ -60,6 +61,14 @@ import java.time.Clock
  * 명함
  * - 신청자와 상대 모두 명함을 등록해야 한다. 판정은 [CoffeeChatRequestEligibilityChecker] 가 하고 명함 화면과 같은 사유다.
  *   신청자 명함 미등록은 COFFEE_CHAT_REQUEST-409-15, 상대 명함 미등록은 상대 자격 없음과 같은 COFFEE_CHAT_REQUEST-404-01 이다.
+ *
+ * 확정된 약속과의 충돌
+ * - 후보 일시 중 하나라도 신청자나 상대의 확정(CONFIRMED)된 약속과 겹치면 만들지 않는다(COFFEE_CHAT_REQUEST-409-16).
+ *   겹침의 기준은 수락 때의 재검사와 같은 [CoffeeChatAppointmentConflictRule] 한 곳이다. 지금은 시작 시각이 같은 경우만 겹침이다.
+ * - 대기·거절·철회·만료된 신청의 후보 일시는 약속이 아니므로 보지 않는다.
+ * - 두 회원 행을 잠근 뒤에 읽는다. 수락도 같은 두 회원 행을 잠그므로, 이 신청이 만들어지는 동안 같은 회원의 다른 신청이
+ *   확정되는 일은 이 조회보다 앞이거나 이 트랜잭션이 끝난 뒤다. 신청 뒤에 생긴 충돌은 수락 때의 재검사(409-12)가 막는다.
+ * - 5번의 다른 판정(자격, 이력 제한, 가능한 시간)을 모두 통과한 뒤 저장 직전에 본다. 이미 거절되던 요청의 오류 코드는 그대로다.
  *
  * 동시성
  * - READ_COMMITTED 로 실행한다. 기본 격리 수준에서는 잠그기 전 첫 조회에 스냅샷이 고정돼,
@@ -144,6 +153,7 @@ class CoffeeChatRequestCommandService(
         if (content.proposedTimes.any { !CoffeeChatProposedTimeRule.isWithinAvailableRange(it, availableTimes) }) {
             throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.OUT_OF_AVAILABLE_TIME)
         }
+        requireNoScheduleConflict(requesterId, content)
 
         val saved =
             coffeeChatRequestPersistencePort.save(
@@ -160,6 +170,31 @@ class CoffeeChatRequestCommandService(
             response = CoffeeChatRequestCreateResponse.of(saved, receiver, now),
             created = true,
         )
+    }
+
+    /**
+     * 후보 일시가 신청자나 상대의 확정된 약속과 겹치는지 본다. 두 회원 행을 잠근 뒤에만 부른다.
+     * 겹침 여부와 읽을 범위는 [CoffeeChatAppointmentConflictRule] 이 정하고, 여기서는 후보마다 그 규칙을 그대로 적용한다.
+     */
+    private fun requireNoScheduleConflict(
+        requesterId: MemberId,
+        content: CoffeeChatRequestContent,
+    ) {
+        val participants = listOf(requesterId, content.receiverId)
+        val conflicting =
+            content.proposedTimes.any { startAt ->
+                val range = CoffeeChatAppointmentConflictRule.searchRange(startAt)
+                val confirmedStartAts =
+                    coffeeChatRequestPersistencePort.findConfirmedStartAts(
+                        memberIds = participants,
+                        from = range.start,
+                        to = range.endInclusive,
+                    )
+                CoffeeChatAppointmentConflictRule.conflicts(startAt, confirmedStartAts)
+            }
+        if (conflicting) {
+            throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.PROPOSED_TIME_SCHEDULE_CONFLICT)
+        }
     }
 
     /**

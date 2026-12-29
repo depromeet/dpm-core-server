@@ -24,6 +24,8 @@ interface CoffeeChatRequestCommandApi {
                 "같은 상대에게 보낸 대기 신청, 거절·만료 뒤 7일 재신청 제한, 보낸 대기 신청 3건 한도. " +
                 "신청자와 상대 모두 명함을 등록해야 한다. 신청자 명함이 없으면 409(COFFEE_CHAT_REQUEST-409-15), " +
                 "상대 명함이 없으면 상대가 열어 두었더라도 404(COFFEE_CHAT_REQUEST-404-01) 다. " +
+                "후보 일시 중 하나라도 신청자나 상대의 확정된 커피챗과 시작 시각이 같으면 409(COFFEE_CHAT_REQUEST-409-16) 다. " +
+                "대기·거절·철회·만료된 신청의 후보 일시와는 겹쳐도 된다. " +
                 "새 신청은 실제 활성 기수에서만 만든다. 활성 기수가 없으면 이전 기수로 넘어가지 않고 404(COHORT-404-1) 를 반환한다. " +
                 "대기 한도·중복·재신청 제한은 기수와 무관하게 내가 보낸 신청 전체로 따진다" +
                 "(이전 기수에 보낸 신청도 응답 기한이 남았거나 거절·만료된 지 7일이 안 됐으면 포함). " +
@@ -98,7 +100,8 @@ interface CoffeeChatRequestCommandApi {
                         "COFFEE_CHAT_REQUEST-409-05 상대의 가능한 시간 밖의 일시, " +
                         "COFFEE_CHAT_REQUEST-409-06 같은 요청 키로 다른 내용의 신청이 이미 있음" +
                         "(이번 요청의 상대가 없는 회원이어도 이 오류), " +
-                        "COFFEE_CHAT_REQUEST-409-15 신청자가 명함을 등록하지 않음",
+                        "COFFEE_CHAT_REQUEST-409-15 신청자가 명함을 등록하지 않음, " +
+                        "COFFEE_CHAT_REQUEST-409-16 후보 일시에 신청자 또는 상대의 확정된 커피챗이 있음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
