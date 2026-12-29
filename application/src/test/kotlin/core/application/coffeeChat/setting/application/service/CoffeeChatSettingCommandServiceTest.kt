@@ -2,14 +2,17 @@ package core.application.coffeeChat.setting.application.service
 
 import core.application.coffeeChat.setting.application.exception.CoffeeChatSettingExceptionCode
 import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.common.exception.GlobalExceptionCode
-import core.application.member.application.exception.MemberDeletedException
-import core.application.member.application.exception.MemberNotFoundException
+import core.application.member.application.exception.MemberExceptionCode
 import core.application.support.CoffeeChatSettingTestFixture
+import core.application.support.CoffeeChatSettingTestFixture.Companion.COHORT
+import core.application.support.CoffeeChatSettingTestFixture.Companion.NEXT_COHORT
 import core.application.support.CoffeeChatSettingTestFixture.Companion.line
 import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberStatus
 import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
@@ -33,7 +36,7 @@ class CoffeeChatSettingCommandServiceTest {
     fun `가능한 시간이 한 줄도 없으면 열 수 없고 아무것도 저장하지 않는다`() {
         assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) { service.changeOpen(memberId, true) }
 
-        assertThat(fixture.settings.stored(memberId)).isNull()
+        assertThat(fixture.stored(memberId)).isNull()
     }
 
     @Test
@@ -42,7 +45,7 @@ class CoffeeChatSettingCommandServiceTest {
 
         assertThat(result.isOpen).isTrue()
         assertThat(result.autoClosed).isFalse()
-        val stored = fixture.settings.stored(memberId)!!
+        val stored = fixture.stored(memberId)!!
         assertThat(stored.isOpen).isTrue()
         assertThat(stored.availableTimes).hasSize(1)
     }
@@ -68,7 +71,7 @@ class CoffeeChatSettingCommandServiceTest {
 
         assertThat(closed.isOpen).isFalse()
         assertThat(closed.availableTimes).hasSize(1)
-        assertThat(fixture.settings.stored(memberId)!!.availableTimes).hasSize(1)
+        assertThat(fixture.stored(memberId)!!.availableTimes).hasSize(1)
     }
 
     @Test
@@ -80,7 +83,7 @@ class CoffeeChatSettingCommandServiceTest {
         assertThat(result.isOpen).isFalse()
         assertThat(result.autoClosed).isTrue()
         assertThat(result.availableTimes).isEmpty()
-        val stored = fixture.settings.stored(memberId)!!
+        val stored = fixture.stored(memberId)!!
         assertThat(stored.isOpen).isFalse()
         assertThat(stored.availableTimes).isEmpty()
     }
@@ -127,7 +130,7 @@ class CoffeeChatSettingCommandServiceTest {
             service.replaceAvailableTimes(memberId, emptyList(), isOpen = true)
         }
 
-        val stored = fixture.settings.stored(memberId)!!
+        val stored = fixture.stored(memberId)!!
         assertThat(stored.isOpen).isTrue()
         assertThat(stored.availableTimes).hasSize(1)
     }
@@ -173,10 +176,48 @@ class CoffeeChatSettingCommandServiceTest {
 
     @Test
     fun `HH mm 형식이 아니거나 하루를 벗어난 시각은 거부한다`() {
-        listOf("9:00", "24:00", "19:60", "19-00", "", "19:00:00", " 19:00").forEach { text ->
+        listOf("9:00", "24:30", "24:01", "25:00", "19:60", "19-00", "", "19:00:00", " 19:00", "24:00 ").forEach { text ->
             assertCode(CoffeeChatSettingExceptionCode.INVALID_TIME_FORMAT) { replace(line(listOf(MONDAY), text, "23:30")) }
             assertCode(CoffeeChatSettingExceptionCode.INVALID_TIME_FORMAT) { replace(line(listOf(MONDAY), "00:00", text)) }
         }
+    }
+
+    @Test
+    fun `끝 시각에 한해 24시를 받아 하루의 마지막 30분까지 등록할 수 있다`() {
+        val result =
+            replace(
+                line(listOf(MONDAY), "23:30", "24:00"),
+                line(listOf(TUESDAY), "00:00", "24:00"),
+            )
+
+        assertThat(result.availableTimes.map { it.startTime to it.endTime })
+            .containsExactly("23:30" to "24:00", "00:00" to "24:00")
+        assertThat(fixture.stored(memberId)!!.availableTimes.map { it.endMinute }).containsExactly(1440, 1440)
+        assertThat(fixture.queryService.getMySetting(memberId).availableTimes.map { it.endTime }).containsExactly("24:00", "24:00")
+    }
+
+    @Test
+    fun `24시에 시작하는 줄은 끝 시각과 무관하게 거부한다`() {
+        listOf("24:00", "00:30", "23:30").forEach { end ->
+            assertCode(CoffeeChatSettingExceptionCode.INVALID_TIME_FORMAT) { replace(line(listOf(MONDAY), "24:00", end)) }
+        }
+        assertThat(fixture.stored(memberId)).isNull()
+    }
+
+    @Test
+    fun `24시에 끝나는 줄도 같은 요일의 다른 줄과 겹치면 거부하고 맞닿기만 하면 받는다`() {
+        assertCode(CoffeeChatSettingExceptionCode.OVERLAPPED_TIME) {
+            replace(line(listOf(MONDAY), "22:00", "24:00"), line(listOf(MONDAY), "23:30", "24:00"))
+        }
+
+        // 월요일 24:00 과 화요일 00:00 은 서로 다른 요일의 줄이라 겹침 검사 대상이 아니다.
+        val result =
+            replace(
+                line(listOf(MONDAY), "22:00", "23:30"),
+                line(listOf(MONDAY), "23:30", "24:00"),
+                line(listOf(TUESDAY), "00:00", "01:00"),
+            )
+        assertThat(result.availableTimes).hasSize(3)
     }
 
     @Test
@@ -185,6 +226,7 @@ class CoffeeChatSettingCommandServiceTest {
         assertCode(CoffeeChatSettingExceptionCode.REVERSED_TIME) { replace(line(listOf(MONDAY), "19:00", "19:00")) }
         // 자정을 넘는 구간은 같은 날 안의 구간이 아니라 역전으로 본다.
         assertCode(CoffeeChatSettingExceptionCode.REVERSED_TIME) { replace(line(listOf(MONDAY), "22:00", "02:00")) }
+        assertCode(CoffeeChatSettingExceptionCode.REVERSED_TIME) { replace(line(listOf(MONDAY), "23:30", "00:00")) }
     }
 
     @Test
@@ -235,13 +277,30 @@ class CoffeeChatSettingCommandServiceTest {
     }
 
     @Test
+    fun `메모 길이는 글자 수로 세어 이모지도 한 글자로 본다`() {
+        // 이모지 하나는 UTF-16 두 칸이지만 컬럼(VARCHAR(255))과 같은 기준인 코드포인트로는 한 글자다.
+        val emoji = "\uD83D\uDE00"
+        val full = emoji.repeat(255)
+        assertThat(full.length).isEqualTo(510)
+
+        val result = replace(line(listOf(MONDAY), "19:00", "21:00", full))
+        assertThat(result.availableTimes.single().memo).isEqualTo(full)
+
+        assertCode(CoffeeChatSettingExceptionCode.MEMO_TOO_LONG) { replace(line(listOf(MONDAY), "19:00", "21:00", emoji.repeat(256))) }
+        assertCode(CoffeeChatSettingExceptionCode.MEMO_TOO_LONG) {
+            replace(line(listOf(MONDAY), "19:00", "21:00", "가".repeat(254) + emoji + "나"))
+        }
+    }
+
+    @Test
     fun `겹치지 않게 만들 수 있는 최대 줄 수까지 저장하고 넘으면 겹침 검사 전에 거부한다`() {
         val everySlot =
             listOf(MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY).flatMap { day ->
-                (0 until 47).map { slot -> line(listOf(day), clock(slot * 30), clock(slot * 30 + 30)) }
+                (0 until 48).map { slot -> line(listOf(day), clock(slot * 30), clock(slot * 30 + 30)) }
             }
-        // 같은 날 안의 구간만 받으므로 실제로 채울 수 있는 칸은 하루 47개(23:30 종료까지)다.
-        assertThat(service.replaceAvailableTimes(memberId, everySlot, isOpen = null).availableTimes).hasSize(7 * 47)
+        // 하루 48칸(마지막 칸은 23:30 ~ 24:00)을 7개 요일에 모두 채우면 정확히 최대 줄 수다.
+        assertThat(everySlot).hasSize(CoffeeChatSetting.MAX_AVAILABLE_TIMES)
+        assertThat(service.replaceAvailableTimes(memberId, everySlot, isOpen = null).availableTimes).hasSize(7 * 48)
 
         val tooMany = List(CoffeeChatSetting.MAX_AVAILABLE_TIMES + 1) { line(listOf(MONDAY), "19:00", "21:00") }
         assertCode(CoffeeChatSettingExceptionCode.TOO_MANY_AVAILABLE_TIMES) {
@@ -265,7 +324,7 @@ class CoffeeChatSettingCommandServiceTest {
     @Test
     fun `입력이 잘못되면 기존 설정을 바꾸지 않는다`() {
         service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
-        val before = fixture.settings.stored(memberId)
+        val before = fixture.stored(memberId)
 
         assertCode(CoffeeChatSettingExceptionCode.OVERLAPPED_TIME) {
             service.replaceAvailableTimes(
@@ -275,7 +334,7 @@ class CoffeeChatSettingCommandServiceTest {
             )
         }
 
-        assertThat(fixture.settings.stored(memberId)).isSameAs(before)
+        assertThat(fixture.stored(memberId)).isSameAs(before)
     }
 
     @Test
@@ -286,7 +345,7 @@ class CoffeeChatSettingCommandServiceTest {
         service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = null)
         service.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
 
-        val untouched = fixture.settings.stored(other)!!
+        val untouched = fixture.stored(other)!!
         assertThat(untouched.isOpen).isTrue()
         assertThat(untouched.availableTimes.single().daysOfWeek).containsExactly(FRIDAY)
         assertThat(fixture.events.filter { it.startsWith("save") }.map { it.substringAfter(":") })
@@ -301,24 +360,96 @@ class CoffeeChatSettingCommandServiceTest {
         service.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
 
         assertThat(fixture.events).containsExactly(
-            "lock:1", "find:1", "save:1",
-            "lock:1", "find:1", "saveOpen:1",
-            "lock:1", "find:1", "saveOpen:1",
-            "lock:1", "find:1", "save:1",
+            "lock:1", "cohort", "eligible:1", "find:1", "save:1",
+            "lock:1", "cohort", "eligible:1", "find:1", "saveOpen:1",
+            "lock:1", "cohort", "eligible:1", "find:1", "saveOpen:1",
+            "lock:1", "cohort", "eligible:1", "find:1", "save:1",
         )
     }
 
     @Test
-    fun `없는 회원이나 탈퇴 삭제된 회원은 설정을 바꿀 수 없다`() {
-        assertThatThrownBy { service.changeOpen(MemberId(99L), false) }.isInstanceOf(MemberNotFoundException::class.java)
+    fun `없는 회원이나 탈퇴 삭제된 회원은 설정을 바꿀 수 없고 자격을 묻기 전에 끝난다`() {
+        // 잠금 결과가 없는 회원(이미 영구 삭제)은 설정 행을 만들려 하지 않는다.
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { service.changeOpen(MemberId(99L), false) }
         val withdrawn = fixture.addMember(3L, status = MemberStatus.WITHDRAWN)
         val deleted = fixture.addMember(4L, deletedAt = Instant.parse("2026-12-01T00:00:00Z"))
 
         listOf(withdrawn, deleted).forEach { member ->
-            assertThatThrownBy { service.replaceAvailableTimes(member, listOf(line(listOf(MONDAY), "19:00", "21:00")), true) }
-                .isInstanceOf(MemberDeletedException::class.java)
-            assertThat(fixture.settings.stored(member)).isNull()
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) {
+                service.replaceAvailableTimes(member, listOf(line(listOf(MONDAY), "19:00", "21:00")), true)
+            }
+            assertThat(fixture.stored(member)).isNull()
         }
+        assertThat(fixture.events).containsExactly("lock:99", "lock:3", "lock:4")
+    }
+
+    @Test
+    fun `현재 기수 활동 회원이 아니면 설정을 바꿀 수 없고 저장소를 건드리지 않는다`() {
+        // 승인 대기, 역할 미배정, 활동 정지·종료, 이전 기수만 소속인 회원은 모두 현재 기수 자격이 없다.
+        val pending = fixture.addMember(5L, status = MemberStatus.PENDING, activeInCohort = null)
+        val noRole = fixture.addMember(6L, activeInCohort = null)
+        val previousCohortOnly = fixture.addMember(7L, activeInCohort = CohortId(18L))
+
+        listOf(pending, noRole, previousCohortOnly).forEach { member ->
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { service.changeOpen(member, false) }
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) {
+                service.replaceAvailableTimes(member, listOf(line(listOf(MONDAY), "19:00", "21:00")), true)
+            }
+            assertThat(fixture.stored(member)).isNull()
+        }
+        assertThat(fixture.events.filter { it.startsWith("find") || it.startsWith("save") }).isEmpty()
+    }
+
+    @Test
+    fun `자격은 회원 행을 잠근 뒤에 다시 확인하므로 그 사이 자격을 잃은 요청은 저장되지 않는다`() {
+        service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        fixture.profileCards.revoke(memberId, COHORT)
+        fixture.events.clear()
+
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { service.changeOpen(memberId, false) }
+
+        assertThat(fixture.events).containsExactly("lock:1", "cohort", "eligible:1")
+        assertThat(fixture.stored(memberId)!!.isOpen).isTrue()
+    }
+
+    @Test
+    fun `새 기수에서는 이전 기수의 열림과 가능한 시간이 넘어오지 않고 이전 기록은 그대로 남는다`() {
+        service.replaceAvailableTimes(
+            memberId,
+            listOf(line(listOf(MONDAY), "19:00", "21:00"), line(listOf(TUESDAY), "19:00", "21:00")),
+            isOpen = true,
+        )
+        fixture.switchActiveCohort(NEXT_COHORT)
+        fixture.profileCards.grant(memberId, NEXT_COHORT)
+
+        // 새 기수의 기본값은 닫힘·빈 목록이고, 가능한 시간이 없으니 바로 열 수도 없다.
+        val fresh = fixture.queryService.getMySetting(memberId)
+        assertThat(fresh.isOpen).isFalse()
+        assertThat(fresh.availableTimes).isEmpty()
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) { service.changeOpen(memberId, true) }
+
+        val saved = service.replaceAvailableTimes(memberId, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = null)
+        assertThat(saved.isOpen).isFalse()
+        assertThat(fixture.stored(memberId, NEXT_COHORT)!!.availableTimes.single().daysOfWeek).containsExactly(FRIDAY)
+
+        // 이전 기수 행은 열림·줄 모두 그대로다.
+        val previous = fixture.stored(memberId, COHORT)!!
+        assertThat(previous.isOpen).isTrue()
+        assertThat(previous.availableTimes.map { it.daysOfWeek.single() }).containsExactly(MONDAY, TUESDAY)
+
+        // 새 기수의 줄을 전부 지워도 이전 기수 행은 닫히지 않는다.
+        service.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+        assertThat(fixture.stored(memberId, COHORT)!!.isOpen).isTrue()
+        assertThat(fixture.stored(memberId, COHORT)!!.availableTimes).hasSize(2)
+    }
+
+    @Test
+    fun `활성 기수가 없으면 활성 기수 조회의 예외가 그대로 나가고 아무것도 저장하지 않는다`() {
+        fixture.switchActiveCohort(null)
+
+        assertThatThrownBy { service.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), true) }
+            .isInstanceOf(CohortNotFoundException::class.java)
+        assertThat(fixture.events.filter { it.startsWith("save") }).isEmpty()
     }
 
     private fun replace(vararg lines: CoffeeChatAvailableTimeRequest) = service.replaceAvailableTimes(memberId, lines.toList(), isOpen = null)

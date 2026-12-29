@@ -31,6 +31,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
+import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextImpl
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.context.RequestAttributeSecurityContextRepository
@@ -93,9 +94,9 @@ class CoffeeChatSettingContractControllerTest {
                 CoffeeChatSettingCommandController::class.java,
             ),
         ).containsExactlyInAnyOrder(
-            "GET /v1/coffee-chats/me/setting isAuthenticated()",
-            "PATCH /v1/coffee-chats/me/setting/open isAuthenticated()",
-            "PUT /v1/coffee-chats/me/setting/available-times isAuthenticated()",
+            "GET /v1/coffee-chats/me/setting hasAuthority('read:member')",
+            "PATCH /v1/coffee-chats/me/setting/open hasAuthority('read:member')",
+            "PUT /v1/coffee-chats/me/setting/available-times hasAuthority('read:member')",
         )
     }
 
@@ -109,6 +110,41 @@ class CoffeeChatSettingContractControllerTest {
             assertThat(mvc.perform(request).andReturn().response.status).isIn(401, 403)
         }
         assertThat(fixture.events).isEmpty()
+    }
+
+    @Test
+    fun `회원 조회 권한이 없는 토큰은 403 이고 서비스에 닿지 않는다`() {
+        // 현재 기수 역할이 없으면 read:member 가 없다(승인 대기, 역할 미배정, 활동 정지·종료, 이전 기수만 소속).
+        listOf(emptyArray(), arrayOf("read:session", "create:attendance")).forEach { authorities ->
+            listOf(
+                get(SETTING),
+                json(patch(OPEN), """{"isOpen":false}"""),
+                json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":true}"""),
+            ).forEach { request ->
+                mvc.perform(authenticated(request, authorities = authorities))
+                    .andExpect(status().isForbidden)
+                    .andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
+            }
+        }
+        assertThat(fixture.events).isEmpty()
+        assertThat(fixture.stored(MemberId(1L))).isNull()
+    }
+
+    @Test
+    fun `권한이 있어도 현재 기수 활동 회원이 아니면 조회와 변경 모두 MEMBER-404-04 다`() {
+        // 토큰의 권한은 발급 시점 기준이라, 그 뒤 자격을 잃은 회원은 서비스의 자격 확인에서 걸러진다.
+        fixture.addMember(3L, activeInCohort = null)
+
+        listOf(
+            get(SETTING),
+            json(patch(OPEN), """{"isOpen":false}"""),
+            json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":true}"""),
+        ).forEach { request ->
+            mvc.perform(authenticated(request, actorMemberId = 3))
+                .andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("MEMBER-404-04"))
+        }
+        assertThat(fixture.stored(MemberId(3L))).isNull()
     }
 
     @Test
@@ -178,11 +214,13 @@ class CoffeeChatSettingContractControllerTest {
     fun `가능한 시간 입력 오류는 종류별 오류 코드로 응답한다`() {
         mapOf(
             """{"daysOfWeek":["MONDAY"],"startTime":"7시","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-01",
-            """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"24:00"}""" to "COFFEE_CHAT_SETTING-400-01",
+            """{"daysOfWeek":["MONDAY"],"startTime":"24:00","endTime":"24:00"}""" to "COFFEE_CHAT_SETTING-400-01",
+            """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"24:30"}""" to "COFFEE_CHAT_SETTING-400-01",
             """{"daysOfWeek":["MONDAY"],"startTime":"19:10","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-02",
             """{"daysOfWeek":[],"startTime":"19:00","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-03",
             """{"daysOfWeek":["MONDAY","MONDAY"],"startTime":"19:00","endTime":"21:00"}""" to "COFFEE_CHAT_SETTING-400-04",
             """{"daysOfWeek":["MONDAY"],"startTime":"21:00","endTime":"19:00"}""" to "COFFEE_CHAT_SETTING-400-05",
+            """{"daysOfWeek":["MONDAY"],"startTime":"22:00","endTime":"02:00"}""" to "COFFEE_CHAT_SETTING-400-05",
             """$MONDAY_LINE,{"daysOfWeek":["SUNDAY","MONDAY"],"startTime":"20:30","endTime":"22:00"}""" to "COFFEE_CHAT_SETTING-400-06",
             """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"21:00","memo":"${"가".repeat(256)}"}""" to "COFFEE_CHAT_SETTING-400-07",
         ).forEach { (lines, code) ->
@@ -191,6 +229,52 @@ class CoffeeChatSettingContractControllerTest {
                 .andExpect(jsonPath("$.code").value(code))
         }
         mvc.perform(authenticated(get(SETTING))).andExpect(jsonPath("$.data.availableTimes").isEmpty)
+    }
+
+    @Test
+    fun `끝 시각 24시는 요청과 응답에서 24 00 으로 오간다`() {
+        val body = """{"availableTimes":[{"daysOfWeek":["SUNDAY"],"startTime":"23:30","endTime":"24:00"}],"isOpen":true}"""
+
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), body)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.availableTimes[0].startTime").value("23:30"))
+            .andExpect(jsonPath("$.data.availableTimes[0].endTime").value("24:00"))
+        mvc.perform(authenticated(get(SETTING)))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.availableTimes[0].endTime").value("24:00"))
+    }
+
+    @Test
+    fun `isOpen 은 JSON boolean 만 받고 숫자나 문자열은 상태를 바꾸지 못한다`() {
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":false}""")))
+            .andExpect(status().isOk)
+        fixture.events.clear()
+
+        listOf("1", "0", "\"true\"", "\"false\"", "\"\"", "1.0", "[true]", "{}").forEach { value ->
+            listOf(
+                json(patch(OPEN), """{"isOpen":$value}"""),
+                json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":$value}"""),
+                json(put(AVAILABLE_TIMES), """{"availableTimes":[],"isOpen":$value}"""),
+            ).forEach { request ->
+                val response = mvc.perform(authenticated(request)).andReturn().response
+                assertThat(response.status).describedAs("isOpen=$value").isEqualTo(400)
+                assertThat(mapper.readTree(response.contentAsString)["code"].asText())
+                    .describedAs("isOpen=$value")
+                    .isEqualTo("GLOBAL-400-01")
+            }
+        }
+
+        // 본문을 읽는 단계에서 거절되므로 서비스에 닿지 않고 저장된 설정도 그대로다.
+        assertThat(fixture.events).isEmpty()
+        val stored = fixture.stored(MemberId(1L))!!
+        assertThat(stored.isOpen).isFalse()
+        assertThat(stored.availableTimes).hasSize(1)
+
+        // JSON boolean 과 null(생략과 같음)은 그대로 받는다.
+        mvc.perform(authenticated(json(patch(OPEN), """{"isOpen":true}"""))).andExpect(status().isOk)
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":null}""")))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(true))
     }
 
     @Test
@@ -228,8 +312,8 @@ class CoffeeChatSettingContractControllerTest {
         mvc.perform(authenticated(get(SETTING), actorMemberId = 2))
             .andExpect(jsonPath("$.data.isOpen").value(false))
             .andExpect(jsonPath("$.data.availableTimes").isEmpty)
-        assertThat(fixture.settings.stored(MemberId(2L))).isNull()
-        assertThat(fixture.settings.stored(MemberId(1L))!!.isOpen).isTrue()
+        assertThat(fixture.stored(MemberId(2L))).isNull()
+        assertThat(fixture.stored(MemberId(1L))!!.isOpen).isTrue()
     }
 
     @Test
@@ -255,9 +339,14 @@ class CoffeeChatSettingContractControllerTest {
         assertThat(ref(operations.getValue(OPEN), "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatSettingResponse")
         assertThat(ref(operations.getValue(AVAILABLE_TIMES), "200"))
             .isEqualTo("#/components/schemas/CustomResponseCoffeeChatAvailableTimesReplaceResponse")
-        listOf("400", "401", "409").forEach { status ->
+        listOf("400", "401", "403", "404", "409").forEach { status ->
             assertThat(ref(operations.getValue(AVAILABLE_TIMES), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
+            assertThat(ref(operations.getValue(OPEN), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
         }
+        listOf("401", "403", "404").forEach { status ->
+            assertThat(ref(operations.getValue(SETTING), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
+        }
+        assertThat(operations.getValue(AVAILABLE_TIMES)["description"].asText()).contains("24:00")
 
         val schemas = document["components"]["schemas"]
         assertThat(schemas["CoffeeChatSettingResponse"]["properties"].fieldNames().asSequence().toList())
@@ -276,6 +365,12 @@ class CoffeeChatSettingContractControllerTest {
                 .containsExactly("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
             assertThat(properties["startTime"]["type"].asText()).isEqualTo("string")
         }
+        // 엄격한 Boolean 역직렬화를 붙여도 스펙의 타입은 boolean 이다.
+        listOf("CoffeeChatOpenUpdateRequest", "CoffeeChatAvailableTimesReplaceRequest").forEach { name ->
+            assertThat(schemas[name]["properties"]["isOpen"]["type"].asText()).isEqualTo("boolean")
+        }
+        assertThat(schemas["CoffeeChatAvailableTimesReplaceResponse"]["properties"]["autoClosed"]["description"].asText())
+            .contains("생략", "null", "false")
     }
 
     private fun ref(
@@ -309,10 +404,17 @@ class CoffeeChatSettingContractControllerTest {
     private fun authenticated(
         request: MockHttpServletRequestBuilder,
         actorMemberId: Long = 1,
+        authorities: Array<String> = arrayOf("read:member"),
     ): MockHttpServletRequestBuilder =
         request.requestAttr(
             RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
-            SecurityContextImpl(UsernamePasswordAuthenticationToken(actorMemberId.toString(), null, emptyList())),
+            SecurityContextImpl(
+                UsernamePasswordAuthenticationToken(
+                    actorMemberId.toString(),
+                    null,
+                    authorities.map(::SimpleGrantedAuthority),
+                ),
+            ),
         )
 
     @Configuration

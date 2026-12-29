@@ -3,12 +3,20 @@ package core.it.coffeeChat.setting
 import core.application.coffeeChat.setting.application.exception.CoffeeChatSettingExceptionCode
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
-import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
 import core.application.coffeeChat.setting.presentation.response.CoffeeChatAvailableTimesReplaceResponse
 import core.application.common.exception.BusinessException
+import core.application.common.exception.ExceptionCode
+import core.application.member.application.exception.MemberExceptionCode
+import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.MONDAY_EVENING
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.SATURDAY_MORNING
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.line
+import core.persistence.member.repository.MemberRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -19,17 +27,25 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.DayOfWeek
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 실제 MySQL 에서 "가능한 시간 없이 열린 설정" 이 남지 않는지 검증한다.
- * 회원 행 잠금과 그 뒤의 최신 조회는 Fake 로 재현할 수 없어 여러 스레드로 같은 회원의 설정을 동시에 바꿔 본다.
- * 업무 규칙으로 거절된 열기(409) 외의 실패(교착, 잠금 대기 초과, 무결성 오류)는 하나도 허용하지 않는다.
+ * 실제 MySQL(배포 DDL)에서 회원 행 잠금이 설정 변경·회원 영구 삭제·다른 기능의 조회를 순서대로 세우는지 검증한다.
+ *
+ * - 순서를 고정한 테스트: 한 트랜잭션이 회원 행 잠금을 쥔 채 멈춰 있는 동안 두 번째 요청이 InnoDB 잠금 대기에 들어간 것을 확인하고,
+ *   앞 트랜잭션을 끝낸 뒤 두 번째 요청의 응답과 최종 상태를 본다. 순차 실행으로는 통과할 수 없다.
+ * - 반복 경합 테스트: 여러 스레드로 같은 회원의 설정을 동시에 바꿔 "가능한 시간 없이 열린 설정"이 남지 않는지 본다.
+ *   업무 규칙으로 거절된 열기(409) 외의 실패(교착, 잠금 대기 초과, 무결성 오류)는 하나도 허용하지 않는다.
  */
 @Tag("mysql-integration")
 @EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
@@ -42,65 +58,166 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
 
     @Autowired lateinit var queryService: CoffeeChatSettingQueryService
 
+    @Autowired lateinit var members: MemberRepository
+
+    @Autowired lateinit var memberProfiles: MemberProfilePersistencePort
+
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
+
     @Autowired lateinit var jdbc: JdbcTemplate
+
+    private lateinit var fixture: CoffeeChatSettingMySqlFixture
+    private lateinit var pool: ExecutorService
 
     private val memberId = MemberId(1L)
 
     @BeforeEach
-    fun fixture() {
-        jdbc.execute("delete from coffee_chat_available_times")
-        jdbc.execute("delete from coffee_chat_settings")
-        jdbc.execute("delete from members where member_id between 1 and $MEMBER_COUNT")
-        (1..MEMBER_COUNT).forEach { id ->
-            jdbc.update(
-                "insert into members (member_id, name, signup_email, email, part, status, created_at, updated_at) " +
-                    "values (?, ?, ?, ?, 'SERVER', 'ACTIVE', '2020-01-01', '2020-01-01')",
-                id,
-                "회원$id",
-                "member$id@example.com",
-                "member$id@example.com",
-            )
-        }
+    fun setUp() {
+        fixture = CoffeeChatSettingMySqlFixture(jdbc)
+        fixture.reset()
+        (1..MEMBER_COUNT).forEach { fixture.activeMember(it.toLong()) }
+        pool = Executors.newCachedThreadPool()
+    }
+
+    @AfterEach
+    fun stopThreads() {
+        pool.shutdownNow()
+        pool.awaitTermination(30, TimeUnit.SECONDS)
     }
 
     @Test
-    fun `설정이 없는 회원은 닫힘으로 조회되고 저장한 줄은 요일 묶음과 순서 그대로 복원된다`() {
-        assertThat(queryService.getMySetting(memberId).isOpen).isFalse()
-        assertThat(queryService.getMySetting(memberId).availableTimes).isEmpty()
-        assertThat(count("select count(*) from coffee_chat_settings")).isZero()
+    fun `열기가 먼저 회원 행을 잠그면 마지막 가능한 시간 삭제는 기다렸다가 열린 설정을 함께 닫는다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = false)
 
-        val saved =
-            commandService.replaceAvailableTimes(
-                memberId,
-                listOf(
-                    line(listOf(DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.THURSDAY), "19:00", "21:30", "저녁만 가능해요"),
-                    line(DayOfWeek.values().toList(), "00:00", "00:30"),
-                    line(listOf(DayOfWeek.SATURDAY), "10:00", "23:30"),
-                ),
-                isOpen = true,
-            )
+        val open = holdOpen { commandService.changeOpen(memberId, true) }
+        val delete = pool.submit(Callable { runCatching { commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null) } })
+        assertWaitingForLock(delete, "삭제")
+        // 열기가 아직 커밋되지 않았으므로 밖에서는 닫힘·1줄 그대로 보인다.
+        assertThat(queryService.isOpen(memberId)).isFalse()
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
 
-        val read = queryService.getMySetting(memberId)
-        assertThat(read.isOpen).isTrue()
-        assertThat(read.availableTimes).isEqualTo(saved.availableTimes)
-        assertThat(read.availableTimes.map { it.daysOfWeek })
-            .containsExactly(
-                listOf(DayOfWeek.MONDAY, DayOfWeek.THURSDAY, DayOfWeek.SUNDAY),
-                DayOfWeek.values().toList(),
-                listOf(DayOfWeek.SATURDAY),
-            )
-        assertThat(read.availableTimes.map { Triple(it.startTime, it.endTime, it.memo) })
-            .containsExactly(
-                Triple("19:00", "21:30", "저녁만 가능해요"),
-                Triple("00:00", "00:30", null),
-                Triple("10:00", "23:30", null),
-            )
-        assertThat(queryService.findOpenMemberIds(listOf(memberId, MemberId(2L)))).containsExactly(memberId)
+        val opened = open.commit()
+        val deleted = delete.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
 
-        // 다시 저장하면 이전 줄은 남지 않는다.
-        commandService.replaceAvailableTimes(memberId, listOf(line(listOf(DayOfWeek.FRIDAY), "09:00", "10:00")), isOpen = null)
-        assertThat(count("select count(*) from coffee_chat_available_times where member_id = 1")).isEqualTo(1)
-        assertThat(count("select count(*) from coffee_chat_settings where member_id = 1")).isEqualTo(1)
+        assertThat(opened.isOpen).isTrue()
+        assertThat(opened.availableTimes).hasSize(1)
+        // 삭제는 열기가 커밋한 열림 상태를 읽고 판단했으므로 자동으로 닫았다고 알린다.
+        assertThat(deleted.autoClosed).isTrue()
+        assertThat(deleted.isOpen).isFalse()
+        assertFinallyClosedWithoutTimes()
+    }
+
+    @Test
+    fun `마지막 가능한 시간 삭제가 먼저 회원 행을 잠그면 열기는 기다렸다가 409 로 거절된다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = false)
+
+        val delete = holdOpen { commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null) }
+        val open = pool.submit(Callable { runCatching { commandService.changeOpen(memberId, true) } })
+        assertWaitingForLock(open, "열기")
+        // 삭제가 아직 커밋되지 않았으므로 밖에서는 가능한 시간이 남아 있는 것으로 보인다.
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+
+        val deleted = delete.commit()
+        val opened = open.get(WAIT_SECONDS, TimeUnit.SECONDS)
+
+        // 닫힌 채로 지웠으니 자동 닫힘이 아니다.
+        assertThat(deleted.autoClosed).isFalse()
+        assertThat(deleted.isOpen).isFalse()
+        // 열기는 잠금 전의 "1줄 있음"이 아니라 삭제가 커밋한 "0줄"을 읽고 거절됐다.
+        assertCode(opened.exceptionOrNull(), CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME, "열기")
+        assertFinallyClosedWithoutTimes()
+    }
+
+    @Test
+    fun `회원 영구 삭제가 먼저 회원 행을 잠그면 저장은 기다렸다가 MEMBER-404-04 로 끝나고 행을 남기지 않는다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        val purge = holdOpen { purge(1) }
+        val save =
+            pool.submit(
+                Callable { runCatching { commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true) } },
+            )
+        val open = pool.submit(Callable { runCatching { commandService.changeOpen(memberId, false) } })
+        assertWaitingForLock(save, "저장")
+        assertWaitingForLock(open, "열어두기 변경", waiters = 2)
+
+        purge.commit()
+
+        // 외래키 위반(500)이 아니라 업무 오류로 끝난다.
+        assertCode(save.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, "저장")
+        assertCode(open.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, "열어두기 변경")
+        assertThat(fixture.count("select count(*) from members where member_id = 1")).isZero()
+        assertThat(fixture.settingCount(1)).isZero()
+        assertThat(fixture.orphanRows()).isZero()
+        assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isZero()
+    }
+
+    @Test
+    fun `저장이 먼저 회원 행을 잠그면 회원 영구 삭제는 기다렸다가 방금 저장된 행까지 함께 지운다`() {
+        val save = holdOpen { commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true) }
+        val purge = pool.submit(Callable { runCatching { readCommitted().executeWithoutResult { purge(1) } } })
+        assertWaitingForLock(purge, "영구 삭제")
+
+        val saved = save.commit()
+        purge.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+
+        assertThat(saved.isOpen).isTrue()
+        assertThat(saved.availableTimes).hasSize(2)
+        assertThat(fixture.count("select count(*) from members where member_id = 1")).isZero()
+        assertThat(fixture.settingCount(1)).isZero()
+        assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isZero()
+        assertThat(fixture.orphanRows()).isZero()
+    }
+
+    @Test
+    fun `READ_COMMITTED 트랜잭션에서 회원 행을 잠근 뒤 읽은 isOpen 은 잠금을 기다리는 동안 커밋된 닫힘을 반영한다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        // 설정 변경(닫기)이 회원 행을 잠근 채 아직 커밋하지 않았다.
+        val close = holdOpen { commandService.changeOpen(memberId, false) }
+        // 신청 흐름을 흉내 낸다: READ_COMMITTED 트랜잭션에서 대상 회원 행을 잠근 뒤 같은 트랜잭션에서 열림 여부를 읽는다.
+        val request =
+            pool.submit(
+                Callable {
+                    readCommitted().execute {
+                        checkNotNull(memberProfiles.lockProfile(memberId.value))
+                        queryService.isOpen(memberId)
+                    }
+                },
+            )
+        assertWaitingForLock(request, "신청 흐름의 회원 행 잠금")
+
+        close.commit()
+
+        assertThat(request.get(WAIT_SECONDS, TimeUnit.SECONDS)).describedAs("잠금 뒤에 읽은 열림 여부").isFalse()
+    }
+
+    @Test
+    fun `잠그기 전에 먼저 읽은 REPEATABLE_READ 트랜잭션은 그 사이 커밋된 닫힘을 보지 못한다`() {
+        // 호출 계약(READ_COMMITTED 로 시작하고 잠근 뒤에 읽기)을 어겼을 때의 결과를 고정해, 계약이 왜 필요한지 남긴다.
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+        val firstRead = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+
+        val request =
+            pool.submit(
+                Callable {
+                    repeatableRead().execute {
+                        val before = queryService.isOpen(memberId)
+                        firstRead.countDown()
+                        check(closed.await(WAIT_SECONDS, TimeUnit.SECONDS))
+                        checkNotNull(memberProfiles.lockProfile(memberId.value))
+                        before to queryService.isOpen(memberId)
+                    }
+                },
+            )
+        check(firstRead.await(WAIT_SECONDS, TimeUnit.SECONDS))
+        commandService.changeOpen(memberId, false)
+        closed.countDown()
+
+        // 닫힘은 이미 커밋됐지만, 첫 조회 때 고정된 스냅샷 때문에 잠근 뒤에도 열려 있는 것으로 읽는다.
+        assertThat(request.get(WAIT_SECONDS, TimeUnit.SECONDS)).isEqualTo(true to true)
+        assertThat(queryService.isOpen(memberId)).isFalse()
     }
 
     @Test
@@ -130,8 +247,8 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
                 .describedAs("round $round 자동 닫힘")
                 .isEqualTo(open.isSuccess)
             assertThat(queryService.isOpen(memberId)).describedAs("round $round 최종 열림").isFalse()
-            assertThat(count("select count(*) from coffee_chat_available_times where member_id = 1")).isZero()
-            assertThat(openWithoutAvailableTime()).describedAs("round $round 불변식").isZero()
+            assertThat(fixture.availableTimeCount(1)).isZero()
+            assertThat(fixture.openWithoutAvailableTime()).describedAs("round $round 불변식").isZero()
             if (open.isSuccess) openedFirst++ else deletedFirst++
         }
 
@@ -146,7 +263,7 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
         val sampler =
             Thread {
                 while (sampling.get()) {
-                    if (openWithoutAvailableTime() > 0) violationSeen.set(true)
+                    if (fixture.openWithoutAvailableTime() > 0) violationSeen.set(true)
                 }
             }.apply { start() }
 
@@ -170,7 +287,7 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
                 val setting = queryService.getSetting(memberId)
                 assertThat(setting.isOpen && setting.availableTimes.isEmpty()).describedAs("round $round 최종 상태").isFalse()
                 assertThat(setting.availableTimes.size).isIn(0, 1, 2)
-                assertThat(count("select count(*) from coffee_chat_settings where member_id = 1")).isEqualTo(1)
+                assertThat(fixture.settingCount(1)).isEqualTo(1)
             }
         } finally {
             sampling.set(false)
@@ -183,7 +300,6 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     @Test
     fun `같은 회원의 동시 최초 저장은 설정 행 하나와 한 요청의 줄만 남긴다`() {
         repeat(FIRST_SAVE_ROUNDS) { round ->
-            jdbc.execute("delete from coffee_chat_available_times")
             jdbc.execute("delete from coffee_chat_settings")
 
             val results =
@@ -201,7 +317,7 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
             results.forEachIndexed { index, result ->
                 assertThat(result.exceptionOrNull()).describedAs("round $round 요청 $index").isNull()
             }
-            assertThat(count("select count(*) from coffee_chat_settings where member_id = 1")).isEqualTo(1)
+            assertThat(fixture.settingCount(1)).isEqualTo(1)
             val setting = queryService.getSetting(memberId)
             assertThat(setting.isOpen).isTrue()
             assertThat(setting.availableTimes).hasSize(2)
@@ -212,7 +328,6 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     @Test
     fun `설정이 없는 회원의 열기와 첫 가능한 시간 등록이 동시에 와도 순서대로 처리된다`() {
         repeat(FIRST_SAVE_ROUNDS) { round ->
-            jdbc.execute("delete from coffee_chat_available_times")
             jdbc.execute("delete from coffee_chat_settings")
 
             val results =
@@ -229,7 +344,7 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
             // 등록이 먼저 끝났을 때만 열기가 성공한다.
             assertThat(queryService.isOpen(memberId)).isEqualTo(results[0].isSuccess)
             assertThat(queryService.getSetting(memberId).availableTimes).hasSize(1)
-            assertThat(openWithoutAvailableTime()).isZero()
+            assertThat(fixture.openWithoutAvailableTime()).isZero()
         }
     }
 
@@ -249,9 +364,9 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
             results.forEachIndexed { index, result ->
                 assertThat(result.exceptionOrNull()).describedAs("round $round 요청 $index").isNull()
             }
-            assertThat(count("select count(*) from coffee_chat_settings")).isEqualTo(MEMBER_COUNT)
+            assertThat(fixture.count("select count(*) from coffee_chat_settings")).isEqualTo(MEMBER_COUNT)
             assertThat(queryService.findOpenMemberIds((1..MEMBER_COUNT).map { MemberId(it.toLong()) })).hasSize(MEMBER_COUNT)
-            assertThat(count("select count(*) from coffee_chat_available_times")).isBetween(MEMBER_COUNT, MEMBER_COUNT * 2)
+            assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isBetween(MEMBER_COUNT, MEMBER_COUNT * 2)
 
             // 다음 회차는 모두 지우는 요청과 다시 등록하는 요청을 섞는다.
             val cleared =
@@ -259,28 +374,152 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
                     commandService.replaceAvailableTimes(MemberId((index + 1).toLong()), emptyList(), isOpen = null)
                 }
             cleared.forEach { assertThat(it.exceptionOrNull()).isNull() }
-            assertThat(count("select count(*) from coffee_chat_available_times")).isZero()
-            assertThat(openWithoutAvailableTime()).isZero()
+            assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isZero()
+            assertThat(fixture.openWithoutAvailableTime()).isZero()
         }
+    }
+
+    @Test
+    fun `회원 영구 삭제와 같은 회원의 설정 변경이 동시에 와도 교착이나 외래키 오류 없이 끝나고 고아 행이 남지 않는다`() {
+        var appliedBeforeDelete = 0
+        var rejectedAfterDelete = 0
+
+        repeat(PURGE_ROUNDS) { round ->
+            val id = 100L + round
+            val target = MemberId(id)
+            fixture.activeMember(id)
+            commandService.replaceAvailableTimes(target, listOf(MONDAY_EVENING), isOpen = true)
+
+            val results =
+                runConcurrently<Any>(4) { index ->
+                    when (index) {
+                        0 -> readCommitted().executeWithoutResult { purge(id) }
+                        1 -> commandService.replaceAvailableTimes(target, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+                        2 -> commandService.changeOpen(target, false)
+                        else -> commandService.replaceAvailableTimes(target, emptyList(), isOpen = null)
+                    }
+                }
+
+            assertThat(results[0].exceptionOrNull()).describedAs("round $round 영구 삭제").isNull()
+            // 설정 변경은 삭제보다 먼저 잠갔으면 성공하고, 삭제 뒤에 잠갔으면 MEMBER-404-04 다. 그 밖의 실패는 없어야 한다.
+            results.drop(1).forEachIndexed { index, result ->
+                val failure = result.exceptionOrNull()
+                if (failure == null) {
+                    appliedBeforeDelete++
+                } else {
+                    assertCode(failure, MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, "round $round 요청 ${index + 1}")
+                    rejectedAfterDelete++
+                }
+            }
+            assertThat(fixture.count("select count(*) from members where member_id = ?", id)).describedAs("round $round 회원").isZero()
+            assertThat(fixture.settingCount(id)).describedAs("round $round 설정").isZero()
+            assertThat(fixture.orphanRows()).describedAs("round $round 고아 행").isZero()
+        }
+
+        println(
+            "[coffee-chat-setting] 영구 삭제 대 설정 변경 ${PURGE_ROUNDS}회(회당 변경 3건): " +
+                "삭제 전 반영 $appliedBeforeDelete, 삭제 후 거절 $rejectedAfterDelete",
+        )
+        assertThat(appliedBeforeDelete + rejectedAfterDelete).isEqualTo(PURGE_ROUNDS * 3)
+        // 다른 회원의 행은 건드리지 않는다.
+        assertThat(fixture.count("select count(*) from members where member_id between 1 and $MEMBER_COUNT")).isEqualTo(MEMBER_COUNT)
+    }
+
+    /** 영구 삭제 서비스가 실행하는 저장소 호출 그대로: 회원 행을 잠근 뒤 회원과 딸린 행을 지운다. */
+    private fun purge(memberId: Long) {
+        check(members.lockApprovalTargets(listOf(memberId)).isNotEmpty())
+        members.hardDeleteById(MemberId(memberId))
+    }
+
+    private fun assertFinallyClosedWithoutTimes() {
+        assertThat(queryService.isOpen(memberId)).describedAs("최종 열림").isFalse()
+        assertThat(fixture.availableTimeCount(1)).describedAs("최종 가능한 시간 줄 수").isZero()
+        assertThat(fixture.openWithoutAvailableTime()).describedAs("불변식").isZero()
     }
 
     private fun assertCannotOpen(
         failure: Throwable,
         description: String,
+    ) = assertCode(failure, CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME, description)
+
+    private fun assertCode(
+        failure: Throwable?,
+        expected: ExceptionCode,
+        description: String,
     ) {
         assertThat(failure).describedAs(description).isInstanceOf(BusinessException::class.java)
-        assertThat((failure as BusinessException).getCode())
-            .describedAs(description)
-            .isEqualTo(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME)
+        assertThat((failure as BusinessException).getCode()).describedAs(description).isEqualTo(expected)
     }
 
-    private fun openWithoutAvailableTime(): Int =
-        count(
-            "select count(*) from coffee_chat_settings s where s.is_open = true " +
-                "and not exists (select 1 from coffee_chat_available_times t where t.member_id = s.member_id)",
-        )
+    private fun readCommitted(): TransactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 
-    private fun count(sql: String): Int = requireNotNull(jdbc.queryForObject(sql, Int::class.java))
+    private fun repeatableRead(): TransactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ }
+
+    /**
+     * [action] 을 READ_COMMITTED 트랜잭션 안에서 실행한 뒤 커밋하지 않고 멈춰 둔다.
+     * 서비스 메서드는 이 바깥 트랜잭션에 참여하므로, 서비스가 잡은 회원 행 잠금이 [HeldTransaction.commit] 까지 유지된다.
+     */
+    private fun <T : Any> holdOpen(action: () -> T): HeldTransaction<T> {
+        val acted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val future =
+            pool.submit(
+                Callable {
+                    readCommitted().execute {
+                        val value =
+                            try {
+                                action()
+                            } finally {
+                                acted.countDown()
+                            }
+                        check(release.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "앞 트랜잭션을 끝내라는 신호가 오지 않았습니다" }
+                        value
+                    }!!
+                },
+            )
+        check(acted.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "앞 트랜잭션이 시작되지 않았습니다" }
+        // action 이 실패했다면 여기서 바로 드러낸다.
+        if (future.isDone) future.get()
+        return HeldTransaction(future, release)
+    }
+
+    private class HeldTransaction<T>(
+        private val future: Future<T>,
+        private val release: CountDownLatch,
+    ) {
+        fun commit(): T {
+            release.countDown()
+            return future.get(WAIT_SECONDS, TimeUnit.SECONDS)
+        }
+    }
+
+    /**
+     * 요청이 끝나지 않았고 이 스키마의 members 행 잠금을 기다리고 있음을 확인한다.
+     * 시간만 재면 단순히 느린 요청과 구분되지 않으므로 InnoDB 가 보고하는 잠금 대기를 직접 본다.
+     */
+    private fun assertWaitingForLock(
+        request: Future<*>,
+        description: String,
+        waiters: Int = 1,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (memberRowLockWaiters() < waiters && !request.isDone && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
+        assertThat(request.isDone).describedAs("$description 요청은 앞 트랜잭션이 끝날 때까지 끝나면 안 된다").isFalse()
+        assertThat(memberRowLockWaiters()).describedAs("$description 요청이 회원 행 잠금 대기 중").isGreaterThanOrEqualTo(waiters)
+        // 잠금 대기에 들어간 뒤에도 잠시 그대로인지 한 번 더 본다.
+        Thread.sleep(LOCK_HOLD_PROOF_MILLIS)
+        assertThat(request.isDone).describedAs("$description 요청은 잠금이 풀리기 전에 끝나면 안 된다").isFalse()
+    }
+
+    /** 이 스키마의 members 테이블 잠금을 기다리는 요청 수. */
+    private fun memberRowLockWaiters(): Int =
+        fixture.count(
+            "select count(*) from performance_schema.data_lock_waits w " +
+                "join performance_schema.data_locks l on l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID " +
+                "where l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = 'members'",
+        )
 
     private fun <T> runConcurrently(
         count: Int,
@@ -288,25 +527,20 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     ): List<Result<T>> {
         val ready = CountDownLatch(count)
         val start = CountDownLatch(1)
-        val pool = Executors.newFixedThreadPool(count)
-        try {
-            val futures =
-                (0 until count).map { index ->
-                    pool.submit(
-                        Callable {
-                            ready.countDown()
-                            start.await()
-                            runCatching { task(index) }
-                        },
-                    )
-                }
-            ready.await()
-            start.countDown()
-            // 교착이나 잠금 대기로 멈추면 여기서 TimeoutException 으로 테스트가 실패한다.
-            return futures.map { it.get(60, TimeUnit.SECONDS) }
-        } finally {
-            pool.shutdownNow()
-        }
+        val futures =
+            (0 until count).map { index ->
+                pool.submit(
+                    Callable {
+                        ready.countDown()
+                        start.await()
+                        runCatching { task(index) }
+                    },
+                )
+            }
+        ready.await()
+        start.countDown()
+        // 교착이나 잠금 대기로 멈추면 여기서 TimeoutException 으로 테스트가 실패한다.
+        return futures.map { it.get(60, TimeUnit.SECONDS) }
     }
 
     companion object {
@@ -316,20 +550,19 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
         private const val MIXED_THREADS = 12
         private const val FIRST_SAVE_ROUNDS = 15
         private const val FIRST_SAVE_THREADS = 8
-
-        private val MONDAY_EVENING = line(listOf(DayOfWeek.MONDAY), "19:00", "21:00")
-        private val SATURDAY_MORNING = line(listOf(DayOfWeek.SATURDAY), "10:00", "12:00")
-
-        private fun line(
-            days: List<DayOfWeek>,
-            start: String,
-            end: String,
-            memo: String? = null,
-        ) = CoffeeChatAvailableTimeRequest(daysOfWeek = days, startTime = start, endTime = end, memo = memo)
+        private const val PURGE_ROUNDS = 20
+        private const val WAIT_SECONDS = 30L
+        private const val LOCK_HOLD_PROOF_MILLIS = 300L
 
         @JvmStatic
         @BeforeAll
         fun requireDisposableLocalDatabase() = AttendanceConcurrencyMySqlIntegrationTest.requireDisposableLocalDatabase()
+
+        @JvmStatic
+        @AfterAll
+        fun cleanUp(
+            @Autowired jdbc: JdbcTemplate,
+        ) = CoffeeChatSettingMySqlFixture.cleanUp(jdbc)
 
         @JvmStatic
         @DynamicPropertySource

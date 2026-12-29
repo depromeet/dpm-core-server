@@ -3,26 +3,42 @@ package core.application.support
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
 import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
+import core.application.cohort.application.exception.CohortNotFoundException
+import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberPart
 import core.domain.member.enums.MemberStatus
 import core.domain.member.port.outbound.MemberProfile
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
+import core.domain.member.port.outbound.query.MemberProfileCard
 import core.domain.member.vo.MemberId
 import java.time.DayOfWeek
 import java.time.Instant
 
-/** Fake 포트와 실제 커피챗 설정 서비스를 조립한다. [events] 는 회원 행 잠금과 저장소 호출 순서를 기록한다. */
+/**
+ * Fake 포트와 실제 커피챗 설정 서비스를 조립한다. [events] 는 회원 행 잠금·활성 기수 조회·자격 확인·저장소 호출 순서를 기록한다.
+ * 활성 기수는 [cohorts] 로, 현재 기수 활동 회원 자격은 [profileCards] 로 바꿔 가며 시험한다.
+ */
 class CoffeeChatSettingTestFixture {
     val events = mutableListOf<String>()
-    val settings = FakeCoffeeChatSettingPersistencePort(events)
+    val cohorts = FakeActiveCohortQuery(events)
+    val profileCards = FakeMemberProfileCardPort(events)
+    val settings = FakeCoffeeChatSettingPersistencePort(events, profileCards::isCurrentCohortMember)
     val members = FakeMemberProfileLockPort(events)
-    val commandService = CoffeeChatSettingCommandService(settings, members)
-    val queryService = CoffeeChatSettingQueryService(settings)
+    val commandService = CoffeeChatSettingCommandService(settings, members, profileCards, cohorts)
+    val queryService = CoffeeChatSettingQueryService(settings, profileCards, cohorts)
 
+    /**
+     * 회원 행을 만든다. [activeInCohort] 가 있으면 그 기수의 활동 회원 자격도 준다(기본은 지금 활성 기수).
+     * 자격 없는 회원(승인 대기, 역할 미배정, 활동 정지·종료, 이전 기수만 소속)은 [activeInCohort] 를 null 로 준다.
+     */
     fun addMember(
         memberId: Long,
         status: MemberStatus = MemberStatus.ACTIVE,
         deletedAt: Instant? = null,
+        activeInCohort: CohortId? = cohorts.activeCohortId,
     ): MemberId {
         members.profiles[memberId] =
             MemberProfile(
@@ -33,17 +49,34 @@ class CoffeeChatSettingTestFixture {
                 deletedAt = deletedAt,
                 completedAt = Instant.parse("2026-01-01T00:00:00Z"),
             )
+        if (activeInCohort != null) profileCards.grant(MemberId(memberId), activeInCohort)
         return MemberId(memberId)
     }
+
+    /** 활성 기수를 바꾼다. 회원 자격은 따로 [FakeMemberProfileCardPort.grant] 로 준다. */
+    fun switchActiveCohort(cohortId: CohortId?) {
+        cohorts.activeCohortId = cohortId
+    }
+
+    /** [cohortId] 기수(기본은 지금 활성 기수)에 저장된 설정. */
+    fun stored(
+        memberId: MemberId,
+        cohortId: CohortId = requireNotNull(cohorts.activeCohortId),
+    ): CoffeeChatSetting? = settings.stored(memberId, cohortId)
 
     /** 컨텍스트를 공유하는 테스트가 메서드마다 처음 상태로 되돌릴 때 쓴다. */
     fun reset() {
         settings.clear()
         members.profiles.clear()
+        profileCards.clear()
+        cohorts.activeCohortId = COHORT
         events.clear()
     }
 
     companion object {
+        val COHORT = CohortId(19L)
+        val NEXT_COHORT = CohortId(20L)
+
         fun line(
             days: List<DayOfWeek?>?,
             start: String?,
@@ -76,4 +109,68 @@ class FakeMemberProfileLockPort(
     override fun resetCompletion(memberId: Long): Unit = throw UnsupportedOperationException()
 
     override fun hasAppleAccount(memberId: Long): Boolean = throw UnsupportedOperationException()
+}
+
+/** 활성 기수 조회만 흉내 낸다. 활성 기수가 없으면 실제 서비스처럼 [CohortNotFoundException] 을 던진다. */
+class FakeActiveCohortQuery(
+    private val events: MutableList<String>,
+) : CohortQueryUseCase {
+    var activeCohortId: CohortId? = CoffeeChatSettingTestFixture.COHORT
+
+    @Synchronized
+    override fun getActiveCohortId(): CohortId {
+        events += "cohort"
+        return activeCohortId ?: throw CohortNotFoundException()
+    }
+
+    override fun getActiveCohortValue(): String = getActiveCohortId().value.toString()
+
+    override fun findActiveCohortId(): CohortId? = activeCohortId
+}
+
+/** 현재 기수 활동 회원 자격(디퍼 프로필 카드 조회 기준)을 (회원, 기수) 집합으로 흉내 낸다. */
+class FakeMemberProfileCardPort(
+    private val events: MutableList<String>,
+) : MemberProfileCardPersistencePort {
+    private val granted = mutableSetOf<Pair<Long, Long>>()
+
+    @Synchronized
+    fun grant(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ) {
+        granted += memberId.value to cohortId.value
+    }
+
+    @Synchronized
+    fun revoke(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ) {
+        granted -= memberId.value to cohortId.value
+    }
+
+    @Synchronized
+    fun clear() = granted.clear()
+
+    @Synchronized
+    fun isCurrentCohortMember(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): Boolean = (memberId.value to cohortId.value) in granted
+
+    @Synchronized
+    override fun findCurrentCohortProfile(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): MemberProfileCard? {
+        events += "eligible:${memberId.value}"
+        if (!isCurrentCohortMember(memberId, cohortId)) return null
+        return MemberProfileCard(
+            memberId = memberId.value,
+            name = "회원${memberId.value}",
+            teamNumber = null,
+            part = null,
+        )
+    }
 }

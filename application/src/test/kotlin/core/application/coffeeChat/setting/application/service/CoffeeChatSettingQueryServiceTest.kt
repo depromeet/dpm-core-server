@@ -1,9 +1,16 @@
 package core.application.coffeeChat.setting.application.service
 
+import core.application.common.exception.BusinessException
+import core.application.member.application.exception.MemberExceptionCode
 import core.application.support.CoffeeChatSettingTestFixture
+import core.application.support.CoffeeChatSettingTestFixture.Companion.COHORT
+import core.application.support.CoffeeChatSettingTestFixture.Companion.NEXT_COHORT
 import core.application.support.CoffeeChatSettingTestFixture.Companion.line
+import core.domain.cohort.vo.CohortId
+import core.domain.member.enums.MemberStatus
 import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.time.DayOfWeek.MONDAY
 import java.time.DayOfWeek.THURSDAY
@@ -22,7 +29,7 @@ class CoffeeChatSettingQueryServiceTest {
         assertThat(service.isOpen(memberId)).isFalse()
         assertThat(service.getSetting(memberId).availableTimes).isEmpty()
         // 조회만으로 설정 행을 만들지 않는다.
-        assertThat(fixture.settings.stored(memberId)).isNull()
+        assertThat(fixture.stored(memberId)).isNull()
     }
 
     @Test
@@ -57,5 +64,52 @@ class CoffeeChatSettingQueryServiceTest {
         // 닫아도 등록한 가능한 시간은 남아 있어 다시 열 수 있다.
         assertThat(service.getSetting(closed).availableTimes).hasSize(1)
         assertThat(service.isOpen(MemberId(99L))).isFalse()
+    }
+
+    @Test
+    fun `현재 기수 활동 회원이 아니면 본인 설정 조회는 MEMBER-404-04 다`() {
+        val pending = fixture.addMember(5L, status = MemberStatus.PENDING, activeInCohort = null)
+        val previousCohortOnly = fixture.addMember(6L, activeInCohort = CohortId(18L))
+
+        listOf(pending, previousCohortOnly, MemberId(99L)).forEach { member ->
+            assertThatThrownBy { service.getMySetting(member) }
+                .isInstanceOfSatisfying(BusinessException::class.java) {
+                    assertThat(it.getCode()).isEqualTo(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
+                }
+        }
+        assertThat(fixture.events.filter { it.startsWith("find") }).isEmpty()
+    }
+
+    @Test
+    fun `열어 둔 회원이 자격을 잃으면 닫힌 것으로 보고 열어 둔 회원 목록에서도 빠진다`() {
+        val stillActive = fixture.addMember(2L)
+        listOf(memberId, stillActive).forEach {
+            fixture.commandService.replaceAvailableTimes(it, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        }
+        // 정지·종료·탈퇴·역할 회수처럼 현재 기수 자격만 사라지고 설정 행은 열린 채 남아 있는 상태.
+        fixture.profileCards.revoke(memberId, COHORT)
+
+        assertThat(fixture.stored(memberId)!!.isOpen).isTrue()
+        assertThat(service.isOpen(memberId)).isFalse()
+        assertThat(service.findOpenMemberIds(listOf(memberId, stillActive))).containsExactly(stillActive)
+        val setting = service.getSetting(memberId)
+        assertThat(setting.isOpen).isFalse()
+        assertThat(setting.availableTimes).isEmpty()
+    }
+
+    @Test
+    fun `조회는 활성 기수의 설정만 보므로 기수가 바뀌면 이전 기수에서 열어 둔 회원도 닫힘으로 보인다`() {
+        fixture.commandService.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+        assertThat(service.isOpen(memberId)).isTrue()
+
+        fixture.switchActiveCohort(NEXT_COHORT)
+        fixture.profileCards.grant(memberId, NEXT_COHORT)
+
+        assertThat(service.isOpen(memberId)).isFalse()
+        assertThat(service.findOpenMemberIds(listOf(memberId))).isEmpty()
+        assertThat(service.getSetting(memberId).availableTimes).isEmpty()
+        assertThat(service.getSetting(memberId).cohortId).isEqualTo(NEXT_COHORT)
+        // 이전 기수 기록은 남아 있다.
+        assertThat(fixture.stored(memberId, COHORT)!!.isOpen).isTrue()
     }
 }

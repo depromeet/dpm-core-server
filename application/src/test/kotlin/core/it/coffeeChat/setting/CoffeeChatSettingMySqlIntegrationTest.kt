@@ -1,0 +1,477 @@
+package core.it.coffeeChat.setting
+
+import core.application.coffeeChat.setting.application.exception.CoffeeChatSettingExceptionCode
+import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
+import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
+import core.application.common.exception.BusinessException
+import core.application.common.exception.ExceptionCode
+import core.application.member.application.exception.MemberExceptionCode
+import core.domain.member.vo.MemberId
+import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.CORE
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.CURRENT_COHORT
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.DEEPER
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.MONDAY_EVENING
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.ORGANIZER
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.PREVIOUS_COHORT
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.SATURDAY_MORNING
+import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.line
+import core.persistence.member.repository.MemberRepository
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.DayOfWeek
+
+/**
+ * 배포 DDL(외래키·CHECK 포함) 위에서 커피챗 설정의 저장 구조를 검증한다.
+ * - 회원 영구 삭제가 외래키(ON DELETE CASCADE)로 설정과 가능한 시간을 함께 지우는지
+ * - DB CHECK 가 애플리케이션 검증과 같은 경계를 지키는지
+ * - 설정이 기수마다 따로이고, 현재 기수 활동 회원만 쓰고 읽히는지
+ * 동시 요청과 잠금 순서는 [CoffeeChatSettingConcurrencyMySqlIntegrationTest] 가 맡는다.
+ */
+@Tag("mysql-integration")
+@EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
+@SpringBootTest(
+    classes = [CoffeeChatSettingMySqlIntegrationTestApplication::class],
+    webEnvironment = SpringBootTest.WebEnvironment.NONE,
+)
+class CoffeeChatSettingMySqlIntegrationTest {
+    @Autowired lateinit var commandService: CoffeeChatSettingCommandService
+
+    @Autowired lateinit var queryService: CoffeeChatSettingQueryService
+
+    @Autowired lateinit var members: MemberRepository
+
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired lateinit var jdbc: JdbcTemplate
+
+    private lateinit var fixture: CoffeeChatSettingMySqlFixture
+
+    @BeforeEach
+    fun setUp() {
+        fixture = CoffeeChatSettingMySqlFixture(jdbc)
+        fixture.reset()
+    }
+
+    @Test
+    fun `테스트 스키마의 두 테이블에는 배포 DDL 의 외래키와 CHECK 가 걸려 있다`() {
+        val foreignKeys =
+            jdbc.queryForList(
+                "select rc.TABLE_NAME, rc.CONSTRAINT_NAME, rc.REFERENCED_TABLE_NAME, rc.DELETE_RULE " +
+                    "from information_schema.REFERENTIAL_CONSTRAINTS rc " +
+                    "where rc.CONSTRAINT_SCHEMA = database() " +
+                    "and rc.TABLE_NAME in ('coffee_chat_settings', 'coffee_chat_available_times') order by rc.TABLE_NAME",
+            ).map { row -> listOf("TABLE_NAME", "CONSTRAINT_NAME", "REFERENCED_TABLE_NAME", "DELETE_RULE").map { row[it].toString() } }
+        assertThat(foreignKeys).containsExactly(
+            listOf("coffee_chat_available_times", "fk_coffee_chat_available_times_setting", "coffee_chat_settings", "CASCADE"),
+            listOf("coffee_chat_settings", "fk_coffee_chat_settings_member", "members", "CASCADE"),
+        )
+
+        val checks =
+            jdbc.queryForList(
+                "select tc.CONSTRAINT_NAME, tc.ENFORCED from information_schema.TABLE_CONSTRAINTS tc " +
+                    "where tc.CONSTRAINT_SCHEMA = database() and tc.TABLE_NAME = 'coffee_chat_available_times' " +
+                    "and tc.CONSTRAINT_TYPE = 'CHECK' order by tc.CONSTRAINT_NAME",
+            ).map { row -> row["CONSTRAINT_NAME"].toString() to row["ENFORCED"].toString() }
+        assertThat(checks).containsExactly(
+            "chk_coffee_chat_available_times_days" to "YES",
+            "chk_coffee_chat_available_times_range" to "YES",
+        )
+    }
+
+    @Test
+    fun `저장한 줄은 요일 묶음과 순서 그대로 복원되고 끝 시각 24시도 그대로 돌아온다`() {
+        fixture.activeMember(1)
+        fixture.activeMember(2)
+        val memberId = MemberId(1)
+        assertThat(queryService.getMySetting(memberId).isOpen).isFalse()
+        assertThat(queryService.getMySetting(memberId).availableTimes).isEmpty()
+        assertThat(fixture.settingCount(1)).isZero()
+
+        val saved =
+            commandService.replaceAvailableTimes(
+                memberId,
+                listOf(
+                    line(listOf(DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.THURSDAY), "19:00", "21:30", "저녁만 가능해요 \uD83D\uDE00"),
+                    line(DayOfWeek.values().toList(), "00:00", "00:30"),
+                    line(listOf(DayOfWeek.SATURDAY), "23:30", "24:00"),
+                ),
+                isOpen = true,
+            )
+
+        val read = queryService.getMySetting(memberId)
+        assertThat(read.isOpen).isTrue()
+        assertThat(read.availableTimes).isEqualTo(saved.availableTimes)
+        assertThat(read.availableTimes.map { it.daysOfWeek })
+            .containsExactly(
+                listOf(DayOfWeek.MONDAY, DayOfWeek.THURSDAY, DayOfWeek.SUNDAY),
+                DayOfWeek.values().toList(),
+                listOf(DayOfWeek.SATURDAY),
+            )
+        assertThat(read.availableTimes.map { Triple(it.startTime, it.endTime, it.memo) })
+            .containsExactly(
+                Triple("19:00", "21:30", "저녁만 가능해요 \uD83D\uDE00"),
+                Triple("00:00", "00:30", null),
+                Triple("23:30", "24:00", null),
+            )
+        assertThat(fixture.count("select max(end_minute) from coffee_chat_available_times")).isEqualTo(1440)
+        assertThat(queryService.findOpenMemberIds(listOf(memberId, MemberId(2)))).containsExactly(memberId)
+
+        // 다시 저장하면 이전 줄은 남지 않고 설정 행은 그대로 하나다.
+        commandService.replaceAvailableTimes(memberId, listOf(line(listOf(DayOfWeek.FRIDAY), "09:00", "10:00")), isOpen = null)
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+        assertThat(fixture.settingCount(1)).isEqualTo(1)
+    }
+
+    @Test
+    fun `메모는 이모지를 포함해 255글자까지 저장되고 컬럼 크기를 넘지 않는다`() {
+        fixture.activeMember(1)
+        val memo = "\uD83D\uDE00".repeat(255)
+
+        commandService.replaceAvailableTimes(MemberId(1), listOf(line(listOf(DayOfWeek.MONDAY), "19:00", "21:00", memo)), isOpen = null)
+
+        assertThat(queryService.getMySetting(MemberId(1)).availableTimes.single().memo).isEqualTo(memo)
+        assertThat(fixture.count("select char_length(memo) from coffee_chat_available_times")).isEqualTo(255)
+        assertCode(CoffeeChatSettingExceptionCode.MEMO_TOO_LONG) {
+            commandService.replaceAvailableTimes(
+                MemberId(1),
+                listOf(line(listOf(DayOfWeek.MONDAY), "19:00", "21:00", memo + "가")),
+                isOpen = null,
+            )
+        }
+    }
+
+    @Test
+    fun `회원을 영구 삭제하면 모든 기수의 설정과 가능한 시간이 함께 지워지고 다른 회원 것은 남는다`() {
+        // 1번은 이전 기수와 현재 기수 양쪽에 설정이 있고, 2번은 현재 기수에만 있다.
+        fixture.activeMember(1)
+        fixture.activeMember(2)
+        fixture.insertSetting(memberId = 1, cohortId = PREVIOUS_COHORT, open = true, lines = 3)
+        commandService.replaceAvailableTimes(MemberId(1), listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+        commandService.replaceAvailableTimes(MemberId(2), listOf(MONDAY_EVENING), isOpen = true)
+        assertThat(fixture.settingCount(1)).isEqualTo(2)
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(5)
+
+        readCommitted().executeWithoutResult { purge(1) }
+
+        assertThat(fixture.count("select count(*) from members where member_id = 1")).isZero()
+        assertThat(fixture.settingCount(1)).isZero()
+        assertThat(fixture.count("select count(*) from coffee_chat_settings")).isEqualTo(1)
+        assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isEqualTo(1)
+        assertThat(fixture.orphanRows()).isZero()
+        // 다른 회원의 설정은 그대로 읽힌다.
+        val other = queryService.getMySetting(MemberId(2))
+        assertThat(other.isOpen).isTrue()
+        assertThat(other.availableTimes).hasSize(1)
+        assertThat(queryService.findOpenMemberIds(listOf(MemberId(1), MemberId(2)))).containsExactly(MemberId(2))
+    }
+
+    @Test
+    fun `영구 삭제 트랜잭션이 롤백되면 회원과 설정 가능한 시간이 그대로 남는다`() {
+        fixture.activeMember(1)
+        fixture.insertSetting(memberId = 1, cohortId = PREVIOUS_COHORT, open = true, lines = 2)
+        commandService.replaceAvailableTimes(MemberId(1), listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+
+        readCommitted().executeWithoutResult { status ->
+            purge(1)
+            // 같은 트랜잭션 안에서는 이미 지워진 것으로 보인다.
+            assertThat(fixture.settingCount(1)).isZero()
+            assertThat(fixture.count("select count(*) from coffee_chat_available_times")).isZero()
+            status.setRollbackOnly()
+        }
+
+        assertThat(fixture.count("select count(*) from members where member_id = 1")).isEqualTo(1)
+        assertThat(fixture.settingCount(1)).isEqualTo(2)
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(4)
+        val setting = queryService.getMySetting(MemberId(1))
+        assertThat(setting.isOpen).isTrue()
+        assertThat(setting.availableTimes).hasSize(2)
+    }
+
+    @Test
+    fun `이미 영구 삭제된 회원의 저장 요청은 외래키 오류가 아니라 MEMBER-404-04 로 끝나고 행을 남기지 않는다`() {
+        fixture.activeMember(1)
+        readCommitted().executeWithoutResult { purge(1) }
+
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) {
+            commandService.replaceAvailableTimes(MemberId(1), listOf(MONDAY_EVENING), isOpen = true)
+        }
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { commandService.changeOpen(MemberId(1), false) }
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { queryService.getMySetting(MemberId(1)) }
+
+        assertThat(fixture.count("select count(*) from coffee_chat_settings")).isZero()
+        assertThat(fixture.orphanRows()).isZero()
+    }
+
+    @Test
+    fun `DB 는 없는 회원의 설정과 없는 설정의 가능한 시간 그리고 같은 회원 기수의 두 번째 설정을 거절한다`() {
+        fixture.activeMember(1)
+        val settingId = fixture.insertSetting(memberId = 1, cohortId = CURRENT_COHORT, open = false, lines = 1)
+
+        assertRejected("fk_coffee_chat_settings_member") { fixture.insertSetting(memberId = 999, cohortId = CURRENT_COHORT, open = false, lines = 0) }
+        assertRejected("fk_coffee_chat_available_times_setting") { insertTime(settingId + 1000, mask = 1, start = 0, end = 30) }
+        assertRejected("uk_coffee_chat_settings_member_cohort") {
+            fixture.insertSetting(memberId = 1, cohortId = CURRENT_COHORT, open = false, lines = 0)
+        }
+        // 같은 회원이라도 기수가 다르면 따로 저장된다.
+        fixture.insertSetting(memberId = 1, cohortId = PREVIOUS_COHORT, open = false, lines = 0)
+        assertThat(fixture.settingCount(1)).isEqualTo(2)
+    }
+
+    @Test
+    fun `DB CHECK 는 애플리케이션 검증과 같은 경계로 잘못된 가능한 시간 행을 거절한다`() {
+        fixture.activeMember(1)
+        val settingId = fixture.insertSetting(memberId = 1, cohortId = CURRENT_COHORT, open = false, lines = 0)
+
+        // 요일: 빈 요일(0), 일곱 요일 밖의 비트(128)
+        listOf(0, 128, -1).forEach { mask ->
+            assertRejected("chk_coffee_chat_available_times_days") { insertTime(settingId, mask = mask, start = 600, end = 660) }
+        }
+        // 시각: 30분 단위 위반, 끝 ≤ 시작, 1440 초과, 24:00 시작, 음수
+        listOf(
+            615 to 660,
+            600 to 645,
+            600 to 600,
+            660 to 600,
+            1320 to 120,
+            1410 to 1470,
+            1440 to 1440,
+            1440 to 1470,
+            -30 to 30,
+        ).forEach { (start, end) ->
+            assertRejected("chk_coffee_chat_available_times_range") { insertTime(settingId, mask = 1, start = start, end = end) }
+        }
+        assertThat(fixture.availableTimeCount(1)).isZero()
+
+        // 경계 안쪽은 받는다: 하루의 첫 칸, 마지막 칸(23:30 ~ 24:00), 하루 전체, 일곱 요일 전부.
+        insertTime(settingId, mask = 1, start = 0, end = 30)
+        insertTime(settingId, mask = 64, start = 1410, end = 1440)
+        insertTime(settingId, mask = 127, start = 0, end = 1440)
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(3)
+    }
+
+    @Test
+    fun `기수가 바뀌면 이전 기수에서 열어 둔 회원도 닫힘과 빈 목록에서 시작하고 이전 기록은 남는다`() {
+        // 이전 기수가 활성일 때 열어 둔다.
+        fixture.activateCohort(PREVIOUS_COHORT)
+        fixture.activeMember(1, cohortId = PREVIOUS_COHORT)
+        val memberId = MemberId(1)
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+        assertThat(queryService.isOpen(memberId)).isTrue()
+        val previousSettingId = fixture.settingId(1, PREVIOUS_COHORT)
+
+        // 새 기수가 시작되고 같은 회원이 새 기수에서도 활동한다.
+        fixture.activateCohort(CURRENT_COHORT)
+        fixture.join(1, CURRENT_COHORT)
+
+        val fresh = queryService.getMySetting(memberId)
+        assertThat(fresh.isOpen).isFalse()
+        assertThat(fresh.availableTimes).isEmpty()
+        assertThat(queryService.isOpen(memberId)).isFalse()
+        assertThat(queryService.findOpenMemberIds(listOf(memberId))).isEmpty()
+        assertThat(queryService.getSetting(memberId).availableTimes).isEmpty()
+        // 가능한 시간이 넘어오지 않았으므로 새 기수에서는 바로 열 수 없다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) { commandService.changeOpen(memberId, true) }
+        // 조회와 거절된 열기만으로는 새 기수 행을 만들지 않는다.
+        assertThat(fixture.settingCount(1)).isEqualTo(1)
+
+        // 새 기수에서 저장·삭제해도 이전 기수 행은 바뀌지 않는다.
+        commandService.replaceAvailableTimes(memberId, listOf(line(listOf(DayOfWeek.FRIDAY), "10:00", "11:00")), isOpen = true)
+        assertThat(queryService.isOpen(memberId)).isTrue()
+        assertThat(fixture.settingCount(1)).isEqualTo(2)
+        assertThat(fixture.settingId(1, PREVIOUS_COHORT)).isEqualTo(previousSettingId)
+        assertThat(fixture.availableTimeCount(1, PREVIOUS_COHORT)).isEqualTo(2)
+        assertThat(fixture.availableTimeCount(1, CURRENT_COHORT)).isEqualTo(1)
+
+        val cleared = commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+        assertThat(cleared.autoClosed).isTrue()
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isFalse()
+        assertThat(isOpenInDb(1, PREVIOUS_COHORT)).isTrue()
+        assertThat(fixture.availableTimeCount(1, PREVIOUS_COHORT)).isEqualTo(2)
+    }
+
+    @Test
+    fun `현재 기수 활동 회원만 설정을 조회하고 바꿀 수 있으며 운영진과 코어도 같은 기준으로 쓸 수 있다`() {
+        fixture.activeMember(1, roleId = DEEPER)
+        fixture.activeMember(2, roleId = ORGANIZER)
+        fixture.activeMember(3, roleId = CORE)
+        seedIneligibleMembers()
+
+        // 디퍼·운영진·코어는 저장하고 열 수 있다.
+        ELIGIBLE.forEach { id ->
+            val saved = commandService.replaceAvailableTimes(MemberId(id), listOf(MONDAY_EVENING), isOpen = true)
+            assertThat(saved.isOpen).describedAs("회원 $id").isTrue()
+            assertThat(queryService.getMySetting(MemberId(id)).isOpen).describedAs("회원 $id").isTrue()
+        }
+
+        INELIGIBLE.forEach { (id, reason) ->
+            val memberId = MemberId(id)
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, reason) { queryService.getMySetting(memberId) }
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, reason) { commandService.changeOpen(memberId, false) }
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, reason) {
+                commandService.replaceAvailableTimes(memberId, listOf(SATURDAY_MORNING), isOpen = true)
+            }
+            assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, reason) {
+                commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+            }
+        }
+        // 거절된 요청은 자격 없는 회원의 기존 행을 건드리지 않았다(열림 1줄 그대로).
+        INELIGIBLE.keys.forEach { id ->
+            assertThat(isOpenInDb(id, CURRENT_COHORT)).describedAs("회원 $id").isTrue()
+            assertThat(fixture.availableTimeCount(id, CURRENT_COHORT)).describedAs("회원 $id").isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `자격을 잃은 회원은 열어 둔 설정이 남아 있어도 조회 포트에서 닫힘으로 보이고 후보에서 빠진다`() {
+        fixture.activeMember(1, roleId = DEEPER)
+        fixture.activeMember(2, roleId = ORGANIZER)
+        fixture.activeMember(3, roleId = CORE)
+        ELIGIBLE.forEach { commandService.replaceAvailableTimes(MemberId(it), listOf(MONDAY_EVENING), isOpen = true) }
+        seedIneligibleMembers()
+        val everyone = (ELIGIBLE + INELIGIBLE.keys + 999L).map(::MemberId)
+
+        assertThat(queryService.findOpenMemberIds(everyone)).containsExactlyInAnyOrderElementsOf(ELIGIBLE.map(::MemberId))
+        INELIGIBLE.forEach { (id, reason) ->
+            assertThat(queryService.isOpen(MemberId(id))).describedAs(reason).isFalse()
+            val setting = queryService.getSetting(MemberId(id))
+            assertThat(setting.isOpen).describedAs(reason).isFalse()
+            assertThat(setting.availableTimes).describedAs(reason).isEmpty()
+        }
+        assertThat(queryService.isOpen(MemberId(999))).isFalse()
+
+        // 자격이 있던 회원이 활동 정지되면 그 순간부터 후보에서 빠지고, 다시 활동하면 설정 그대로 돌아온다.
+        jdbc.update("update member_cohort_activities set status = 'SUSPENDED' where member_id = 1 and cohort_id = ?", CURRENT_COHORT)
+        assertThat(queryService.isOpen(MemberId(1))).isFalse()
+        assertThat(queryService.findOpenMemberIds(everyone)).containsExactlyInAnyOrder(MemberId(2), MemberId(3))
+        jdbc.update("update member_cohort_activities set status = 'ACTIVE' where member_id = 1 and cohort_id = ?", CURRENT_COHORT)
+        assertThat(queryService.isOpen(MemberId(1))).isTrue()
+    }
+
+    /**
+     * 현재 기수 자격이 없는 회원들. 모두 현재 기수 설정 행(열림, 1줄)이 DB 에 남아 있는 상태로 만든다.
+     * (자격을 잃기 전에 열어 두었거나 데이터가 어긋난 경우를 가정한다.)
+     */
+    private fun seedIneligibleMembers() {
+        // 이전 기수에만 소속: 이전 기수 자격은 온전하지만 현재 기수 소속이 없다.
+        fixture.activeMember(11, cohortId = PREVIOUS_COHORT)
+        // 가입 승인 대기: 기수에는 들어와 있지만 승인 전이라 역할·활동 행이 없다.
+        fixture.member(12, status = "PENDING")
+        fixture.join(12, CURRENT_COHORT, roleId = null, activity = null)
+        // 역할 미배정: 운영진이 타입을 UNASSIGNED 로 바꿔 현재 기수 역할만 없다.
+        fixture.member(13)
+        fixture.join(13, CURRENT_COHORT, roleId = null)
+        // 활동 정지·종료
+        fixture.member(14)
+        fixture.join(14, CURRENT_COHORT, activity = "SUSPENDED")
+        fixture.member(15)
+        fixture.join(15, CURRENT_COHORT, activity = "ENDED")
+        // 탈퇴, 소프트 삭제
+        fixture.member(16, status = "WITHDRAWN")
+        fixture.join(16, CURRENT_COHORT)
+        fixture.member(17, deleted = true)
+        fixture.join(17, CURRENT_COHORT)
+        INELIGIBLE.keys.forEach { fixture.insertSetting(memberId = it, cohortId = CURRENT_COHORT, open = true, lines = 1) }
+    }
+
+    /** 영구 삭제 서비스가 실행하는 저장소 호출 그대로: 회원 행을 잠근 뒤 회원과 딸린 행을 지운다. */
+    private fun purge(memberId: Long) {
+        check(members.lockApprovalTargets(listOf(memberId)).isNotEmpty())
+        members.hardDeleteById(MemberId(memberId))
+    }
+
+    private fun readCommitted(): TransactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
+
+    private fun insertTime(
+        settingId: Long,
+        mask: Int,
+        start: Int,
+        end: Int,
+    ) {
+        jdbc.update(
+            "insert into coffee_chat_available_times " +
+                "(coffee_chat_setting_id, sort_order, days_of_week_mask, start_minute, end_minute, created_at) " +
+                "values (?, 0, ?, ?, ?, now(6))",
+            settingId,
+            mask,
+            start,
+            end,
+        )
+    }
+
+    private fun isOpenInDb(
+        memberId: Long,
+        cohortId: Long,
+    ): Boolean =
+        requireNotNull(
+            jdbc.queryForObject(
+                "select is_open from coffee_chat_settings where member_id = ? and cohort_id = ?",
+                Boolean::class.java,
+                memberId,
+                cohortId,
+            ),
+        )
+
+    private fun assertRejected(
+        constraint: String,
+        statement: () -> Unit,
+    ) {
+        assertThatThrownBy { statement() }
+            .describedAs(constraint)
+            .isInstanceOf(DataAccessException::class.java)
+            .hasStackTraceContaining(constraint)
+    }
+
+    private fun assertCode(
+        expected: ExceptionCode,
+        description: String = expected.getCode(),
+        block: () -> Unit,
+    ) {
+        assertThatThrownBy { block() }
+            .describedAs(description)
+            .isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode()).describedAs(description).isEqualTo(expected) }
+    }
+
+    companion object {
+        private val ELIGIBLE = listOf(1L, 2L, 3L)
+        private val INELIGIBLE =
+            linkedMapOf(
+                11L to "이전 기수에만 소속",
+                12L to "가입 승인 대기",
+                13L to "역할 미배정",
+                14L to "활동 정지",
+                15L to "활동 종료",
+                16L to "탈퇴",
+                17L to "소프트 삭제",
+            )
+
+        @JvmStatic
+        @BeforeAll
+        fun requireDisposableLocalDatabase() = AttendanceConcurrencyMySqlIntegrationTest.requireDisposableLocalDatabase()
+
+        @JvmStatic
+        @AfterAll
+        fun cleanUp(
+            @Autowired jdbc: JdbcTemplate,
+        ) = CoffeeChatSettingMySqlFixture.cleanUp(jdbc)
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun mysqlProperties(registry: DynamicPropertyRegistry) = AttendanceConcurrencyMySqlIntegrationTest.mysqlProperties(registry)
+    }
+}
