@@ -1,11 +1,14 @@
 package core.application.coffeeChat.request.application.exception
 
 import core.application.common.exception.ExceptionCode
+import core.domain.coffeeChat.request.exception.CoffeeChatRequestViolation
 import org.springframework.http.HttpStatus
 
 /**
  * 커피챗 신청 오류 코드.
- * 400 은 요청 본문만 고치면 되는 입력 오류, 404·409 는 상대나 신청 이력의 지금 상태 때문에 받을 수 없는 경우다.
+ * 400 은 요청 본문만 고치면 되는 입력 오류, 404·409 는 상대나 신청의 지금 상태 때문에 받을 수 없는 경우다.
+ * 403 은 신청의 당사자이지만 그 행동을 할 차례나 자격이 아닌 경우다. 당사자가 아닌 회원에게는 신청이 있는지조차
+ * 알려 주지 않도록 없는 신청과 같은 404-02 로 답한다.
  */
 enum class CoffeeChatRequestExceptionCode(
     @JvmField val status: HttpStatus,
@@ -38,7 +41,19 @@ enum class CoffeeChatRequestExceptionCode(
     ),
     INVALID_REQUEST_KEY(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_REQUEST-400-09", "요청 키는 UUID 형식이어야 합니다"),
     SELF_REQUEST(HttpStatus.BAD_REQUEST, "COFFEE_CHAT_REQUEST-400-10", "본인에게는 커피챗을 신청할 수 없습니다"),
+    INVALID_REJECT_REASON(
+        HttpStatus.BAD_REQUEST,
+        "COFFEE_CHAT_REQUEST-400-11",
+        "직접 입력한 거절 사유는 1자 이상 300자 이하여야 하며, 다른 사유에는 사유 글을 함께 보낼 수 없습니다",
+    ),
+    NOT_CURRENT_RESPONDER(
+        HttpStatus.FORBIDDEN,
+        "COFFEE_CHAT_REQUEST-403-01",
+        "지금 이 신청에 응답할 차례가 아닙니다",
+    ),
+    NOT_REQUESTER(HttpStatus.FORBIDDEN, "COFFEE_CHAT_REQUEST-403-02", "신청한 회원만 철회할 수 있습니다"),
     TARGET_NOT_ELIGIBLE(HttpStatus.NOT_FOUND, "COFFEE_CHAT_REQUEST-404-01", "커피챗을 신청할 수 없는 상대입니다"),
+    REQUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "COFFEE_CHAT_REQUEST-404-02", "커피챗 신청을 찾을 수 없습니다"),
     TARGET_CLOSED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-01", "상대가 지금은 커피챗 신청을 받지 않습니다"),
     SENT_PENDING_LIMIT_REACHED(
         HttpStatus.CONFLICT,
@@ -65,6 +80,28 @@ enum class CoffeeChatRequestExceptionCode(
         "COFFEE_CHAT_REQUEST-409-06",
         "같은 요청 키로 내용이 다른 신청이 이미 접수되었습니다",
     ),
+    REQUEST_EXPIRED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-07", "응답 기한이 지난 신청입니다"),
+    ALREADY_PROCESSED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-08", "이미 처리된 신청입니다"),
+    NOT_OFFERED_TIME(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-09",
+        "지금 제안된 후보 일시가 아닙니다",
+    ),
+    OFFERED_TIME_PASSED(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-10",
+        "이미 지난 후보 일시로는 확정할 수 없습니다",
+    ),
+    COUNTERPART_NOT_ELIGIBLE(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-11",
+        "상대가 지금은 커피챗을 진행할 수 없는 회원이라 확정할 수 없습니다",
+    ),
+    SCHEDULE_CONFLICT(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-12",
+        "선택한 일시에 이미 확정된 커피챗이 있어 확정할 수 없습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status
@@ -72,4 +109,28 @@ enum class CoffeeChatRequestExceptionCode(
     override fun getCode(): String = code
 
     override fun getMessage(): String = message
+
+    companion object {
+        /** 도메인이 알려 준 입력 규칙 위반에 대응하는 오류 코드. */
+        fun of(violation: CoffeeChatRequestViolation): CoffeeChatRequestExceptionCode =
+            when (violation) {
+                CoffeeChatRequestViolation.STORY_BLANK,
+                CoffeeChatRequestViolation.STORY_TOO_LONG,
+                CoffeeChatRequestViolation.STORY_MALFORMED,
+                -> INVALID_STORY
+                CoffeeChatRequestViolation.PROPOSED_TIME_NOT_HALF_HOUR_UNIT -> PROPOSED_TIME_NOT_HALF_HOUR_UNIT
+                CoffeeChatRequestViolation.PROPOSED_TIMES_DUPLICATED -> DUPLICATED_PROPOSED_TIME
+                CoffeeChatRequestViolation.PLACE_NAME_INVALID,
+                CoffeeChatRequestViolation.PLACE_ADDRESS_INVALID,
+                -> INVALID_PLACE
+                CoffeeChatRequestViolation.PLACE_MAP_URL_INVALID -> INVALID_PLACE_MAP_URL
+                CoffeeChatRequestViolation.OPEN_CHAT_URL_INVALID -> INVALID_OPEN_CHAT_URL
+                CoffeeChatRequestViolation.REQUEST_KEY_INVALID -> INVALID_REQUEST_KEY
+                CoffeeChatRequestViolation.REJECT_DETAIL_BLANK,
+                CoffeeChatRequestViolation.REJECT_DETAIL_TOO_LONG,
+                CoffeeChatRequestViolation.REJECT_DETAIL_MALFORMED,
+                CoffeeChatRequestViolation.REJECT_DETAIL_NOT_ALLOWED,
+                -> INVALID_REJECT_REASON
+            }
+    }
 }

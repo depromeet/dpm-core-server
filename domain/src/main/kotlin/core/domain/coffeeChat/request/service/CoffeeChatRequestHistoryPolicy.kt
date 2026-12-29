@@ -18,7 +18,8 @@ import java.time.Instant
  *    → [CoffeeChatRequestBlockReason.SENT_PENDING_LIMIT_REACHED]
  *
  * 응답 기한이 지난 대기 신청은 만료된 것으로 센다. 그래서 대기 건수에서 빠지고, 그 기한부터 재신청 제한이 시작된다.
- * 재신청 제한은 거절과 만료에만 건다. 확정된 약속의 취소 뒤 제한은 기획에서 정하지 않았으므로 걸지 않는다.
+ * 재신청 제한은 거절과 만료에만 건다. 신청자가 응답 전에 거둔 신청(철회)에는 걸지 않고, 대기 건수에서도 뺀다.
+ * 확정된 약속의 취소 뒤 제한은 기획에서 정하지 않았으므로 걸지 않는다.
  * 상대가 나에게 보낸 신청(교차 신청)은 이 판정에 들어오지 않는다(저장소 조회가 보낸 신청만 읽는다).
  */
 object CoffeeChatRequestHistoryPolicy {
@@ -40,7 +41,7 @@ object CoffeeChatRequestHistoryPolicy {
         if (toTarget.any { it.isPendingAt(now) }) {
             return CoffeeChatRequestEligibility.blocked(CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET)
         }
-        val reapplyAvailableAt = toTarget.mapNotNull { it.closedAt(now) }.maxOrNull()?.plus(REAPPLY_WAIT)
+        val reapplyAvailableAt = toTarget.mapNotNull { reapplyAvailableAt(it, now) }.maxOrNull()
         if (reapplyAvailableAt != null && now.isBefore(reapplyAvailableAt)) {
             return CoffeeChatRequestEligibility.blocked(
                 CoffeeChatRequestBlockReason.REAPPLY_COOLDOWN,
@@ -52,4 +53,14 @@ object CoffeeChatRequestHistoryPolicy {
         }
         return CoffeeChatRequestEligibility.requestable()
     }
+
+    /**
+     * 보낸 신청 [sentRequest] 한 건이 거는 재신청 제한이 풀리는 시각. 거절은 거절된 시각, 만료는 응답 기한에
+     * [REAPPLY_WAIT] 를 더한 값이다. 제한을 걸지 않는 신청(대기, 확정, 철회)은 null 이다.
+     * 이미 지난 시각도 그대로 돌려준다. 지금 제한 중인지는 호출자가 [now] 와 비교해 판단한다.
+     */
+    fun reapplyAvailableAt(
+        sentRequest: CoffeeChatSentRequest,
+        now: Instant,
+    ): Instant? = sentRequest.closedAt(now)?.plus(REAPPLY_WAIT)
 }

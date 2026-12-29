@@ -10,7 +10,6 @@ import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.notification.CoffeeChatNotificationType
 import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
-import core.domain.coffeeChat.request.exception.CoffeeChatRequestViolation
 import core.domain.coffeeChat.request.exception.InvalidCoffeeChatRequestException
 import core.domain.coffeeChat.request.port.outbound.CoffeeChatRequestPersistencePort
 import core.domain.coffeeChat.request.service.CoffeeChatProposedTimeRule
@@ -31,9 +30,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
-import java.time.DateTimeException
-import java.time.Instant
-import java.time.OffsetDateTime
 
 /**
  * 커피챗 신청 생성.
@@ -67,7 +63,8 @@ import java.time.OffsetDateTime
  * - 교착이나 잠금 대기 시간 초과가 나면 다시 시도하지 않고 그대로 실패한다. 이 서비스는 여러 트랜잭션에 걸친
  *   재시도를 하지 않으며, 클라이언트가 같은 요청 키로 다시 보내면 한 건만 만들어진다.
  *
- * 응답을 받은 쪽(#859)이 신청 상태를 바꿀 때도 같은 순서(두 회원 행 오름차순 잠금 → 신청 행)를 지켜야 한다.
+ * 신청의 상태를 바꾸는 응답·철회·열람 기록([CoffeeChatRequestResponseService])도 같은 순서
+ * (두 회원 행 오름차순 잠금 → 신청 행)를 지킨다.
  */
 @Service
 @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -174,7 +171,8 @@ class CoffeeChatRequestCommandService(
                 occurredAt = request.requestedAt,
                 dedupKey = dedupKey,
                 pushRequested = false,
-                payload = mapOf(COUNTERPART_PAYLOAD_KEY to request.requesterId.toString()),
+                payload =
+                    mapOf(CoffeeChatNotificationType.COUNTERPART_PAYLOAD_KEY to request.requesterId.toString()),
             )
         val sent =
             InboxNotificationDraft.of(
@@ -186,7 +184,8 @@ class CoffeeChatRequestCommandService(
                 occurredAt = request.requestedAt,
                 dedupKey = dedupKey,
                 pushRequested = false,
-                payload = mapOf(COUNTERPART_PAYLOAD_KEY to request.receiverId.toString()),
+                payload =
+                    mapOf(CoffeeChatNotificationType.COUNTERPART_PAYLOAD_KEY to request.receiverId.toString()),
             )
         listOf(request.receiverId to received, request.requesterId to sent)
             .sortedBy { (recipientId, _) -> recipientId.value }
@@ -196,8 +195,8 @@ class CoffeeChatRequestCommandService(
     private fun toContent(request: CoffeeChatRequestCreateRequest): CoffeeChatRequestContent {
         val receiverMemberId = request.receiverMemberId ?: throw invalidInput()
         val story = request.story ?: throw invalidInput()
-        val firstProposedAt = parseProposedAt(request.firstProposedAt ?: throw invalidInput())
-        val secondProposedAt = parseProposedAt(request.secondProposedAt ?: throw invalidInput())
+        val firstProposedAt = CoffeeChatProposedAtParser.parse(request.firstProposedAt ?: throw invalidInput())
+        val secondProposedAt = CoffeeChatProposedAtParser.parse(request.secondProposedAt ?: throw invalidInput())
         val place = request.place ?: throw invalidInput()
         val placeName = place.name ?: throw invalidInput()
         val placeAddress = place.address ?: throw invalidInput()
@@ -216,55 +215,16 @@ class CoffeeChatRequestCommandService(
         }
     }
 
-    /**
-     * UTC 오프셋이 붙은 ISO-8601 문자열만 받는다(예: 2027-01-04T19:00:00+09:00, 2027-01-04T10:00:00Z).
-     * 오프셋이 없는 값은 어느 시간대인지 알 수 없어 거절한다. 오프셋이 있으므로 어떤 오프셋으로 보내도 같은 순간을 가리키고,
-     * 요일과 30분 단위는 서버가 KST 로 바꿔 판단한다.
-     */
-    private fun parseProposedAt(text: String): Instant {
-        if (text.length > MAX_PROPOSED_AT_TEXT_LENGTH) throw invalidProposedTimeFormat()
-        val instant =
-            try {
-                OffsetDateTime.parse(text).toInstant()
-            } catch (e: DateTimeException) {
-                throw invalidProposedTimeFormat()
-            }
-        // DATETIME 컬럼에 담을 수 없는 먼 미래는 형식 오류로 본다. 과거 값은 뒤에서 "현재보다 뒤" 검사가 거른다.
-        if (!instant.isBefore(MAX_PROPOSED_AT)) throw invalidProposedTimeFormat()
-        return instant
-    }
-
     private fun invalidInput(): BusinessException = BusinessException(GlobalExceptionCode.INVALID_INPUT)
 
     private fun targetNotEligible(): CoffeeChatRequestException =
         CoffeeChatRequestException(CoffeeChatRequestExceptionCode.TARGET_NOT_ELIGIBLE)
 
-    private fun invalidProposedTimeFormat(): CoffeeChatRequestException =
-        CoffeeChatRequestException(CoffeeChatRequestExceptionCode.INVALID_PROPOSED_TIME_FORMAT)
-
     private fun <T> translatingDomainErrors(block: () -> T): T =
         try {
             block()
         } catch (e: InvalidCoffeeChatRequestException) {
-            throw CoffeeChatRequestException(e.violation.toExceptionCode())
-        }
-
-    private fun CoffeeChatRequestViolation.toExceptionCode(): CoffeeChatRequestExceptionCode =
-        when (this) {
-            CoffeeChatRequestViolation.STORY_BLANK,
-            CoffeeChatRequestViolation.STORY_TOO_LONG,
-            CoffeeChatRequestViolation.STORY_MALFORMED,
-            -> CoffeeChatRequestExceptionCode.INVALID_STORY
-            CoffeeChatRequestViolation.PROPOSED_TIME_NOT_HALF_HOUR_UNIT ->
-                CoffeeChatRequestExceptionCode.PROPOSED_TIME_NOT_HALF_HOUR_UNIT
-            CoffeeChatRequestViolation.PROPOSED_TIMES_DUPLICATED ->
-                CoffeeChatRequestExceptionCode.DUPLICATED_PROPOSED_TIME
-            CoffeeChatRequestViolation.PLACE_NAME_INVALID,
-            CoffeeChatRequestViolation.PLACE_ADDRESS_INVALID,
-            -> CoffeeChatRequestExceptionCode.INVALID_PLACE
-            CoffeeChatRequestViolation.PLACE_MAP_URL_INVALID -> CoffeeChatRequestExceptionCode.INVALID_PLACE_MAP_URL
-            CoffeeChatRequestViolation.OPEN_CHAT_URL_INVALID -> CoffeeChatRequestExceptionCode.INVALID_OPEN_CHAT_URL
-            CoffeeChatRequestViolation.REQUEST_KEY_INVALID -> CoffeeChatRequestExceptionCode.INVALID_REQUEST_KEY
+            throw CoffeeChatRequestException(CoffeeChatRequestExceptionCode.of(e.violation))
         }
 
     private fun CoffeeChatRequestBlockReason.toExceptionCode(): CoffeeChatRequestExceptionCode =
@@ -284,11 +244,6 @@ class CoffeeChatRequestCommandService(
         private const val RECEIVED_BODY = "신청 내용을 확인하고 응답해 주세요."
         private const val SENT_TITLE = "커피챗 신청을 보냈어요"
         private const val SENT_BODY = "상대가 응답하면 알려드릴게요."
-
-        /** 알림에서 상대 회원을 가리키는 부가 값의 이름. 값은 회원 ID 다. */
-        private const val COUNTERPART_PAYLOAD_KEY = "counterpartMemberId"
-        private const val MAX_PROPOSED_AT_TEXT_LENGTH = 40
-        private val MAX_PROPOSED_AT: Instant = Instant.parse("9999-01-01T00:00:00Z")
     }
 }
 
