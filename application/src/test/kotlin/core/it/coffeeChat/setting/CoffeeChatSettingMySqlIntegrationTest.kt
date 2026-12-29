@@ -6,6 +6,8 @@ import core.application.coffeeChat.setting.application.service.CoffeeChatSetting
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
+import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
+import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.coffeeChat.setting.CoffeeChatSettingMySqlFixture.Companion.CORE
@@ -54,6 +56,8 @@ class CoffeeChatSettingMySqlIntegrationTest {
 
     @Autowired lateinit var queryService: CoffeeChatSettingQueryService
 
+    @Autowired lateinit var settings: CoffeeChatSettingPersistencePort
+
     @Autowired lateinit var members: MemberRepository
 
     @Autowired lateinit var transactionManager: PlatformTransactionManager
@@ -92,6 +96,37 @@ class CoffeeChatSettingMySqlIntegrationTest {
             "chk_coffee_chat_available_times_days" to "YES",
             "chk_coffee_chat_available_times_range" to "YES",
         )
+    }
+
+    @Test
+    fun `조회용 저장소 조회는 자격과 설정 가능한 시간을 SELECT 한 문장으로 읽는다`() {
+        // 문장 하나는 한 시점의 스냅샷을 보므로, 한 문장으로 읽으면 읽는 도중 커밋된 변경이 섞이지 않는다.
+        // 같은 연결의 Com_select(이 세션이 실행한 SELECT 문 수)로 문장 수를 직접 센다.
+        fixture.activeMember(1)
+        fixture.activeMember(2)
+        fixture.member(3, status = "PENDING")
+        val memberId = MemberId(1)
+        val cohortId = CohortId(CURRENT_COHORT)
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+
+        val (selects, setting) = countingSelects { settings.findActiveMemberSetting(memberId, cohortId) }
+        assertThat(selects).describedAs("조회용 조회의 SELECT 문 수").isEqualTo(1)
+        assertThat(setting!!.isOpen).isTrue()
+        assertThat(setting.availableTimes.map { it.startMinute to it.endMinute })
+            .containsExactly(19 * 60 to 21 * 60, 10 * 60 to 12 * 60)
+
+        // 설정을 저장한 적 없는 활동 회원(닫힘·빈 목록)과 자격 없는 회원(null)도 한 문장으로 가른다.
+        val (selectsWithoutSetting, initial) = countingSelects { settings.findActiveMemberSetting(MemberId(2), cohortId) }
+        assertThat(selectsWithoutSetting).isEqualTo(1)
+        assertThat(initial!!.isOpen).isFalse()
+        assertThat(initial.availableTimes).isEmpty()
+        val (selectsNotEligible, notEligible) = countingSelects { settings.findActiveMemberSetting(MemberId(3), cohortId) }
+        assertThat(selectsNotEligible).isEqualTo(1)
+        assertThat(notEligible).isNull()
+
+        // 대조: 변경 경로용 조회는 설정 행과 가능한 시간을 따로 읽는다. 이 값이 2 이므로 위 숫자가 실제 문장 수다.
+        val (selectsForUpdatePath, _) = countingSelects { settings.findByMemberIdAndCohortId(memberId, cohortId) }
+        assertThat(selectsForUpdatePath).describedAs("변경 경로용 조회의 SELECT 문 수").isEqualTo(2)
     }
 
     @Test
@@ -394,6 +429,17 @@ class CoffeeChatSettingMySqlIntegrationTest {
         check(members.lockApprovalTargets(listOf(memberId)).isNotEmpty())
         members.hardDeleteById(MemberId(memberId))
     }
+
+    /** [block] 을 한 연결(READ_COMMITTED 트랜잭션)에서 실행하고, 그동안 그 연결이 실행한 SELECT 문 수와 결과를 돌려준다. */
+    private fun <T> countingSelects(block: () -> T): Pair<Int, T> =
+        readCommitted().execute {
+            val before = sessionSelectCount()
+            val result = block()
+            (sessionSelectCount() - before) to result
+        }!!
+
+    /** SHOW 문은 Com_select 를 올리지 않으므로 세는 행위가 값을 바꾸지 않는다. */
+    private fun sessionSelectCount(): Int = jdbc.queryForMap("show session status like 'Com_select'").getValue("Value").toString().toInt()
 
     private fun readCommitted(): TransactionTemplate = TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
 

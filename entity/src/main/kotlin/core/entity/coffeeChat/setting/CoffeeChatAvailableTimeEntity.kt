@@ -48,15 +48,23 @@ class CoffeeChatAvailableTimeEntity(
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant? = null,
 ) {
-    fun toDomain(): CoffeeChatAvailableTime =
-        CoffeeChatAvailableTime.restore(
-            daysOfWeek = DayOfWeek.values().filter { daysOfWeekMask and bitOf(it) != 0 }.toSet(),
-            startMinute = startMinute,
-            endMinute = endMinute,
-            memo = memo,
-        )
+    fun toDomain(): CoffeeChatAvailableTime = restore(daysOfWeekMask, startMinute, endMinute, memo)
 
     companion object {
+        /** 저장된 컬럼 값을 도메인 줄로 되돌린다. JPA 를 거치지 않고 읽은 행(jOOQ)도 같은 변환을 쓴다. */
+        fun restore(
+            daysOfWeekMask: Int,
+            startMinute: Int,
+            endMinute: Int,
+            memo: String?,
+        ): CoffeeChatAvailableTime =
+            CoffeeChatAvailableTime.restore(
+                daysOfWeek = DayOfWeek.values().filter { daysOfWeekMask and bitOf(it) != 0 }.toSet(),
+                startMinute = startMinute,
+                endMinute = endMinute,
+                memo = memo,
+            )
+
         fun from(
             settingId: Long,
             sortOrder: Int,

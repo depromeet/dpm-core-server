@@ -28,7 +28,7 @@ class CoffeeChatSettingTestFixture {
     val settings = FakeCoffeeChatSettingPersistencePort(events, profileCards::isCurrentCohortMember)
     val members = FakeMemberProfileLockPort(events)
     val commandService = CoffeeChatSettingCommandService(settings, members, profileCards, cohorts)
-    val queryService = CoffeeChatSettingQueryService(settings, profileCards, cohorts)
+    val queryService = CoffeeChatSettingQueryService(settings, cohorts)
 
     /**
      * 회원 행을 만든다. [activeInCohort] 가 있으면 그 기수의 활동 회원 자격도 준다(기본은 지금 활성 기수).

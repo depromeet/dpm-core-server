@@ -81,6 +81,20 @@ class CoffeeChatSettingQueryServiceTest {
     }
 
     @Test
+    fun `본인 설정 조회와 조회 포트는 자격과 설정 가능한 시간을 저장소 조회 한 번으로 함께 읽는다`() {
+        fixture.commandService.replaceAvailableTimes(memberId, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = true)
+
+        // 자격 확인과 설정·가능한 시간 읽기를 나눠 부르면 그 사이에 커밋된 변경이 섞일 수 있다.
+        fixture.events.clear()
+        assertThat(service.getMySetting(memberId).availableTimes).hasSize(1)
+        assertThat(fixture.events).containsExactly("cohort", "read:1")
+
+        fixture.events.clear()
+        assertThat(service.getSetting(memberId).availableTimes).hasSize(1)
+        assertThat(fixture.events).containsExactly("cohort", "read:1")
+    }
+
+    @Test
     fun `열어 둔 회원이 자격을 잃으면 닫힌 것으로 보고 열어 둔 회원 목록에서도 빠진다`() {
         val stillActive = fixture.addMember(2L)
         listOf(memberId, stillActive).forEach {
