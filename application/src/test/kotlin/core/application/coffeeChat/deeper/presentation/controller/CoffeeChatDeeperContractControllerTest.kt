@@ -285,6 +285,33 @@ class CoffeeChatDeeperContractControllerTest {
     }
 
     @Test
+    fun `명함을 등록하지 않은 호출자도 목록과 상세를 볼 수 있고 신청 가능 여부만 명함 미등록 사유로 막힌다`() {
+        fixture.deeper(7, card = false, open = null)
+
+        val list = data(get(DEEPERS), actorMemberId = 7)
+        assertThat(list["totalElements"].asLong()).isZero()
+
+        val card = data(get("$DEEPERS/2"), actorMemberId = 7)
+        assertThat(card["businessCard"]["memberId"].asLong()).isEqualTo(2)
+        assertThat(card["availableTimes"]).hasSize(2)
+        assertThat(card["requestEligibility"]["requestable"].asBoolean()).isFalse()
+        assertThat(card["requestEligibility"]["blockReason"].asText()).isEqualTo("REQUESTER_BUSINESS_CARD_NOT_REGISTERED")
+        assertThat(card["requestEligibility"]["reapplyAvailableAt"].isNull).isTrue()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 두 API 모두 COHORT-404-1 이고 이전 기수의 목록을 읽지 않는다`() {
+        fixture.deactivateAllCohorts()
+
+        listOf(get(DEEPERS), get("$DEEPERS/2"), get("$DEEPERS/1"), get("$DEEPERS/999")).forEach { request ->
+            mvc.perform(authenticated(request))
+                .andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("COHORT-404-1"))
+        }
+        assertThat(fixture.deepers.calls).isEmpty()
+    }
+
+    @Test
     fun `조회할 수 없는 디퍼와 명함 미등록 디퍼는 디퍼 명함 조회와 같은 응답이다`() {
         val withoutCard = fixture.deeper(5, card = false)
         val suspended = fixture.deeper(6)
@@ -376,12 +403,15 @@ class CoffeeChatDeeperContractControllerTest {
         assertThat(eligibility["blockReason"]["enum"].map { it.asText() })
             .containsExactly(
                 "SELF",
+                "REQUESTER_BUSINESS_CARD_NOT_REGISTERED",
                 "TARGET_NOT_ELIGIBLE",
                 "TARGET_CLOSED",
                 "ALREADY_PENDING_TO_TARGET",
                 "REAPPLY_COOLDOWN",
                 "SENT_PENDING_LIMIT_REACHED",
             )
+        assertThat(eligibility["blockReason"]["description"].asText())
+            .contains("REQUESTER_BUSINESS_CARD_NOT_REGISTERED", "TARGET_NOT_ELIGIBLE", "명함")
         assertThat(eligibility["reapplyAvailableAt"]["format"].asText()).isEqualTo("date-time")
     }
 

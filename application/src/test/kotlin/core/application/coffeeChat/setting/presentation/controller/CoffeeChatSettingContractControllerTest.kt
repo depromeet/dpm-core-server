@@ -148,6 +148,51 @@ class CoffeeChatSettingContractControllerTest {
     }
 
     @Test
+    fun `활성 기수가 없으면 조회와 변경 모두 COHORT-404-1 이고 이전 기수에 설정을 만들지 않는다`() {
+        // 기수 행은 남아 있고 활성 기수만 없는 기간. 회원의 이전 기수 활동 자격은 그대로 남아 있다.
+        fixture.deactivateAllCohorts(latest = CoffeeChatSettingTestFixture.COHORT)
+
+        listOf(
+            get(SETTING),
+            json(patch(OPEN), """{"isOpen":false}"""),
+            json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE],"isOpen":true}"""),
+        ).forEach { request ->
+            mvc.perform(authenticated(request))
+                .andExpect(status().isNotFound)
+                .andExpect(jsonPath("$.code").value("COHORT-404-1"))
+        }
+        assertThat(fixture.stored(MemberId(1L), CoffeeChatSettingTestFixture.COHORT)).isNull()
+    }
+
+    @Test
+    fun `명함이 없으면 열기 요청은 409 COFFEE_CHAT_SETTING-409-02 이고 가능한 시간 저장과 조회와 닫기는 된다`() {
+        fixture.addMember(3L, card = false)
+
+        mvc.perform(authenticated(get(SETTING), actorMemberId = 3)).andExpect(status().isOk)
+        mvc.perform(authenticated(json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE]}"""), actorMemberId = 3))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+            .andExpect(jsonPath("$.data.availableTimes.length()").value(1))
+
+        listOf(
+            json(patch(OPEN), """{"isOpen":true}"""),
+            // 가능한 시간 교체와 함께 여는 요청. 거절되면 가능한 시간도 바뀌지 않는다.
+            json(put(AVAILABLE_TIMES), """{"availableTimes":[$MONDAY_LINE,$SATURDAY_LINE],"isOpen":true}"""),
+        ).forEach { request ->
+            mvc.perform(authenticated(request, actorMemberId = 3))
+                .andExpect(status().isConflict)
+                .andExpect(jsonPath("$.code").value("COFFEE_CHAT_SETTING-409-02"))
+        }
+        val stored = fixture.stored(MemberId(3L))!!
+        assertThat(stored.isOpen).isFalse()
+        assertThat(stored.availableTimes).hasSize(1)
+
+        mvc.perform(authenticated(json(patch(OPEN), """{"isOpen":false}"""), actorMemberId = 3))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isOpen").value(false))
+    }
+
+    @Test
     fun `설정이 없는 회원의 첫 조회는 닫힘과 빈 목록이다`() {
         mvc.perform(authenticated(get(SETTING)))
             .andExpect(status().isOk)
@@ -476,6 +521,7 @@ class CoffeeChatSettingContractControllerTest {
         const val OPEN = "/v1/coffee-chats/me/setting/open"
         const val AVAILABLE_TIMES = "/v1/coffee-chats/me/setting/available-times"
         const val MONDAY_LINE = """{"daysOfWeek":["MONDAY"],"startTime":"19:00","endTime":"21:00"}"""
+        const val SATURDAY_LINE = """{"daysOfWeek":["SATURDAY"],"startTime":"10:00","endTime":"12:00"}"""
         const val FIRST_SAVE_BODY =
             """{"availableTimes":[""" +
                 """{"daysOfWeek":["WEDNESDAY","MONDAY"],"startTime":"19:00","endTime":"21:30","memo":"강남역 근처면 좋아요"},""" +

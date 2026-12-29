@@ -270,6 +270,8 @@ class CoffeeChatRequestCommandService(
     private fun CoffeeChatRequestBlockReason.toExceptionCode(): CoffeeChatRequestExceptionCode =
         when (this) {
             CoffeeChatRequestBlockReason.SELF -> CoffeeChatRequestExceptionCode.SELF_REQUEST
+            CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED ->
+                CoffeeChatRequestExceptionCode.REQUESTER_BUSINESS_CARD_NOT_REGISTERED
             CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE -> CoffeeChatRequestExceptionCode.TARGET_NOT_ELIGIBLE
             CoffeeChatRequestBlockReason.TARGET_CLOSED -> CoffeeChatRequestExceptionCode.TARGET_CLOSED
             CoffeeChatRequestBlockReason.ALREADY_PENDING_TO_TARGET ->

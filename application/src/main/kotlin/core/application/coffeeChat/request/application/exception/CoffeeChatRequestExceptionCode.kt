@@ -65,6 +65,13 @@ enum class CoffeeChatRequestExceptionCode(
         "COFFEE_CHAT_REQUEST-409-06",
         "같은 요청 키로 내용이 다른 신청이 이미 접수되었습니다",
     ),
+
+    // 409-07 ~ 409-14 는 신청 응답과 그 뒤 기능이 쓰는 번호라 건너뛴다.
+    REQUESTER_BUSINESS_CARD_NOT_REGISTERED(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-15",
+        "명함을 등록해야 커피챗을 신청할 수 있습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status
