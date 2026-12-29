@@ -9,6 +9,7 @@ import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
 import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.port.outbound.CohortPersistencePort
 import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -62,6 +63,7 @@ class CoffeeChatSettingMySqlIntegrationTest {
 
     @Autowired lateinit var cohortQueries: CohortQueryUseCase
 
+    @Autowired lateinit var cohorts: CohortPersistencePort
 
     @Autowired lateinit var members: MemberRepository
 
@@ -403,6 +405,37 @@ class CoffeeChatSettingMySqlIntegrationTest {
         val previous = queryService.getSetting(memberId, CohortId(PREVIOUS_COHORT))
         assertThat(previous.isOpen).isFalse()
         assertThat(previous.availableTimes).isEmpty()
+    }
+
+    @Test
+    fun `기수 삭제 전 참조 검사는 커피챗 설정 행만 남은 기수도 참조가 있는 기수로 본다`() {
+        // coffee_chat_settings 의 cohort_id 는 물리 외래키가 없는 논리 참조라, 이 검사가 빠뜨리면 설정 행만 남은 기수가 지워진다.
+        val settingOnlyCohort = 20L
+        val emptyCohort = 21L
+        jdbc.update(
+            "insert into cohorts (cohort_id, value, is_active, created_at, updated_at) " +
+                "values (?, '20', false, 0, 0), (?, '21', false, 0, 0)",
+            settingOnlyCohort,
+            emptyCohort,
+        )
+        fixture.activeMember(1)
+
+        // 설정이 없는 기수는 기존 결과 그대로다: 소속 행이 있는 19기는 true, 아무 행도 없는 기수는 false.
+        assertThat(cohorts.hasAnyReference(CohortId(CURRENT_COHORT))).isTrue()
+        assertThat(cohorts.hasAnyReference(CohortId(PREVIOUS_COHORT))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(emptyCohort))).isFalse()
+
+        // 소속·역할·활동 행 없이 설정 행만 있는 기수. 닫힌 설정이어도, 가능한 시간이 없어도 참조다.
+        fixture.insertSetting(1, settingOnlyCohort, open = false, lines = 0)
+
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isTrue()
+        assertThat(cohorts.hasAnyReference(CohortId(emptyCohort))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(PREVIOUS_COHORT))).isFalse()
+
+        // 설정 행이 사라지면(회원 영구 삭제) 다시 참조가 없는 기수다.
+        readCommitted().executeWithoutResult { purge(1) }
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isFalse()
     }
 
     @Test
