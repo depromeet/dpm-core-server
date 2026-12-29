@@ -28,7 +28,10 @@ sealed interface InboxPushSendResult {
 
 /** 메시지 한 건에 대한 공급자의 접수 결과. */
 sealed interface InboxPushTicket {
-    /** 접수됐다. [ticketId] 로 나중에 영수증을 조회한다. 공급자가 ID 를 주지 않았으면 null 이다. */
+    /**
+     * 접수됐다. [ticketId] 로 나중에 영수증을 조회한다. 공급자가 ID 를 주지 않았으면 null 이다.
+     * ID 가 없으면 접수 이후를 확인할 길이 없어 접수 불명으로 남기고 다시 보내지 않는다.
+     */
     data class Accepted(
         val ticketId: String?,
     ) : InboxPushTicket

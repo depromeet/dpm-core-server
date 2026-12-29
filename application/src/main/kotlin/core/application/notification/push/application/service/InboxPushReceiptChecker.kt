@@ -5,7 +5,6 @@ import core.domain.notification.push.aggregate.InboxPushReceiptCheck
 import core.domain.notification.push.enums.InboxPushDeviceStatus
 import core.domain.notification.push.port.outbound.InboxPushDeliveryPersistencePort
 import core.domain.notification.push.port.outbound.InboxPushProviderPort
-import core.domain.notification.push.vo.InboxPushDeviceToken
 import core.domain.notification.push.vo.InboxPushPolicy
 import core.domain.notification.push.vo.InboxPushReceipt
 import core.domain.notification.push.vo.InboxPushReceiptResult
@@ -23,16 +22,21 @@ import java.time.Clock
  * 영수증 조회는 읽기라서 실패하면 다음 확인 시각에 그대로 다시 한다. 영수증 결과로 푸시를 다시 보내지는 않는다.
  *
  * 발송과 같이 확인할 행을 잡는 짧은 트랜잭션, 트랜잭션 없는 외부 호출, 결과를 남기는 짧은 트랜잭션으로 나눈다.
+ * 결과는 기기별 행 하나마다 따로 커밋한다. 한 트랜잭션에서 여러 작업의 기기별 행을 함께 잠그면, 회원 삭제가
+ * 외래키 연쇄로 같은 행들을 다른 순서로 잠글 때 서로 기다릴 수 있기 때문이다. 한 행의 기록이 실패해도 나머지는 남고,
+ * 실패한 행은 미뤄 둔 다음 확인 시각에 다시 확인한다. 한 트랜잭션 안의 잠금 순서는 기기별 행 → 토큰 행이다.
  */
 @Service
 class InboxPushReceiptChecker(
     private val inboxPushDeliveryPersistencePort: InboxPushDeliveryPersistencePort,
-    private val notificationPersistencePort: NotificationPersistencePort,
+    notificationPersistencePort: NotificationPersistencePort,
     private val inboxPushProviderPort: InboxPushProviderPort,
     private val transactionTemplate: TransactionTemplate,
     private val clock: Clock,
 ) {
     private val logger = KotlinLogging.logger { }
+
+    private val invalidTokenRemover = InboxPushInvalidTokenRemover(notificationPersistencePort)
 
     /** @return 이번에 영수증을 조회한 기기 수 */
     fun checkDue(): Int {
@@ -65,7 +69,17 @@ class InboxPushReceiptChecker(
                     emptyMap()
                 }
             }
-        transactionTemplate.executeWithoutResult { checks.forEach { record(it, receipts[it.ticketId]) } }
+        var failed = 0
+        checks.forEach { check ->
+            try {
+                transactionTemplate.executeWithoutResult { record(check, receipts[check.ticketId]) }
+            } catch (e: RuntimeException) {
+                failed++
+                val error = e.javaClass.name
+                logger.warn { "inbox push receipt could not be recorded: deviceRowId=${check.deviceId}, error=$error" }
+            }
+        }
+        if (failed > 0) logger.warn { "inbox push receipts left for the next check: devices=$failed" }
         return checks.size
     }
 
@@ -90,7 +104,9 @@ class InboxPushReceiptChecker(
                         ERROR_DEVICE_NOT_REGISTERED,
                         now,
                     )
-                if (closed) removeToken(check)
+                // 접수 뒤에 로그아웃했거나 다른 계정으로 넘어갔다면 지울 것이 없고,
+                // 같은 토큰을 다시 등록했다면 그 등록은 요청 뒤에 만든 것이라 남긴다.
+                if (closed) invalidTokenRemover.remove(check.recipientId, check.tokenHash, check.tokenRegistrationId)
             }
             is InboxPushReceipt.Failed -> {
                 inboxPushDeliveryPersistencePort.closeReceiptCheck(
@@ -102,7 +118,8 @@ class InboxPushReceiptChecker(
                 logger.warn { "inbox push rejected by provider: deviceRowId=${check.deviceId}, code=${receipt.code}" }
             }
             null ->
-                // 아직 영수증이 없으면 미뤄 둔 다음 확인 시각에 다시 본다. 보관 기간이 지났으면 더 기다리지 않는다.
+                // 아직 영수증이 없으면(알 수 없는 상태 값으로 온 경우 포함) 미뤄 둔 다음 확인 시각에 다시 본다.
+                // 보관 기간이 지났으면 더 기다리지 않는다.
                 if (!now.isBefore(check.ticketedAt.plus(InboxPushPolicy.RECEIPT_RETENTION))) {
                     inboxPushDeliveryPersistencePort.closeReceiptCheck(
                         check.deviceId,
@@ -112,15 +129,6 @@ class InboxPushReceiptChecker(
                     )
                 }
         }
-    }
-
-    /** 무효가 된 그 기기의 토큰만 지운다. 접수 뒤에 로그아웃했거나 다른 계정으로 넘어갔다면 지울 것이 없다. */
-    private fun removeToken(check: InboxPushReceiptCheck) {
-        notificationPersistencePort.findByMemberId(check.recipientId)
-            .map { it.token }
-            .filter { InboxPushDeviceToken.hash(it) == check.tokenHash }
-            .distinct()
-            .forEach { notificationPersistencePort.deleteByMemberIdAndToken(check.recipientId, it) }
     }
 
     companion object {

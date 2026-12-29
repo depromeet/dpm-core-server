@@ -17,6 +17,7 @@ import org.jooq.dsl.tables.references.INBOX_PUSH_DELIVERIES
 import org.jooq.dsl.tables.references.INBOX_PUSH_DELIVERY_DEVICES
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -211,6 +212,28 @@ class InboxPushDeliveryRepository(
             .where(claimedBy(id, claimToken))
             .execute() == 1
 
+    override fun postpone(
+        id: InboxPushDeliveryId,
+        now: Instant,
+        delayAfter: (attemptCount: Int) -> Duration,
+    ): Boolean {
+        // 선점 조건과 같은 조건으로 행을 잠그고 읽는다. 그사이 다른 실행자가 선점했거나 끝낸 작업은 여기서 걸러진다.
+        val attemptCount =
+            dsl.select(INBOX_PUSH_DELIVERIES.ATTEMPT_COUNT)
+                .from(INBOX_PUSH_DELIVERIES)
+                .where(
+                    INBOX_PUSH_DELIVERIES.INBOX_PUSH_DELIVERY_ID.eq(id.value),
+                    INBOX_PUSH_DELIVERIES.STATUS.`in`(CLAIMABLE_STATUSES),
+                    INBOX_PUSH_DELIVERIES.NEXT_ATTEMPT_AT.le(now.toUtc()),
+                ).forUpdate()
+                .fetchOne(INBOX_PUSH_DELIVERIES.ATTEMPT_COUNT) ?: return false
+        return dsl.update(INBOX_PUSH_DELIVERIES)
+            .set(INBOX_PUSH_DELIVERIES.NEXT_ATTEMPT_AT, now.plus(delayAfter(attemptCount)).toUtc())
+            .set(INBOX_PUSH_DELIVERIES.UPDATED_AT, now.toUtc())
+            .where(INBOX_PUSH_DELIVERIES.INBOX_PUSH_DELIVERY_ID.eq(id.value))
+            .execute() == 1
+    }
+
     override fun findDevices(id: InboxPushDeliveryId): List<InboxPushDevice> =
         dsl.select(
             INBOX_PUSH_DELIVERY_DEVICES.DEVICE_TOKEN_HASH,
@@ -233,16 +256,17 @@ class InboxPushDeliveryRepository(
 
     override fun markSending(
         id: InboxPushDeliveryId,
-        tokenHashes: Collection<String>,
+        tokenRegistrations: Map<String, Long>,
         now: Instant,
     ) {
-        if (tokenHashes.isEmpty()) return
+        if (tokenRegistrations.isEmpty()) return
         val at = now.toUtc()
         val insert =
             dsl.insertInto(
                 INBOX_PUSH_DELIVERY_DEVICES,
                 INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_ID,
                 INBOX_PUSH_DELIVERY_DEVICES.DEVICE_TOKEN_HASH,
+                INBOX_PUSH_DELIVERY_DEVICES.NOTIFICATION_TOKEN_ID,
                 INBOX_PUSH_DELIVERY_DEVICES.STATUS,
                 INBOX_PUSH_DELIVERY_DEVICES.ATTEMPT_COUNT,
                 INBOX_PUSH_DELIVERY_DEVICES.RECEIPT_ATTEMPT_COUNT,
@@ -250,13 +274,20 @@ class InboxPushDeliveryRepository(
                 INBOX_PUSH_DELIVERY_DEVICES.UPDATED_AT,
             )
         // 같은 순서로 잠그도록 해시 순서를 고정한다.
-        tokenHashes.distinct().sorted().forEach { hash ->
-            insert.values(id.value, hash, InboxPushDeviceStatus.SENDING.name, 1, 0, at, at)
+        val registrations = tokenRegistrations.toSortedMap()
+        registrations.forEach { (hash, registrationId) ->
+            insert.values(id.value, hash, registrationId, InboxPushDeviceStatus.SENDING.name, 1, 0, at, at)
         }
-        // (작업, 토큰)당 한 행이다. 이미 행이 있는 기기(재시도 대기)는 상태만 바꾸고 시도 횟수를 올린다.
+        // (작업, 토큰)당 한 행이다. 이미 행이 있는 기기(재시도 대기)는 상태를 바꾸고 시도 횟수를 올린다.
+        // 토큰 등록 행도 이번 요청에 쓰는 것으로 바꾼다. 행마다 값이 달라 기존 행의 해시로 골라 넣는다.
         insert
             .onDuplicateKeyUpdate()
-            .set(INBOX_PUSH_DELIVERY_DEVICES.STATUS, InboxPushDeviceStatus.SENDING.name)
+            .set(
+                INBOX_PUSH_DELIVERY_DEVICES.NOTIFICATION_TOKEN_ID,
+                DSL.case_(INBOX_PUSH_DELIVERY_DEVICES.DEVICE_TOKEN_HASH)
+                    .mapValues(registrations)
+                    .otherwise(INBOX_PUSH_DELIVERY_DEVICES.NOTIFICATION_TOKEN_ID),
+            ).set(INBOX_PUSH_DELIVERY_DEVICES.STATUS, InboxPushDeviceStatus.SENDING.name)
             .set(INBOX_PUSH_DELIVERY_DEVICES.ATTEMPT_COUNT, INBOX_PUSH_DELIVERY_DEVICES.ATTEMPT_COUNT.plus(1))
             .setNull(INBOX_PUSH_DELIVERY_DEVICES.ERROR_CODE)
             .set(INBOX_PUSH_DELIVERY_DEVICES.UPDATED_AT, at)
@@ -304,16 +335,16 @@ class InboxPushDeliveryRepository(
     override fun markTicketed(
         id: InboxPushDeliveryId,
         tokenHash: String,
-        ticketId: String?,
+        ticketId: String,
         ticketedAt: Instant,
-        receiptCheckAfter: Instant?,
+        receiptCheckAfter: Instant,
     ): Boolean =
         dsl.update(INBOX_PUSH_DELIVERY_DEVICES)
             .set(INBOX_PUSH_DELIVERY_DEVICES.STATUS, InboxPushDeviceStatus.TICKETED.name)
             .set(INBOX_PUSH_DELIVERY_DEVICES.TICKET_ID, ticketId)
             .setNull(INBOX_PUSH_DELIVERY_DEVICES.ERROR_CODE)
             .set(INBOX_PUSH_DELIVERY_DEVICES.TICKETED_AT, ticketedAt.toUtc())
-            .set(INBOX_PUSH_DELIVERY_DEVICES.RECEIPT_CHECK_AFTER, receiptCheckAfter?.toUtc())
+            .set(INBOX_PUSH_DELIVERY_DEVICES.RECEIPT_CHECK_AFTER, receiptCheckAfter.toUtc())
             .set(INBOX_PUSH_DELIVERY_DEVICES.UPDATED_AT, ticketedAt.toUtc())
             .where(
                 INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_ID.eq(id.value),
@@ -354,6 +385,7 @@ class InboxPushDeliveryRepository(
         return dsl.select(
             INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_DEVICE_ID,
             INBOX_PUSH_DELIVERY_DEVICES.DEVICE_TOKEN_HASH,
+            INBOX_PUSH_DELIVERY_DEVICES.NOTIFICATION_TOKEN_ID,
             INBOX_PUSH_DELIVERY_DEVICES.TICKET_ID,
             INBOX_PUSH_DELIVERY_DEVICES.TICKETED_AT,
             INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID,
@@ -373,6 +405,7 @@ class InboxPushDeliveryRepository(
                     deviceId = requireNotNull(row[INBOX_PUSH_DELIVERY_DEVICES.INBOX_PUSH_DELIVERY_DEVICE_ID]),
                     recipientId = MemberId(requireNotNull(row[INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID])),
                     tokenHash = requireNotNull(row[INBOX_PUSH_DELIVERY_DEVICES.DEVICE_TOKEN_HASH]),
+                    tokenRegistrationId = requireNotNull(row[INBOX_PUSH_DELIVERY_DEVICES.NOTIFICATION_TOKEN_ID]),
                     ticketId = ticketId,
                     ticketedAt = ticketedAt.toInstant(ZoneOffset.UTC),
                 )

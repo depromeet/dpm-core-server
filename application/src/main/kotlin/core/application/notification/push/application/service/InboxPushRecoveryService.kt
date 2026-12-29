@@ -15,6 +15,7 @@ import java.time.Duration
  * - 선점한 실행자가 결과를 남기지 못해 선점이 만료된 작업
  *
  * 작업마다 [InboxPushDeliveryProcessor] 가 DB 에서 다시 선점하므로 즉시 시도나 다른 실행자와 겹쳐도 한 번만 처리된다.
+ * 준비 단계에서 예외가 난 작업은 처리기가 다음 시도 시각을 미뤄 두므로, 그런 작업이 쌓여도 대기열 앞을 계속 차지하지 않는다.
  */
 @Service
 class InboxPushRecoveryService(

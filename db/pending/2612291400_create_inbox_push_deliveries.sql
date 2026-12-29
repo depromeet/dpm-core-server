@@ -15,20 +15,20 @@
 --     PROCESSING  실행자 하나가 선점해 처리 중. 이때 next_attempt_at 은 선점 만료 시각이다
 --     COMPLETED   전송 단계 종료. 기기별 결과는 inbox_push_delivery_devices 를 본다
 --     EXPIRED     유효 시간(valid_until)이 지나 더 보내지 않고 종료
---     CANCELLED   발송 직전 재검사에서 원본이 더는 유효하지 않아 종료
+--     CANCELLED   발송 직전 재검사에서 수신자가 탈퇴·삭제됐거나 원본이 더는 유효하지 않아 종료
 --   inbox_push_delivery_devices.status
 --     SENDING            요청 직전. 이 상태로 남은 행은 응답을 기록하지 못한 것이다
 --     RETRY_WAITING      공급자가 받지 않았다(연결 실패, 429, 5xx, 속도 제한 티켓). 다음 시도에서 다시 보낸다
---     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했다. 자동으로 다시 보내지 않는다
+--     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했거나 접수 응답에 티켓 ID 가 없다. 자동으로 다시 보내지 않는다
 --     TICKETED           공급자 접수(티켓 ok). 영수증 확인 대기
 --     PROVIDER_ACCEPTED  영수증 ok. FCM/APNs 가 받았다(단말 수신 보장은 아님)
 --     PROVIDER_REJECTED  영수증 error
 --     RECEIPT_MISSING    영수증을 보관 기간 안에 확인하지 못했다
---     TOKEN_INVALID      등록되지 않은 기기(DeviceNotRegistered). 그 회원의 해당 토큰만 지운다
+--     TOKEN_INVALID      등록되지 않은 기기(DeviceNotRegistered). 보낼 때의 토큰 등록이 그대로면 그 등록만 지운다
 --     REJECTED           공급자가 요청이나 메시지를 거부했다. 다시 보내도 결과가 같다
 --     GAVE_UP            재시도 횟수를 다 썼다
 --     EXPIRED            유효 시간이 지나 보내지 않았다
---     CANCELLED          발송 전에 토큰이 지워졌거나 원본이 더는 유효하지 않았다
+--     CANCELLED          발송 전에 토큰이 지워졌거나 수신자가 탈퇴·삭제됐거나 원본이 더는 유효하지 않았다
 --
 -- 인덱스·제약
 --   uk_inbox_push_deliveries_notification (inbox_notification_id)
@@ -47,6 +47,9 @@
 --     처리 중이던 실행자가 삭제 뒤에 결과를 쓰려고 해도 부모 행이 없어 남지 않는다.
 --
 -- device_token_hash 는 푸시 토큰 원문의 SHA-256(16진수 64자)이다. 토큰 원문은 notification_tokens 에만 둔다.
+-- notification_token_id 는 요청을 보낼 때 쓴 토큰 등록 행(notification_tokens.notification_token_id)이다.
+--   나중에 온 무효 응답(DeviceNotRegistered)으로 토큰을 지울 때 이 값과 현재 등록 행이 같은지 확인한다. 그사이 같은 토큰을
+--   지웠다가 다시 등록했다면 행 ID 가 달라 새 등록을 지우지 않는다. 등록 행이 먼저 지워져도 값을 남겨야 해서 외래키는 두지 않는다.
 -- 컬럼 타입·이름은 InboxPushDeliveryEntity, InboxPushDeliveryDeviceEntity 와 정확히 일치한다.
 -- =============================================================================
 
@@ -79,6 +82,7 @@ CREATE TABLE IF NOT EXISTS inbox_push_delivery_devices (
     inbox_push_delivery_device_id BIGINT       NOT NULL AUTO_INCREMENT,
     inbox_push_delivery_id        BIGINT       NOT NULL,
     device_token_hash             VARCHAR(64)  NOT NULL,
+    notification_token_id         BIGINT       NOT NULL,
     status                        VARCHAR(30)  NOT NULL,
     attempt_count                 INT          NOT NULL,
     ticket_id                     VARCHAR(100) NULL,
@@ -114,14 +118,15 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('inbox_push_deliveries', 'inbox_push_delivery_devices')
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
--- 기대값(21행):
+-- 기대값(22행):
 --   inbox_push_deliveries(9): inbox_push_delivery_id bigint NO / inbox_notification_id bigint NO / status varchar(20) NO
 --     valid_until datetime(6) NO / next_attempt_at datetime(6) NO / attempt_count int NO / claim_token varchar(36) YES
 --     created_at datetime(6) NO / updated_at datetime(6) NO
---   inbox_push_delivery_devices(12): inbox_push_delivery_device_id bigint NO / inbox_push_delivery_id bigint NO
---     device_token_hash varchar(64) NO / status varchar(30) NO / attempt_count int NO / ticket_id varchar(100) YES
---     error_code varchar(50) YES / ticketed_at datetime(6) YES / receipt_check_after datetime(6) YES
---     receipt_attempt_count int NO / created_at datetime(6) NO / updated_at datetime(6) NO
+--   inbox_push_delivery_devices(13): inbox_push_delivery_device_id bigint NO / inbox_push_delivery_id bigint NO
+--     device_token_hash varchar(64) NO / notification_token_id bigint NO / status varchar(30) NO / attempt_count int NO
+--     ticket_id varchar(100) YES / error_code varchar(50) YES / ticketed_at datetime(6) YES
+--     receipt_check_after datetime(6) YES / receipt_attempt_count int NO / created_at datetime(6) NO
+--     updated_at datetime(6) NO
 
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_in_index
 FROM information_schema.STATISTICS

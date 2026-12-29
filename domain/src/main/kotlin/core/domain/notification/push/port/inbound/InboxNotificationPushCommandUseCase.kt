@@ -14,6 +14,10 @@ import core.domain.notification.push.vo.InboxPushOptions
  * 실제 전송은 커밋된 뒤에 시작하고, 그때 전송하지 못한 작업은 복구 주기가 이어서 처리한다.
  *
  * [notification] 은 pushRequested 가 true 여야 한다. 푸시가 필요 없는 알림은 기존 창구로 기록한다.
+ *
+ * 최초 기록 우선: 발송 작업은 알림 행에 저장된 푸시 요청 여부를 따른다. 같은 중복 방지 키로 먼저 푸시 없이 기록된 알림에는
+ * 나중에 이 창구로 다시 요청해도 알림 행이 바뀌지 않으므로 발송 작업이 생기지 않고 푸시도 나가지 않는다.
+ * 한 사건을 푸시와 함께 알리려면 그 사건의 첫 기록을 이 창구로 해야 한다.
  */
 interface InboxNotificationPushCommandUseCase {
     fun recordWithPush(

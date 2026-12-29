@@ -15,6 +15,7 @@ import java.time.Instant
  * jOOQ 클래스 생성에 쓴다.
  *
  * device_token_hash 는 토큰 원문의 SHA-256 이다. 토큰 원문은 이 테이블에 두지 않는다.
+ * notification_token_id 는 요청을 보낼 때 쓴 토큰 등록 행의 ID 다. 등록 행이 지워져도 값을 남겨야 해서 연관으로 두지 않는다.
  * 외래키(inbox_push_delivery_id → inbox_push_deliveries, ON DELETE CASCADE)는 마이그레이션 SQL 에만 있다.
  */
 @Entity
@@ -42,6 +43,8 @@ class InboxPushDeliveryDeviceEntity(
     val inboxPushDeliveryId: Long,
     @Column(name = "device_token_hash", nullable = false, length = 64)
     val deviceTokenHash: String,
+    @Column(name = "notification_token_id", nullable = false)
+    val notificationTokenId: Long,
     @Column(name = "status", nullable = false, length = 30)
     val status: String,
     @Column(name = "attempt_count", nullable = false)

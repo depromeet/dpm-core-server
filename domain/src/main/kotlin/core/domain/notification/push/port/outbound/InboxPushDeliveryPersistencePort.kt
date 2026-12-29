@@ -8,6 +8,7 @@ import core.domain.notification.push.aggregate.InboxPushReceiptCheck
 import core.domain.notification.push.enums.InboxPushDeliveryStatus
 import core.domain.notification.push.enums.InboxPushDeviceStatus
 import core.domain.notification.push.vo.InboxPushDeliveryId
+import java.time.Duration
 import java.time.Instant
 
 interface InboxPushDeliveryPersistencePort {
@@ -82,15 +83,32 @@ interface InboxPushDeliveryPersistencePort {
         now: Instant,
     ): Boolean
 
+    /**
+     * 처리할 시각이 됐는데 선점하는 트랜잭션이 예외로 끝난 작업의 다음 시도 시각을 미룬다. 상태와 시도 횟수는 그대로 둔다.
+     * 미루지 않으면 같은 작업이 계속 대기열 맨 앞에 남아 뒤의 작업이 처리되지 못한다.
+     * 지금 선점할 수 있는 작업(발송 시각이 된 대기 작업, 선점이 만료된 처리 중 작업)만 바꾼다. 그사이 다른 실행자가
+     * 선점했거나 이미 끝난 작업은 건드리지 않는다.
+     *
+     * @param delayAfter 지금까지의 시도 횟수를 받아 기다릴 시간을 돌려준다
+     * @return 미뤘으면 true
+     */
+    fun postpone(
+        id: InboxPushDeliveryId,
+        now: Instant,
+        delayAfter: (attemptCount: Int) -> Duration,
+    ): Boolean
+
     fun findDevices(id: InboxPushDeliveryId): List<InboxPushDevice>
 
     /**
      * 요청 직전에 기기별 행을 SENDING 으로 남긴다. 처음 보내는 기기는 행을 만들고, 재시도 대기 중인 기기는 상태를 바꾼다.
-     * 어느 쪽이든 기기별 시도 횟수를 하나 올린다.
+     * 어느 쪽이든 기기별 시도 횟수를 하나 올리고, 이번 요청에 쓰는 토큰 등록 행의 ID 를 남긴다.
+     *
+     * @param tokenRegistrations 토큰 해시 → 지금 그 토큰이 등록된 행의 ID
      */
     fun markSending(
         id: InboxPushDeliveryId,
-        tokenHashes: Collection<String>,
+        tokenRegistrations: Map<String, Long>,
         now: Instant,
     )
 
@@ -109,17 +127,13 @@ interface InboxPushDeliveryPersistencePort {
         tokenHashes: Collection<String>? = null,
     ): Int
 
-    /**
-     * SENDING 인 기기를 접수(TICKETED)로 바꾸고 티켓과 첫 영수증 확인 시각을 남긴다.
-     *
-     * @param receiptCheckAfter 티켓 ID 가 없어 영수증을 확인할 수 없으면 null
-     */
+    /** SENDING 인 기기를 접수(TICKETED)로 바꾸고 티켓과 첫 영수증 확인 시각을 남긴다. */
     fun markTicketed(
         id: InboxPushDeliveryId,
         tokenHash: String,
-        ticketId: String?,
+        ticketId: String,
         ticketedAt: Instant,
-        receiptCheckAfter: Instant?,
+        receiptCheckAfter: Instant,
     ): Boolean
 
     /**
