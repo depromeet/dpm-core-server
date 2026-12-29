@@ -347,6 +347,12 @@ class CoffeeChatSettingContractControllerTest {
             assertThat(ref(operations.getValue(SETTING), status)).isEqualTo("#/components/schemas/CustomResponseVoid")
         }
         assertThat(operations.getValue(AVAILABLE_TIMES)["description"].asText()).contains("24:00")
+        // 탈퇴·삭제된 계정의 토큰은 컨트롤러에 닿기 전에 인증 필터에서 401 로 끝난다. 문서가 403·404 로 안내하지 않게 한다.
+        operations.forEach { (path, operation) ->
+            assertThat(operation["description"].asText()).describedAs("$path 설명").contains("탈퇴·삭제된 계정의 토큰", "401")
+            assertThat(operation["description"].asText()).describedAs("$path 설명").doesNotContain("탈퇴 회원은 403")
+            assertThat(operation["responses"]["401"]["description"].asText()).describedAs("$path 401").contains("탈퇴·삭제된 계정")
+        }
 
         val schemas = document["components"]["schemas"]
         assertThat(schemas["CoffeeChatSettingResponse"]["properties"].fieldNames().asSequence().toList())
