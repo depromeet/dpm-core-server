@@ -70,6 +70,8 @@ interface CoffeeChatMyRequestQueryApi {
                 "direction 으로 전체·받음·보냄을 고른다. counts 는 고른 값과 무관하게 세 건수를 모두 주며 목록과 같은 기준으로 센다. " +
                 "direction(처음 신청한 방향)과 currentResponder(지금 응답할 회원이 나인지)는 서로 다른 값이다. " +
                 "남은 응답 기한은 currentRound.responseDueAt 으로 계산한다. " +
+                "availableActions 는 신청 상세·알림함과 같은 판정이다. 내가 보낸 신청에는 신청 후 48시간이 된 때부터 " +
+                "NUDGE(콕 찌르기, POST /v1/coffee-chats/requests/{requestId}/nudge)가 더해지고, 한 번 찌르면 빠진다. " +
                 "viewedByReceiver 로 보낸 신청을 상대가 열어 봤는지 알 수 있다. 이 조회는 읽기만 하며 열람을 기록하지 않는다. " +
                 "오픈채팅 링크와 거절 사유는 내려가지 않는다. " +
                 "다음 페이지는 응답의 nextCursor 를 cursor 로 그대로 보내 요청한다. " +

@@ -1,7 +1,7 @@
 package core.domain.coffeeChat.request.enums
 
 /**
- * 신청의 당사자가 지금 할 수 있는 행동. 상세 조회와 알림함에 이름 그대로 내려간다.
+ * 신청의 당사자가 지금 할 수 있는 행동. 상세 조회와 신청함 목록, 알림함에 이름 그대로 내려간다.
  * 다른 시간 제안(역제안)과 확정된 약속의 취소는 아직 없다. 생기면 여기에 값을 더한다.
  */
 enum class CoffeeChatRequestAction {

@@ -59,9 +59,12 @@ data class CoffeeChatPendingRequestResponse(
     val currentResponder: Boolean,
     @field:Schema(
         description =
-            "내가 지금 할 수 있는 행동. ACCEPT: 후보 하나를 골라 확정, REJECT: 거절, WITHDRAW: 철회. " +
-                "신청 상세의 availableActions 와 같은 판정이다. 두 후보가 모두 지났으면 ACCEPT 는 빠진다. " +
-                "신청의 상태·회차·후보 일시만으로 정한 화면 표시용 값이다. 두 사람의 현재 기수 활동 자격과 " +
+            "내가 지금 할 수 있는 행동. ACCEPT: 후보 하나를 골라 확정, REJECT: 거절, WITHDRAW: 철회, " +
+                "NUDGE: 응답할 회원을 콕 찌르기. " +
+                "신청 상세·알림함의 availableActions 와 같은 판정이다. 두 후보가 모두 지났으면 ACCEPT 는 빠진다. " +
+                "NUDGE 는 내가 보낸 신청에서 신청 후 48시간이 된 때부터, 지금 회차에서 아직 찌르지 않았을 때만 있다" +
+                "(찌르고 나면 빠진다. 받은 신청에는 없다). " +
+                "신청의 상태·회차·후보 일시와 찌른 기록으로 정한 화면 표시용 값이다. 두 사람의 현재 기수 활동 자격과 " +
                 "확정 일정 충돌은 반영하지 않으며, 수락 요청 때 서버가 다시 검사해 ACCEPT 가 있어도 " +
                 "COFFEE_CHAT_REQUEST-409-11·409-12, MEMBER-404-04 로 거절될 수 있다" +
                 "(예: 상대가 탈퇴했으면 수락은 COFFEE_CHAT_REQUEST-409-11). 값이 늘어날 수 있다",
@@ -80,7 +83,7 @@ data class CoffeeChatPendingRequestResponse(
             request: CoffeeChatRequest,
             viewerId: MemberId,
             counterpart: CoffeeChatCounterpart,
-            now: Instant,
+            availableActions: List<CoffeeChatRequestAction>,
         ): CoffeeChatPendingRequestResponse =
             CoffeeChatPendingRequestResponse(
                 requestId = request.requireId().value,
@@ -89,7 +92,7 @@ data class CoffeeChatPendingRequestResponse(
                 requestedAt = request.requestedAt,
                 currentRound = CoffeeChatRequestRoundResponse.from(request.currentRound),
                 currentResponder = request.isCurrentResponder(viewerId),
-                availableActions = request.availableActionsFor(viewerId, now),
+                availableActions = availableActions,
                 viewedByReceiver = request.firstViewedAt != null,
             )
     }

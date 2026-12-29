@@ -3,6 +3,7 @@ package core.it.coffeeChat.request
 import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestCursorCodec
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestActionResolver
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
@@ -35,6 +36,7 @@ import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.FIRST_
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SECOND_PROPOSED_AT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SEED_OPEN_CHAT_URL
 import core.persistence.coffeeChat.request.repository.CoffeeChatMyRequestRepository
+import core.persistence.coffeeChat.request.repository.CoffeeChatRequestReminderRepository
 import core.persistence.coffeeChat.request.repository.CoffeeChatRequestRepository
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
@@ -778,7 +780,12 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val statements = mutableListOf<String>()
         val capturing = capturing(statements)
         val counted =
-            CoffeeChatMyRequestQueryService(CoffeeChatMyRequestRepository(capturing), CoffeeChatRequestRepository(capturing), clock)
+            CoffeeChatMyRequestQueryService(
+                CoffeeChatMyRequestRepository(capturing),
+                CoffeeChatRequestRepository(capturing),
+                CoffeeChatRequestActionResolver(CoffeeChatRequestReminderRepository(capturing)),
+                clock,
+            )
 
         fun count(action: () -> Unit): Int {
             statements.clear()

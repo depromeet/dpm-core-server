@@ -437,7 +437,8 @@ class CoffeeChatMyRequestContractControllerTest {
         assertThat(pendingItem["currentRound"]["\$ref"].asText()).endsWith("/CoffeeChatRequestRoundResponse")
         assertThat(pendingItem["currentResponder"]["type"].asText()).isEqualTo("boolean")
         assertThat(pendingItem["viewedByReceiver"]["type"].asText()).isEqualTo("boolean")
-        assertThat(pendingItem["availableActions"]["items"]["enum"].map { it.asText() }).containsExactly("ACCEPT", "REJECT", "WITHDRAW")
+        assertThat(pendingItem["availableActions"]["items"]["enum"].map { it.asText() })
+            .containsExactly("ACCEPT", "REJECT", "WITHDRAW", "NUDGE")
         // 가능한 행동은 표시용 값이고 수락 때 자격과 일정 충돌을 다시 검사한다는 점을 신청 상세와 같은 문장으로 알린다.
         val detailActions =
             CoffeeChatRequestDetailResponse::class.java
