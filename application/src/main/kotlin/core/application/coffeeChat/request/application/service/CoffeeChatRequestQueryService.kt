@@ -28,7 +28,8 @@ import java.time.Instant
  *   신청이 있는지조차 드러내지 않는다.
  * - 읽기만 한다. 받은 회원이 처음 열어 봤다는 기록은 [CoffeeChatRequestResponseService.recordFirstView] 가 따로 남긴다.
  *   목록에서 미리 불러오거나 화면을 다시 그릴 때의 조회가 상대에게 "열람" 알림을 만들지 않게 하기 위해서다.
- * - 상태·가능한 행동·오픈채팅 링크 노출은 도메인([CoffeeChatRequest])의 판정을 그대로 쓴다.
+ * - 상태·오픈채팅 링크 노출은 도메인([CoffeeChatRequest])의 판정을 그대로 쓴다. 가능한 행동은 알림함과 같은
+ *   [CoffeeChatRequestActionResolver] 로 정한다(상태로 정해지는 행동에 콕 찌르기를 더한 목록).
  *   응답 기한이 지난 대기 신청은 만료로 보이고, 링크는 확정된 상태에서만 나간다. 거절 사유는 읽지도 않는다.
  * - 상대의 이름·파트는 회원 행의 지금 값이다. 명함은 디퍼 명함 조회([BusinessCardQueryService.getBusinessCard])를
  *   그대로 쓰되, 그 조회가 거절하는 경우(상대가 지금은 현재 기수 활동 회원이 아님, 명함 미등록)에는 명함 없이 내려준다.
@@ -47,6 +48,7 @@ class CoffeeChatRequestQueryService(
     private val businessCardPersistencePort: BusinessCardPersistencePort,
     private val businessCardQueryService: BusinessCardQueryService,
     private val cohortQueryUseCase: CohortQueryUseCase,
+    private val coffeeChatRequestActionResolver: CoffeeChatRequestActionResolver,
     private val clock: Clock,
 ) {
     fun getDetail(
@@ -66,6 +68,7 @@ class CoffeeChatRequestQueryService(
             counterpart = counterpart,
             counterpartBusinessCard = findBusinessCard(counterpartId),
             reapplyAvailableAt = reapplyAvailableAt(request, viewerId, now),
+            availableActions = coffeeChatRequestActionResolver.resolve(request, viewerId, now),
             now = now,
         )
     }

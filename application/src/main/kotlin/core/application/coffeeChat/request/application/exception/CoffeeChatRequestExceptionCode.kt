@@ -52,6 +52,7 @@ enum class CoffeeChatRequestExceptionCode(
         "지금 이 신청에 응답할 차례가 아닙니다",
     ),
     NOT_REQUESTER(HttpStatus.FORBIDDEN, "COFFEE_CHAT_REQUEST-403-02", "신청한 회원만 철회할 수 있습니다"),
+    NUDGE_NOT_REQUESTER(HttpStatus.FORBIDDEN, "COFFEE_CHAT_REQUEST-403-03", "신청한 회원만 콕 찌를 수 있습니다"),
     TARGET_NOT_ELIGIBLE(HttpStatus.NOT_FOUND, "COFFEE_CHAT_REQUEST-404-01", "커피챗을 신청할 수 없는 상대입니다"),
     REQUEST_NOT_FOUND(HttpStatus.NOT_FOUND, "COFFEE_CHAT_REQUEST-404-02", "커피챗 신청을 찾을 수 없습니다"),
     TARGET_CLOSED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-01", "상대가 지금은 커피챗 신청을 받지 않습니다"),
@@ -102,6 +103,12 @@ enum class CoffeeChatRequestExceptionCode(
         "COFFEE_CHAT_REQUEST-409-12",
         "선택한 일시에 이미 확정된 커피챗이 있어 확정할 수 없습니다",
     ),
+    NUDGE_TOO_EARLY(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-13",
+        "신청 후 48시간이 지나야 콕 찌를 수 있습니다",
+    ),
+    ALREADY_NUDGED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-14", "이미 콕 찌른 신청입니다"),
     ;
 
     override fun getStatus(): HttpStatus = status
