@@ -154,8 +154,9 @@ class CoffeeChatStatsRepository(
                         .and(aggregated),
                 )
                 .asTable(APPOINTMENTS)
-        val requestId: Field<Long?> = appointments.field(APPOINTMENT_REQUEST_ID, SQLDataType.BIGINT)!!
-        val counterpartId: Field<Long?> = appointments.field(APPOINTMENT_COUNTERPART_ID, SQLDataType.BIGINT)!!
+        val requestId: Field<Long?> = requireNotNull(appointments.field(APPOINTMENT_REQUEST_ID, SQLDataType.BIGINT))
+        val counterpartId: Field<Long?> =
+            requireNotNull(appointments.field(APPOINTMENT_COUNTERPART_ID, SQLDataType.BIGINT))
         return from(appointments)
             .join(COFFEE_CHAT_REVIEWS)
             .on(COFFEE_CHAT_REVIEWS.COFFEE_CHAT_REQUEST_ID.eq(requestId))
