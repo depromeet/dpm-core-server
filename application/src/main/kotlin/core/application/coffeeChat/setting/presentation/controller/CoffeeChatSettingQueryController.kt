@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController
 class CoffeeChatSettingQueryController(
     private val coffeeChatSettingQueryService: CoffeeChatSettingQueryService,
 ) : CoffeeChatSettingQueryApi {
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/coffee-chats/me/setting")
     override fun getMySetting(
         @CurrentMemberId memberId: MemberId,

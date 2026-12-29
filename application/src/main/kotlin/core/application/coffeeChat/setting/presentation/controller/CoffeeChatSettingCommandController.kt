@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController
 class CoffeeChatSettingCommandController(
     private val coffeeChatSettingCommandService: CoffeeChatSettingCommandService,
 ) : CoffeeChatSettingCommandApi {
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('read:member')")
     @PatchMapping("/v1/coffee-chats/me/setting/open")
     override fun changeOpen(
         @CurrentMemberId memberId: MemberId,
@@ -34,7 +34,7 @@ class CoffeeChatSettingCommandController(
             ),
         )
 
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('read:member')")
     @PutMapping("/v1/coffee-chats/me/setting/available-times")
     override fun replaceAvailableTimes(
         @CurrentMemberId memberId: MemberId,

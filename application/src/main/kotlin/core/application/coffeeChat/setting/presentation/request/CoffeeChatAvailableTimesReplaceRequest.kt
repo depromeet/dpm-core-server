@@ -1,5 +1,6 @@
 package core.application.coffeeChat.setting.presentation.request
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotNull
@@ -10,10 +11,11 @@ data class CoffeeChatAvailableTimesReplaceRequest(
     @field:Valid
     @field:Schema(description = "저장할 가능한 시간 줄 목록. 같은 요일에서 시간이 겹치면 안 된다")
     val availableTimes: List<CoffeeChatAvailableTimeRequest?>?,
+    @param:JsonDeserialize(using = StrictBooleanDeserializer::class)
     @field:Schema(
         description =
             "함께 저장할 열어두기 값. 생략하거나 null 이면 지금 값을 유지한다. " +
-                "true 를 보내면 가능한 시간 저장과 열기를 한 번에 처리한다",
+                "true 를 보내면 가능한 시간 저장과 열기를 한 번에 처리한다. JSON boolean 만 받는다(1, \"true\" 는 400)",
         example = "true",
         nullable = true,
     )
