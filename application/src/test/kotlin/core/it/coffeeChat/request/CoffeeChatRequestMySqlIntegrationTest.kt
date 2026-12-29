@@ -138,6 +138,9 @@ class CoffeeChatRequestMySqlIntegrationTest {
             "coffee_chat_request_rounds:PRIMARY:0:coffee_chat_request_round_id",
             "coffee_chat_request_rounds:uk_coffee_chat_request_rounds_request_round:0:coffee_chat_request_id,round_no",
             "coffee_chat_requests:idx_coffee_chat_requests_receiver_cohort_status:1:receiver_member_id,cohort_id,status",
+            // 수락 직전의 일정 충돌 검사가 두 참여자의 확정 약속을 방향별로 읽는다.
+            "coffee_chat_requests:idx_coffee_chat_requests_receiver_confirmed_start:1:receiver_member_id,confirmed_start_at",
+            "coffee_chat_requests:idx_coffee_chat_requests_requester_confirmed_start:1:requester_member_id,confirmed_start_at",
             // 이력 판정은 기수로 거르지 않는다. 신청자 인덱스에 cohort_id 가 없다.
             "coffee_chat_requests:idx_coffee_chat_requests_requester_status_receiver:1:" +
                 "requester_member_id,status,receiver_member_id",
@@ -156,7 +159,9 @@ class CoffeeChatRequestMySqlIntegrationTest {
             "chk_coffee_chat_request_rounds_members",
             "chk_coffee_chat_request_rounds_round_no",
             "chk_coffee_chat_request_rounds_times",
+            "chk_coffee_chat_requests_confirmed_start",
             "chk_coffee_chat_requests_members",
+            "chk_coffee_chat_requests_reject_detail",
             "chk_coffee_chat_requests_round_no",
         )
     }
@@ -192,7 +197,8 @@ class CoffeeChatRequestMySqlIntegrationTest {
 
             assertThat(fromDeploymentSql).describedAs(table.name).containsExactlyInAnyOrderEntriesOf(fromEntity)
         }
-        assertThat(requests.fields()).hasSize(17)
+        // 신청 생성 스크립트의 17개에 응답 스크립트가 더한 4개(열람 시각, 확정 일시, 거절 사유, 거절 사유 글).
+        assertThat(requests.fields()).hasSize(21)
         assertThat(rounds.fields()).hasSize(9)
     }
 

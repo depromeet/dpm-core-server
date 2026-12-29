@@ -4,6 +4,9 @@ import core.application.coffeeChat.deeper.application.service.CoffeeChatDeeperQu
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestEligibilityChecker
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestHistoryQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestInboxActionResolver
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
 import core.application.cohort.application.service.CohortQueryService
@@ -13,6 +16,7 @@ import core.application.member.application.service.MemberPurgeService
 import core.application.member.application.service.access.MemberAccessService
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.notification.inbox.application.service.InboxNotificationCommandService
+import core.application.notification.inbox.application.service.InboxNotificationQueryService
 import core.application.support.MutableClock
 import core.domain.authorization.vo.RoleType
 import core.domain.member.vo.MemberId
@@ -38,9 +42,9 @@ import java.time.Instant
 /**
  * 커피챗 신청 MySQL 통합 테스트 전용 최소 컨텍스트.
  *
- * 신청 생성에 실제로 참여하는 구현을 모두 올린다: 신청 저장소(jOOQ), 회원 행 잠금, 신청 가능 여부 판정과 이력 판정,
- * 커피챗 설정, 알림함 기록. 명함 화면(디퍼 명함 상세)과 회원 영구 삭제 서비스도 함께 올려,
- * 신청 뒤 화면의 판정과 영구 삭제 경로를 같은 데이터에서 본다.
+ * 신청 생성과 응답(상세 조회, 열람 기록, 수락·거절·철회)에 실제로 참여하는 구현을 모두 올린다: 신청 저장소(jOOQ),
+ * 회원 행 잠금, 신청 가능 여부 판정과 이력 판정, 커피챗 설정, 알림함 기록과 목록(커피챗 행동 조회 포함).
+ * 명함 화면(디퍼 명함 상세)과 회원 영구 삭제 서비스도 함께 올려, 신청 뒤 화면의 판정과 영구 삭제 경로를 같은 데이터에서 본다.
  * 시각은 [MutableClock] 으로 고정한다. 영구 삭제의 권한 확인만 대역이다([PURGE_ACTOR] 를 MASTER 로 답한다).
  */
 @SpringBootConfiguration
@@ -67,8 +71,12 @@ import java.time.Instant
     CoffeeChatRequestHistoryQueryService::class,
     CoffeeChatRequestEligibilityChecker::class,
     CoffeeChatRequestCommandService::class,
+    CoffeeChatRequestResponseService::class,
+    CoffeeChatRequestQueryService::class,
+    CoffeeChatRequestInboxActionResolver::class,
     InboxNotificationRepository::class,
     InboxNotificationCommandService::class,
+    InboxNotificationQueryService::class,
     MemberPurgeService::class,
 )
 class CoffeeChatRequestMySqlIntegrationTestApplication {
