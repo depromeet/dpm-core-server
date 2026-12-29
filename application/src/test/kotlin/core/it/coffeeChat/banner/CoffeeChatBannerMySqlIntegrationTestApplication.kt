@@ -3,11 +3,14 @@ package core.it.coffeeChat.banner
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.cohort.application.service.CohortCommandService
 import core.application.cohort.application.service.CohortQueryService
+import core.application.cohort.application.service.CohortRoleService
 import core.application.common.configuration.JooqDslConfig
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
+import core.application.member.application.service.MemberActivityService
 import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.MutableClock
 import core.persistence.authorization.repository.RoleRepository
@@ -15,6 +18,7 @@ import core.persistence.coffeeChat.banner.repository.CoffeeChatBannerRepository
 import core.persistence.cohort.repository.CohortRepository
 import core.persistence.image.repository.ImageRepository
 import core.persistence.member.repository.MemberActivityRepository
+import core.persistence.member.repository.MemberRepository
 import core.persistence.member.repository.cohort.MemberCohortRepository
 import core.persistence.member.repository.role.MemberRoleRepository
 import org.springframework.boot.SpringBootConfiguration
@@ -27,7 +31,7 @@ import java.time.Instant
 
 /**
  * 배너 MySQL 통합 테스트 전용 최소 컨텍스트. core.application 밖 패키지라 전체 컴포넌트 스캔을 타지 않는다.
- * 회원의 기수 소속·역할·활동 상태·권한은 실제 테이블에서 읽는다.
+ * 회원의 기수 소속·역할·활동 상태·권한은 실제 테이블에서 읽고, 기수 잠금·삭제·전환도 실제 서비스로 실행한다.
  */
 @SpringBootConfiguration
 @EnableAutoConfiguration
@@ -41,8 +45,12 @@ import java.time.Instant
     MemberCohortRepository::class,
     MemberRoleRepository::class,
     MemberActivityRepository::class,
+    MemberRepository::class,
     RoleRepository::class,
     CohortQueryService::class,
+    CohortRoleService::class,
+    MemberActivityService::class,
+    CohortCommandService::class,
     ImageQueryService::class,
     CurrentCohortRoleResolver::class,
     CoffeeChatBannerManagerVerifier::class,

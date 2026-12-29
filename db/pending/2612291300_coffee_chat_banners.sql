@@ -12,8 +12,9 @@
 --       노출은 display_order 오름차순, 같으면 coffee_chat_banner_id 오름차순으로 최대 3개다.
 --       text VARCHAR(255), link_url VARCHAR(2048) 은 기획에서 정한 글자 수가 아니라 저장 가능한 최대 길이(기술적 한도)다.
 --       link_url 은 애플리케이션이 https 주소만 저장한다. DB 제약으로 강제하지 않으므로 수동으로 넣지 않는다.
---       start_at, end_at 은 애플리케이션이 마이크로초 단위로 맞춰 1000-01-08 ~ 9999-12-31(UTC) 안의 값만 저장한다.
---       이 범위는 DATETIME 저장 범위 안쪽으로 잡은 기술적 한도다. display_order 는 INT 범위 전체를 쓴다(음수 포함).
+--       start_at, end_at 은 애플리케이션이 마이크로초 단위로 맞춰 1900-01-01 ~ 9999-12-31(UTC) 안의 값만 저장한다.
+--       이 범위는 DATETIME 저장 범위 안쪽으로 잡은 기술적 한도다(하한은 그레고리력 전환 이후로 둔다).
+--       display_order 는 INT 범위 전체를 쓴다(음수 포함).
 --       cohort_id 로 기수를 참조하므로 배너가 남아 있는 기수는 삭제되지 않는다(기수 삭제 전 참조 검사 대상).
 --       MySQL DDL 은 암묵적으로 COMMIT 되므로 START TRANSACTION 으로 DDL 롤백을 보장하지 않는다.
 --       IF NOT EXISTS 는 기존 구조를 보정하지 않으므로 재실행 시에도 VERIFY 를 확인한다.

@@ -91,10 +91,12 @@ class CoffeeChatBanner(
 
         /**
          * 노출 시각으로 받을 수 있는 범위. MySQL DATETIME 이 저장할 수 있는 범위(1000-01-01 ~ 9999-12-31)의 안쪽으로 잡았다.
-         * 저장 시간대에 따라 날짜가 달라질 수 있고, 1582년 이전 시각은 JDBC 가 율리우스력 날짜로 바꿔 며칠 앞선 날짜로
-         * 저장하므로 시작 쪽은 일주일, 끝 쪽은 하루의 여유를 둔다. 기획에서 정한 값이 아니라 기술적 한도다.
+         *
+         * 하한은 그레고리력 전환(1582년) 이후의 값으로 둔다. 그 이전 시각은 JDBC 가 율리우스력 날짜로 바꿔 저장해
+         * 날짜가 며칠 어긋나고, 율리우스력에만 있는 날짜(예: 1500-02-29)는 저장 자체가 실패한다.
+         * 상한은 저장 시간대에 따라 날짜가 달라져도 넘지 않도록 하루 안쪽이다. 기획에서 정한 값이 아니라 기술적 한도다.
          */
-        val MIN_PERIOD_AT: Instant = Instant.parse("1000-01-08T00:00:00Z")
+        val MIN_PERIOD_AT: Instant = Instant.parse("1900-01-01T00:00:00Z")
         val MAX_PERIOD_AT: Instant = Instant.parse("9999-12-31T00:00:00Z")
 
         private const val LINK_SCHEME = "https"

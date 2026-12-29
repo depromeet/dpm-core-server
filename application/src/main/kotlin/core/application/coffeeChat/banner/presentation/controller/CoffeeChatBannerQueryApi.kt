@@ -32,6 +32,11 @@ interface CoffeeChatBannerQueryApi {
                 description = "로그인하지 않음(GLOBAL-401-01), 유효하지 않은 토큰",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
+            ApiResponse(
+                responseCode = "403",
+                description = "회원이 아닌 외부인 토큰(JWT-403-1)",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
         ],
     )
     fun getHomeBanners(
@@ -56,7 +61,7 @@ interface CoffeeChatBannerQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01), 회원이 아닌 외부인 토큰(JWT-403-1)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

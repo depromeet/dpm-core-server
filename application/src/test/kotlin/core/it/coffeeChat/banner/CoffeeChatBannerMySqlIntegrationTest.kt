@@ -2,16 +2,15 @@ package core.it.coffeeChat.banner
 
 import core.application.coffeeChat.banner.application.dto.CoffeeChatBannerSaveCommand
 import core.application.coffeeChat.banner.application.exception.CoffeeChatBannerNotFoundException
+import core.application.coffeeChat.banner.application.exception.InvalidCoffeeChatBannerException
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.cohort.application.exception.CohortReferencedException
 import core.application.cohort.application.service.CohortCommandService
-import core.application.cohort.application.service.CohortQueryService
-import core.application.cohort.application.service.CohortRoleService
 import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
 import core.application.image.FakeImageStoragePort
-import core.application.member.application.service.MemberActivityService
 import core.application.support.MutableClock
 import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
 import core.domain.coffeeChat.banner.port.outbound.CoffeeChatBannerPersistencePort
@@ -30,21 +29,29 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
-import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.support.TransactionTemplate
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 실제 MySQL 에서 노출 기간 경계(DATETIME(6) 마이크로초), 정렬·개수 제한, 기수 필터, 수정 시 보존되는 컬럼을 검증한다.
  * 배너 테이블은 엔티티가 아니라 배포용 SQL 파일의 DDL 로 다시 만들어 그 위에서 확인한다.
  * 회원의 기수 소속·역할·활동 상태·권한은 실제 테이블을 읽어 다기수 회원과 관리 권한 재확인 시나리오를 확인한다.
+ * 배너 등록과 기수 삭제·전환이 겹치는 순서는 실제 트랜잭션과 기수 잠금으로 제어해 확인한다.
  */
 @Tag("mysql-integration")
 @EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
@@ -65,7 +72,9 @@ class CoffeeChatBannerMySqlIntegrationTest {
 
     @Autowired lateinit var cohorts: CohortPersistencePort
 
-    @Autowired lateinit var cohortQueryService: CohortQueryService
+    @Autowired lateinit var cohortCommandService: CohortCommandService
+
+    @Autowired lateinit var transactionManager: PlatformTransactionManager
 
     @Autowired lateinit var storage: FakeImageStoragePort
 
@@ -89,18 +98,21 @@ class CoffeeChatBannerMySqlIntegrationTest {
         member(PREVIOUS_ONLY, 18)
         member(PREVIOUS_ORGANIZER, 18)
         MemberActivityFixtures.seed(jdbc)
-        jdbc.update("insert into roles (role_id, name) values (1, 'DEEPER'), (2, 'ORGANIZER')")
+        // 기수 소속이 없는 마스터: 참조가 하나도 없는 기수에서도 배너를 관리할 수 있다
+        member(MASTER)
+        jdbc.update("insert into roles (role_id, name) values (1, 'DEEPER'), (2, 'ORGANIZER'), (3, 'MASTER')")
         jdbc.update("insert into permissions (permission_id, resource, action) values (1, 'member', 'update'), (2, 'member', 'read')")
-        jdbc.update("insert into role_permissions (role_id, permission_id, granted_at) values (2, 1, now(6)), (2, 2, now(6)), (1, 2, now(6))")
+        jdbc.update(
+            "insert into role_permissions (role_id, permission_id, granted_at) values (2, 1, now(6)), (2, 2, now(6)), (1, 2, now(6)), (3, 1, now(6))",
+        )
+        jdbc.update("insert into member_roles (member_id, role_id, cohort_id, granted_at) values (?, 3, null, now(6))", MASTER.value)
         role(ORGANIZER, roleId = 2, cohortId = 19)
         role(DEEPER, roleId = 1, cohortId = 19)
         role(MULTI_COHORT, roleId = 1, cohortId = 19)
         role(PREVIOUS_ORGANIZER, roleId = 2, cohortId = 18)
-        jdbc.update(
-            "insert into images (image_id, owner_member_id, object_key, content_type, size_bytes, created_at) values (?, ?, 'images/banner', 'image/png', 10, now(6))",
-            IMAGE.value,
-            ORGANIZER.value,
-        )
+        image(IMAGE, ORGANIZER)
+        image(MASTER_IMAGE, MASTER)
+        image(PREVIOUS_ORGANIZER_IMAGE, PREVIOUS_ORGANIZER)
     }
 
     @Test
@@ -261,7 +273,14 @@ class CoffeeChatBannerMySqlIntegrationTest {
                 String::class.java,
                 widest.bannerId,
             )
-        assertThat(stored).startsWith("1 1 1000-01-").contains(" ~ 9999-12-31 ")
+        assertThat(stored).startsWith("1 1 1900-01-01 ").contains(" ~ 9999-12-31 ")
+
+        // 하한보다 이른 시각은 저장을 시도하지 않고 기간 오류로 거절한다(율리우스력에만 있는 날짜로 바뀌는 1500-03-10 포함)
+        listOf(CoffeeChatBanner.MIN_PERIOD_AT.minus(1, ChronoUnit.MICROS), Instant.parse("1500-03-10T00:00:00Z")).forEach { tooEarly ->
+            assertThatThrownBy { commandService.create(ORGANIZER, command(startAt = tooEarly)) }
+                .isInstanceOf(InvalidCoffeeChatBannerException::class.java)
+        }
+        assertThat(jdbc.queryForObject("select count(*) from coffee_chat_banners", Long::class.java)).isEqualTo(2L)
         clock.now = now
         assertThat(visibleIds(DEEPER)).contains(widest.bannerId)
     }
@@ -335,8 +354,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
         assertAccessDenied { commandService.update(ORGANIZER, CoffeeChatBannerId(current), command(text = "변경")) }
         assertAccessDenied { queryService.getManagementBanners(ORGANIZER) }
 
-        jdbc.update("update images set owner_member_id = ? where image_id = ?", PREVIOUS_ORGANIZER.value, IMAGE.value)
-        val created = commandService.create(PREVIOUS_ORGANIZER, command(text = "18기 등록"))
+        val created = commandService.create(PREVIOUS_ORGANIZER, command(text = "18기 등록", imageId = PREVIOUS_ORGANIZER_IMAGE))
         assertThat(created.cohortId).isEqualTo(18L)
         assertThat(queryService.getManagementBanners(PREVIOUS_ORGANIZER).banners.map { it.bannerId }).containsExactly(previous, created.bannerId)
         assertThat(jdbc.queryForObject("select text from coffee_chat_banners where coffee_chat_banner_id = ?", String::class.java, current))
@@ -346,8 +364,6 @@ class CoffeeChatBannerMySqlIntegrationTest {
     @Test
     fun `배너가 있는 기수는 삭제되지 않고 배너가 없어지면 삭제된다`() {
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (20, '20', false, 0, 0)")
-        val cohortCommandService =
-            CohortCommandService(cohorts, cohortQueryService, mock(CohortRoleService::class.java), mock(MemberActivityService::class.java))
         assertThat(cohorts.hasAnyReference(CohortId(20))).isFalse()
         insertBanner(20, displayOrder = 0)
 
@@ -358,6 +374,146 @@ class CoffeeChatBannerMySqlIntegrationTest {
         jdbc.update("delete from coffee_chat_banners where cohort_id = 20")
         cohortCommandService.delete(CohortId(20))
         assertThat(jdbc.queryForObject("select count(*) from cohorts where cohort_id = 20", Long::class.java)).isEqualTo(0L)
+    }
+
+    @Test
+    fun `배너 등록이 먼저 기수를 잠그면 기수 삭제는 기다렸다가 참조가 있어 거절된다`() {
+        emptyActiveCohort(20)
+
+        val deletion =
+            holdThenRelease(
+                holder = { commandService.create(MASTER, command(text = "20기 등록", imageId = MASTER_IMAGE)) },
+                waiters = listOf { cohortCommandService.delete(CohortId(20)) },
+            ).single()
+
+        assertThat(deletion.exceptionOrNull()).isInstanceOf(CohortReferencedException::class.java)
+        assertThat(jdbc.queryForObject("select count(*) from cohorts where cohort_id = 20", Long::class.java)).isEqualTo(1L)
+        assertThat(jdbc.queryForList("select cohort_id from coffee_chat_banners", Long::class.java)).containsExactly(20L)
+    }
+
+    @Test
+    fun `기수 삭제가 먼저 커밋되면 기다리던 배너 등록은 실패하고 배너 행이 남지 않는다`() {
+        emptyActiveCohort(20)
+
+        val creation =
+            holdThenRelease(
+                holder = { cohortCommandService.delete(CohortId(20)) },
+                waiters = listOf { commandService.create(MASTER, command(text = "20기 등록", imageId = MASTER_IMAGE)) },
+            ).single()
+
+        // 삭제된 기수가 유일한 활성 기수였으므로 등록할 기수가 없다
+        assertThat(creation.exceptionOrNull()).isInstanceOf(CohortNotFoundException::class.java)
+        assertThat(jdbc.queryForObject("select count(*) from cohorts where cohort_id = 20", Long::class.java)).isEqualTo(0L)
+        assertThat(jdbc.queryForObject("select count(*) from coffee_chat_banners", Long::class.java)).isEqualTo(0L)
+    }
+
+    @Test
+    fun `기수 전환이 먼저 커밋되면 기다리던 배너 등록은 새 활성 기수 기준으로 권한을 판단한다`() {
+        // 전환 전(19기 활성)에는 19기 운영진만 등록할 수 있다. 18기 운영진의 활동 상태는 전환 뒤에도 유효하게 둔다.
+        jdbc.update("update member_cohort_activities set status = 'ACTIVE' where member_id = ? and cohort_id = 18", PREVIOUS_ORGANIZER.value)
+        assertAccessDenied { commandService.create(PREVIOUS_ORGANIZER, command(text = "전환 전", imageId = PREVIOUS_ORGANIZER_IMAGE)) }
+
+        val (formerOrganizer, newOrganizer) =
+            holdThenRelease(
+                holder = { cohortCommandService.activateCohort(CohortId(18)) },
+                waiters =
+                    listOf(
+                        { commandService.create(ORGANIZER, command(text = "19기 운영진 등록")) },
+                        { commandService.create(PREVIOUS_ORGANIZER, command(text = "18기 운영진 등록", imageId = PREVIOUS_ORGANIZER_IMAGE)) },
+                    ),
+            )
+
+        // 요청 시점에는 19기 운영진이었어도, 잠금을 얻은 뒤의 활성 기수(18기)에서는 운영진이 아니다
+        assertThat(formerOrganizer.exceptionOrNull())
+            .isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode()).isEqualTo(GlobalExceptionCode.ACCESS_DENIED) }
+        assertThat(newOrganizer.getOrThrow().cohortId).isEqualTo(18L)
+        assertThat(jdbc.queryForList("select concat(cohort_id, ':', text) from coffee_chat_banners", String::class.java))
+            .containsExactly("18:18기 운영진 등록")
+    }
+
+    /**
+     * [holder] 를 트랜잭션 안에서 실행해 기수 잠금을 잡은 채로 두고, [waiters] 가 모두 그 잠금을 기다리는 것을 확인한 뒤
+     * holder 를 커밋한다. waiters 의 결과를 준 순서대로 돌려준다.
+     */
+    private fun <T> holdThenRelease(
+        holder: () -> Unit,
+        waiters: List<() -> T>,
+    ): List<Result<T>> {
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val connectionId = AtomicLong()
+        val pool = Executors.newFixedThreadPool(waiters.size + 1)
+        val transaction =
+            TransactionTemplate(transactionManager).apply { isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED }
+        try {
+            val holding =
+                pool.submit(
+                    Callable {
+                        try {
+                            transaction.executeWithoutResult {
+                                holder()
+                                connectionId.set(jdbc.queryForObject("select connection_id()", Long::class.java)!!)
+                                held.countDown()
+                                check(release.await(20, TimeUnit.SECONDS))
+                            }
+                        } finally {
+                            held.countDown()
+                        }
+                    },
+                )
+            check(held.await(20, TimeUnit.SECONDS))
+            // holder 가 잠금을 잡기 전에 실패했다면 여기서 원인을 드러낸다
+            if (holding.isDone) holding.get()
+            val waiting = waiters.map { waiter -> pool.submit(Callable { runCatching { waiter() } }) }
+            awaitLockWaiters(connectionId.get(), waiters.size)
+            // 잠금이 풀리기 전에는 어느 쪽도 끝나지 않는다
+            assertThat(waiting.none { it.isDone }).isTrue()
+            release.countDown()
+            holding.get(20, TimeUnit.SECONDS)
+            return waiting.map { it.get(20, TimeUnit.SECONDS) }
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    /** [blockingConnectionId] 연결이 잡은 잠금을 [count] 개의 다른 트랜잭션이 기다릴 때까지 기다린다. */
+    private fun awaitLockWaiters(
+        blockingConnectionId: Long,
+        count: Int,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            val waiting =
+                jdbc.queryForObject(
+                    "select count(distinct w.requesting_thread_id) from performance_schema.data_lock_waits w " +
+                        "join performance_schema.threads t on t.thread_id = w.blocking_thread_id where t.processlist_id = ?",
+                    Long::class.java,
+                    blockingConnectionId,
+                )!!
+            if (waiting >= count) return
+            CountDownLatch(1).await(20, TimeUnit.MILLISECONDS)
+        }
+        error("기수 잠금을 기다리는 트랜잭션이 ${count}개가 되지 않았습니다")
+    }
+
+    /** 회원·역할·배너 등 어떤 참조도 없는 [cohortId] 기수를 만들어 유일한 활성 기수로 둔다. */
+    private fun emptyActiveCohort(cohortId: Long) {
+        jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (?, ?, false, 0, 0)", cohortId, cohortId.toString())
+        activate(cohortId)
+        assertThat(cohorts.hasAnyReference(CohortId(cohortId))).isFalse()
+    }
+
+    private fun image(
+        imageId: ImageId,
+        owner: MemberId,
+    ) {
+        jdbc.update(
+            "insert into images (image_id, owner_member_id, object_key, content_type, size_bytes, created_at) values (?, ?, ?, 'image/png', 10, now(6))",
+            imageId.value,
+            owner.value,
+            "images/banner-${imageId.value}",
+        )
     }
 
     private fun assertAccessDenied(block: () -> Unit) {
@@ -402,7 +558,8 @@ class CoffeeChatBannerMySqlIntegrationTest {
         startAt: Instant = now.minus(Duration.ofDays(1)),
         endAt: Instant = now.plus(Duration.ofDays(1)),
         displayOrder: Int = 0,
-    ) = CoffeeChatBannerSaveCommand(IMAGE, text, LINK_URL, startAt, endAt, displayOrder)
+        imageId: ImageId = IMAGE,
+    ) = CoffeeChatBannerSaveCommand(imageId, text, LINK_URL, startAt, endAt, displayOrder)
 
     /** 서비스가 막는 다른 기수 배너까지 넣어야 해서 포트로 직접 저장한다. */
     private fun insertBanner(
@@ -446,7 +603,10 @@ class CoffeeChatBannerMySqlIntegrationTest {
         private val MULTI_COHORT = MemberId(3L)
         private val PREVIOUS_ONLY = MemberId(4L)
         private val PREVIOUS_ORGANIZER = MemberId(5L)
+        private val MASTER = MemberId(6L)
         private val IMAGE = ImageId(12L)
+        private val MASTER_IMAGE = ImageId(13L)
+        private val PREVIOUS_ORGANIZER_IMAGE = ImageId(14L)
 
         @JvmStatic
         @BeforeAll

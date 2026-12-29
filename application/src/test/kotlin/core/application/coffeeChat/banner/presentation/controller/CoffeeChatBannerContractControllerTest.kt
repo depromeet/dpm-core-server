@@ -15,8 +15,11 @@ import core.application.image.FakeImagePersistencePort
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
+import core.application.member.application.service.MemberActivityService
+import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.support.MutableClock
+import core.domain.auth.vo.SubjectType
 import core.domain.authorization.vo.RoleType
 import core.domain.coffeeChat.banner.aggregate.CoffeeChatBanner
 import core.domain.cohort.port.inbound.CohortQueryUseCase
@@ -25,6 +28,7 @@ import core.domain.image.aggregate.Image
 import core.domain.image.enums.ImageContentType
 import core.domain.image.vo.ImageId
 import core.domain.member.port.outbound.MemberCohortPersistencePort
+import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.vo.MemberId
 import jakarta.servlet.Filter
 import org.assertj.core.api.Assertions.assertThat
@@ -109,7 +113,9 @@ class CoffeeChatBannerContractControllerTest {
 
     @BeforeEach
     fun setup() {
-        reset(members.memberCohorts, members.memberRoles, members.memberActivities, members.roles, cohorts)
+        reset(members.memberCohorts, members.memberRoles, members.memberActivities, members.roles, cohorts, TOKEN_PROVIDER)
+        `when`(TOKEN_PROVIDER.getSubjectType(EXTERNAL_TOKEN)).thenReturn(SubjectType.EXTERNAL_MEMBER)
+        `when`(TOKEN_PROVIDER.getSubjectType(MEMBER_TOKEN)).thenReturn(SubjectType.MEMBER)
         `when`(cohorts.findActiveCohortId()).thenReturn(ACTIVE_COHORT)
         members.stubOrganizer(MemberId(ORGANIZER), ACTIVE_COHORT)
         members.stubRole(MemberId(DEEPER), ACTIVE_COHORT, RoleType.Deeper)
@@ -227,6 +233,36 @@ class CoffeeChatBannerContractControllerTest {
     }
 
     @Test
+    fun `롤링페이퍼 외부인 토큰으로는 어떤 배너 API 도 쓸 수 없고 모두 403 이다`() {
+        saveBanner(ACTIVE_COHORT)
+        // 외부인 토큰은 인증은 됐지만 회원이 아니라서 회원 ID 를 읽는 단계에서 막힌다
+        listOf(
+            get(BANNERS),
+            get(MANAGEMENT),
+            json(post(BANNERS), body()),
+            json(put("$BANNERS/1"), body()),
+        ).forEach {
+            mvc.perform(externalMember(it))
+                .andExpect(status().isForbidden)
+                .andExpect(jsonPath("$.code").value("JWT-403-1"))
+        }
+        assertThat(banners.all().map { it.text }).containsExactly("기존")
+        assertThat(storage.calls).isEmpty()
+
+        // 같은 해석기에서 회원 토큰은 그대로 통과한다
+        mvc.perform(withToken(get(BANNERS), DEEPER, MEMBER_TOKEN, "read:member"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.banners.length()").value(1))
+    }
+
+    @Test
+    fun `하한 바로 뒤의 노출 시각은 받는다`() {
+        mvc.perform(organizer(json(post(BANNERS), body(startAt = "1900-01-02T00:00:00", endAt = "9999-12-30T00:00:00"))))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.endAt").value("9999-12-30T00:00:00"))
+    }
+
+    @Test
     fun `숫자가 아닌 배너 ID 는 400 입력 오류다`() {
         saveBanner(ACTIVE_COHORT)
 
@@ -292,6 +328,8 @@ class CoffeeChatBannerContractControllerTest {
             // 저장 단위(마이크로초)로 맞추면 같아지는 기간, 저장할 수 없는 범위의 시각
             body(startAt = "2027-01-05T00:00:00.0000001", endAt = "2027-01-05T00:00:00.0000009") to "COFFEE_CHAT_BANNER-400-03",
             body(startAt = "0999-12-31T23:59:59") to "COFFEE_CHAT_BANNER-400-03",
+            body(startAt = "1500-03-10T09:00:00") to "COFFEE_CHAT_BANNER-400-03",
+            body(startAt = "1899-12-31T23:59:59") to "COFFEE_CHAT_BANNER-400-03",
             body(endAt = "+10000-01-01T00:00:00") to "COFFEE_CHAT_BANNER-400-03",
             body(text = "   ") to "COFFEE_CHAT_BANNER-400-01",
             body(imageId = "999") to "COFFEE_CHAT_BANNER-400-04",
@@ -316,7 +354,7 @@ class CoffeeChatBannerContractControllerTest {
         val schemas = document["components"]["schemas"]
         val expected =
             mapOf(
-                "get $BANNERS" to setOf("200", "401"),
+                "get $BANNERS" to setOf("200", "401", "403"),
                 "get $MANAGEMENT" to setOf("200", "401", "403", "404"),
                 "post $BANNERS" to setOf("201", "400", "401", "403", "404"),
                 "put $BANNERS/{bannerId}" to setOf("200", "400", "401", "403", "404"),
@@ -338,6 +376,10 @@ class CoffeeChatBannerContractControllerTest {
         assertThat(ref(paths[MANAGEMENT]["get"], "200")).endsWith("/CustomResponseCoffeeChatBannerManagementListResponse")
         assertThat(ref(paths[BANNERS]["post"], "201")).endsWith("/CustomResponseCoffeeChatBannerManagementResponse")
         assertThat(ref(paths[BANNERS]["post"], "400")).endsWith("/CustomResponseVoid")
+        // 외부인 토큰의 403 은 네 API 모두에 적혀 있다
+        listOf(paths[BANNERS]["get"], paths[MANAGEMENT]["get"], paths[BANNERS]["post"], paths["$BANNERS/{bannerId}"]["put"]).forEach {
+            assertThat(it["responses"]["403"]["description"].asText()).contains("JWT-403-1")
+        }
         // 회원 ID 는 토큰에서 읽으므로 파라미터로 드러나지 않는다
         assertThat(paths[BANNERS]["get"].path("parameters").isMissingNode).isTrue()
         assertThat(paths[MANAGEMENT]["get"].path("parameters").isMissingNode).isTrue()
@@ -420,6 +462,21 @@ class CoffeeChatBannerContractControllerTest {
 
     private fun deeper(request: MockHttpServletRequestBuilder) = authenticated(request, DEEPER, "read:member", "read:session")
 
+    /** 외부인 토큰의 인증 정보: 권한이 비어 있고 자격 증명에 토큰이 담긴다. */
+    private fun externalMember(request: MockHttpServletRequestBuilder) = withToken(request, EXTERNAL_MEMBER, EXTERNAL_TOKEN)
+
+    /** 토큰으로 인증한 요청. 필터가 만드는 인증 정보처럼 자격 증명에 토큰을 담는다. */
+    private fun withToken(
+        request: MockHttpServletRequestBuilder,
+        subjectId: Long,
+        token: String,
+        vararg authorities: String,
+    ): MockHttpServletRequestBuilder =
+        request.requestAttr(
+            RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
+            SecurityContextImpl(UsernamePasswordAuthenticationToken(subjectId.toString(), token, authorities.map(::SimpleGrantedAuthority))),
+        )
+
     private fun authenticated(
         request: MockHttpServletRequestBuilder,
         memberId: Long,
@@ -468,10 +525,18 @@ class CoffeeChatBannerContractControllerTest {
 
         @Bean fun cohorts(): CohortQueryUseCase = mock(CohortQueryUseCase::class.java)
 
+        // 기수 잠금은 Mockito 포트라 아무 일도 하지 않는다
+        @Bean
+        fun memberActivityService(
+            members: CoffeeChatBannerMemberStubs,
+            cohorts: CohortQueryUseCase,
+        ): MemberActivityService = MemberActivityService(members.memberActivities, mock(MemberPersistencePort::class.java), cohorts)
+
         @Bean fun clock(): Clock = MutableClock(NOW)
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
-            resolvers.add(CurrentMemberIdArgumentResolver())
+            // 실제 해석기에 토큰의 주체 종류만 답하는 대역을 붙인다
+            resolvers.add(CurrentMemberIdArgumentResolver(TOKEN_PROVIDER))
         }
 
         // 운영과 같은 ObjectMapper(시각을 ISO 문자열로 직렬화)를 쓴다.
@@ -493,6 +558,10 @@ class CoffeeChatBannerContractControllerTest {
         const val MANAGEMENT = "/v1/coffee-chats/banners/management"
         const val ORGANIZER = 1L
         const val DEEPER = 2L
+        const val EXTERNAL_MEMBER = 77L
+        const val EXTERNAL_TOKEN = "external-member-token"
+        const val MEMBER_TOKEN = "member-token"
+        val TOKEN_PROVIDER: JwtTokenProvider = mock(JwtTokenProvider::class.java)
         val ACTIVE_COHORT = CohortId(19)
         val IMAGE_ID = ImageId(12L)
 

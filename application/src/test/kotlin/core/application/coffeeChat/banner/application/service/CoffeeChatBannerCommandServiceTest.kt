@@ -16,6 +16,7 @@ import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.inOrder
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -92,6 +93,9 @@ class CoffeeChatBannerCommandServiceTest {
         val banner = fixture.saveBanner(cohortId, imageId)
         listOf(
             min.minus(1, ChronoUnit.MICROS) to now,
+            Instant.parse("1899-12-31T23:59:59.999999Z") to now,
+            // 율리우스력 1500-02-29 로 바뀌어 저장할 수 없는 날짜
+            Instant.parse("1500-03-10T00:00:00Z") to now,
             Instant.parse("0999-12-31T23:59:59Z") to now,
             now to max.plus(1, ChronoUnit.MICROS),
             now to Instant.parse("+10000-01-01T00:00:00Z"),
@@ -257,6 +261,20 @@ class CoffeeChatBannerCommandServiceTest {
 
         assertThat(created.cohortId).isEqualTo(nextCohortId.value)
         assertThat(fixture.banners.all().map { it.text to it.cohortId }).containsExactly("19기" to cohortId, "20기" to nextCohortId)
+    }
+
+    @Test
+    fun `등록과 수정은 권한과 배너를 읽기 전에 기수 잠금부터 잡는다`() {
+        val banner = fixture.saveBanner(cohortId, imageId)
+        val order = inOrder(fixture.members.memberActivities, fixture.members.memberRoles)
+
+        fixture.commandService.create(organizer, fixture.command(imageId))
+        order.verify(fixture.members.memberActivities).lockCohorts()
+        order.verify(fixture.members.memberRoles).findActiveRoleAssignmentsByMemberId(organizer.value)
+
+        fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, text = "변경"))
+        order.verify(fixture.members.memberActivities).lockCohorts()
+        order.verify(fixture.members.memberRoles).findActiveRoleAssignmentsByMemberId(organizer.value)
     }
 
     @Test

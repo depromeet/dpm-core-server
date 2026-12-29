@@ -90,7 +90,10 @@ class CoffeeChatBannerTest {
 
         val min = CoffeeChatBanner.MIN_PERIOD_AT
         val max = CoffeeChatBanner.MAX_PERIOD_AT
+        assertThat(min).isEqualTo(Instant.parse("1900-01-01T00:00:00Z"))
+        assertThat(max).isEqualTo(Instant.parse("9999-12-31T00:00:00Z"))
         assertThat(CoffeeChatBanner.isValidPeriod(min, max)).isTrue()
+        assertThat(CoffeeChatBanner.isValidPeriod(Instant.parse("1500-03-10T00:00:00Z"), max)).isFalse()
         assertThat(CoffeeChatBanner.isValidPeriod(min.minusNanos(1), max)).isFalse()
         assertThat(CoffeeChatBanner.isValidPeriod(min, max.plusNanos(1))).isFalse()
         assertThat(CoffeeChatBanner.isValidPeriod(Instant.MIN, Instant.MAX)).isFalse()

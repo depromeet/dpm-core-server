@@ -30,7 +30,7 @@ interface CoffeeChatBannerCommandApi {
                 description =
                     "필수 값 누락·형식 오류(GLOBAL-400-01), 문구 공백·255자 초과(COFFEE_CHAT_BANNER-400-01), " +
                         "https 가 아닌 링크·2048자 초과·범위 밖 포트(COFFEE_CHAT_BANNER-400-02), " +
-                        "시작 시각이 종료 시각과 같거나 늦음·저장할 수 없는 범위의 시각(COFFEE_CHAT_BANNER-400-03), " +
+                        "시작 시각이 종료 시각과 같거나 늦음·받을 수 없는 범위의 시각(COFFEE_CHAT_BANNER-400-03), " +
                         "없는 이미지·본인이 올리지 않은 이미지(COFFEE_CHAT_BANNER-400-04)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
@@ -41,7 +41,7 @@ interface CoffeeChatBannerCommandApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01), 회원이 아닌 외부인 토큰(JWT-403-1)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -78,7 +78,7 @@ interface CoffeeChatBannerCommandApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01)",
+                description = "현재 활성 기수의 운영진 권한 없음(GLOBAL-403-01), 회원이 아닌 외부인 토큰(JWT-403-1)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

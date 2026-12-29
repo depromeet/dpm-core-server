@@ -9,6 +9,7 @@ import core.application.image.FakeImagePersistencePort
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
+import core.application.member.application.service.MemberActivityService
 import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.FakeCohortPersistencePort
 import core.application.support.MutableClock
@@ -26,6 +27,7 @@ import core.domain.member.enums.MemberActivityStatus
 import core.domain.member.port.outbound.MemberActivityPersistencePort
 import core.domain.member.port.outbound.MemberCohortActivity
 import core.domain.member.port.outbound.MemberCohortPersistencePort
+import core.domain.member.port.outbound.MemberPersistencePort
 import core.domain.member.port.outbound.MemberRolePersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.member.vo.MemberRoleAssignment
@@ -182,8 +184,12 @@ class CoffeeChatBannerTestFixture(
     private val cohortQueryService = CohortQueryService(cohorts)
     private val imageQueryService = ImageQueryService(images, storage, ImageStorageProperties(), clock)
 
+    // 기수 잠금은 Mockito 포트라 아무 일도 하지 않는다. 잠금이 실제로 막는 순서는 MySQL 통합 테스트에서 본다.
+    private val memberActivityService =
+        MemberActivityService(members.memberActivities, mock(MemberPersistencePort::class.java), cohortQueryService)
+
     val commandService =
-        CoffeeChatBannerCommandService(banners, cohortQueryService, images, members.managerVerifier, clock)
+        CoffeeChatBannerCommandService(banners, memberActivityService, images, members.managerVerifier, clock)
     val queryService =
         CoffeeChatBannerQueryService(
             banners,

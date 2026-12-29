@@ -34,14 +34,18 @@ data class CoffeeChatBannerSaveRequest(
     val linkUrl: String?,
     @field:NotNull(message = "startAt 은 필수입니다")
     @field:Schema(
-        description = "노출 시작 시각(KST). 이 시각부터 노출한다",
+        description =
+            "노출 시작 시각(KST). 이 시각부터 노출한다. " +
+                "기술적 한도로 UTC 기준 1900-01-01 00:00 보다 이르면 받지 않는다",
         example = "2026-12-29T00:00:00",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val startAt: LocalDateTime?,
     @field:NotNull(message = "endAt 은 필수입니다")
     @field:Schema(
-        description = "노출 종료 시각(KST). 이 시각부터 노출하지 않으며 startAt 보다 늦어야 한다",
+        description =
+            "노출 종료 시각(KST). 이 시각부터 노출하지 않으며 startAt 보다 늦어야 한다. " +
+                "기술적 한도로 UTC 기준 9999-12-31 00:00 보다 늦으면 받지 않는다",
         example = "2027-01-05T00:00:00",
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
