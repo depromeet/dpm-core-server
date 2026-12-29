@@ -27,6 +27,7 @@ interface CoffeeChatMyRequestQueryApi {
                 "약속 시작 시각이 된 순간 이 목록에서 빠지고 만남 기록(GET /v1/coffee-chats/me/requests/history/met)으로 넘어간다. " +
                 "확정된 약속의 당사자에게만 나가는 목록이라 openChatUrl 을 함께 준다. " +
                 "상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 항목은 남는다. " +
+                "상대 회원이 영구 삭제되면 그 회원과의 신청이 함께 지워져 이 목록과 건수에서 빠진다. " +
                 "각 항목의 상세는 GET /v1/coffee-chats/requests/{requestId} 로 조회한다.",
     )
     @ApiResponses(
@@ -120,6 +121,7 @@ interface CoffeeChatMyRequestQueryApi {
                 "거절·만료·철회된 신청은 여기에 나오지 않고 만난 횟수에도 들어가지 않는다. " +
                 "약속 시작 시각이 지났는지만 본다. 실제로 만났는지, 약속이 끝났는지는 구분하지 않는다. " +
                 "오픈채팅 링크는 내려가지 않는다. 상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 항목은 남는다. " +
+                "상대 회원이 영구 삭제되면 그 회원과의 신청이 함께 지워져 목록과 만난 횟수에서 빠진다. " +
                 "다음 페이지는 응답의 nextCursor 를 cursor 로 그대로 보내 요청한다.",
     )
     @ApiResponses(

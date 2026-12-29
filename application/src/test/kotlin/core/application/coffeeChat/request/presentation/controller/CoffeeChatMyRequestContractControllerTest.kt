@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
+import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestDetailResponse
 import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
@@ -437,6 +438,20 @@ class CoffeeChatMyRequestContractControllerTest {
         assertThat(pendingItem["currentResponder"]["type"].asText()).isEqualTo("boolean")
         assertThat(pendingItem["viewedByReceiver"]["type"].asText()).isEqualTo("boolean")
         assertThat(pendingItem["availableActions"]["items"]["enum"].map { it.asText() }).containsExactly("ACCEPT", "REJECT", "WITHDRAW")
+        // 가능한 행동은 표시용 값이고 수락 때 자격과 일정 충돌을 다시 검사한다는 점을 신청 상세와 같은 문장으로 알린다.
+        val detailActions =
+            CoffeeChatRequestDetailResponse::class.java
+                .getDeclaredField("availableActions")
+                .getAnnotation(io.swagger.v3.oas.annotations.media.Schema::class.java)
+                .description
+        listOf("화면 표시용 값", "COFFEE_CHAT_REQUEST-409-11·409-12, MEMBER-404-04").forEach { sentence ->
+            assertThat(detailActions).contains(sentence)
+            assertThat(pendingItem["availableActions"]["description"].asText()).contains(sentence)
+        }
+        // 탈퇴한 상대의 기록은 남지만 영구 삭제된 상대와의 신청은 지워진다는 점을 기록이 남는 두 목록에 적는다.
+        listOf(UPCOMING, MET).forEach { path ->
+            assertThat(operations.getValue(path)["description"].asText()).describedAs(path).contains("탈퇴", "영구 삭제")
+        }
 
         assertThat(properties(schemas, "CoffeeChatPastAppointmentsResponse"))
             .containsExactlyInAnyOrder("metCount", "totalCount", "appointments", "hasNext", "nextCursor")
