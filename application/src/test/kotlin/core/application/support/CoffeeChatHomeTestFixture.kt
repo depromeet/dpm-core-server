@@ -45,6 +45,7 @@ class CoffeeChatHomeTestFixture(
         CoffeeChatMyRequestQueryService(
             coffeeChatMyRequestPersistencePort = myRequests,
             coffeeChatRequestPersistencePort = requests.requests,
+            coffeeChatRequestActionResolver = requests.requestActionResolver,
             clock = mutableClock,
         )
     private val reader =
