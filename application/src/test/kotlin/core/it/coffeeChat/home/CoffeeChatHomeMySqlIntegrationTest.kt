@@ -12,6 +12,7 @@ import core.application.coffeeChat.request.presentation.request.CoffeeChatReques
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
 import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestPlaceResponse
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
+import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
 import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
 import core.application.support.CoffeeChatRequestTestFixture.Companion.OPEN_CHAT_URL
@@ -101,6 +102,8 @@ class CoffeeChatHomeMySqlIntegrationTest {
     @Autowired lateinit var responseService: CoffeeChatRequestResponseService
 
     @Autowired lateinit var settingService: CoffeeChatSettingCommandService
+
+    @Autowired lateinit var settingQueryService: CoffeeChatSettingQueryService
 
     @Autowired lateinit var banners: CoffeeChatBannerPersistencePort
 
@@ -482,15 +485,17 @@ class CoffeeChatHomeMySqlIntegrationTest {
     // ---------- 활성 기수가 없을 때 ----------
 
     @Test
-    fun `활성 기수가 없으면 설정과 팀은 가장 최근 기수로 읽고 배너는 싣지 않는다`() {
+    fun `활성 기수가 없으면 열어두기는 닫힘이고 배너는 싣지 않으며 약속 상대의 팀은 가장 최근 기수로 읽는다`() {
         confirmed(2, 1, NOW.plus(Duration.ofDays(1)))
         banner(displayOrder = 1)
         jdbc.update("update cohorts set is_active = false")
 
         val home = home()
 
-        // 커피챗 설정 조회와 같다: 활성 기수가 없으면 번호가 가장 큰 기수(19)를 현재 기수로 본다.
-        assertThat(home.isOpen).isTrue()
+        // 커피챗 설정 조회와 같다: 활성 기수가 없으면 이전 기수의 설정으로 넘어가지 않고 닫힘이다.
+        assertThat(home.isOpen).isFalse()
+        assertThat(settingQueryService.isOpen(me)).isFalse()
+        // 이미 확정된 약속의 표시 정보인 상대 팀은 번호가 가장 큰 기수(19)의 것을 그대로 보여 준다.
         assertThat(home.upcomingAppointments.single().counterpart.teamNumber).isEqualTo(3)
         // 홈 배너 조회와 같다: 활성 기수가 없으면 빈 목록이다.
         assertThat(home.banners).isEmpty()
@@ -499,12 +504,18 @@ class CoffeeChatHomeMySqlIntegrationTest {
     }
 
     @Test
-    fun `기수가 하나도 없으면 커피챗 설정 조회와 같이 COHORT-404-1 이다`() {
+    fun `기수가 하나도 없고 약속도 없으면 홈은 닫힘으로 응답하고 설정 조회만 COHORT-404-1 이다`() {
         fixture.reset()
         listOf("teams", "roles", "cohorts").forEach { jdbc.execute("delete from $it") }
         fixture.deepers.member(1, part = "SERVER")
 
-        assertThatThrownBy { home() }
+        val home = home()
+
+        assertThat(home.isOpen).isFalse()
+        assertThat(home.cardType).isEqualTo(OPEN_GUIDE)
+        assertThat(home.upcomingAppointments).isEmpty()
+        assertThat(home.banners).isEmpty()
+        assertThatThrownBy { settingQueryService.getMySetting(me) }
             .isInstanceOfSatisfying(CohortNotFoundException::class.java) {
                 assertThat(it.getCode().getCode()).isEqualTo("COHORT-404-1")
             }

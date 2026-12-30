@@ -29,7 +29,7 @@ interface CoffeeChatHomeQueryApi {
                 "상대 회원이 영구 삭제되면 그 회원과의 신청이 함께 지워져 홈에서도 빠진다. " +
                 "respondableRequestCount 는 응답 기한이 지나지 않은 대기 신청 중 지금 응답할 회원이 나인 것의 수이고, " +
                 "정확히 한 건일 때만 respondableRequestId 에 그 신청 ID 가 온다. " +
-                "isOpen 은 현재 기수의 내 설정이며 저장한 적이 없으면 false 다. " +
+                "isOpen 은 현재 기수의 내 설정이며 저장한 적이 없거나 활성 기수가 없으면 false 다. " +
                 "hasUnreadNotification 은 알림함의 어느 탭이든 읽지 않은 알림이 있으면 true 다. " +
                 "banners 는 GET /v1/coffee-chats/banners 와 같은 규칙의 노출 중인 배너(최대 3개)다. " +
                 "banners 의 imageUrl 은 만료 시각이 있는 읽기 URL 이라 응답을 캐시하지 않는다. " +
@@ -52,7 +52,7 @@ interface CoffeeChatHomeQueryApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "COHORT-404-1 현재 기수를 정할 수 없음(커피챗 설정 조회와 같다)",
+                description = "COHORT-404-1 기수 정보가 하나도 없어 약속 상대의 팀을 읽을 기수를 정할 수 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
