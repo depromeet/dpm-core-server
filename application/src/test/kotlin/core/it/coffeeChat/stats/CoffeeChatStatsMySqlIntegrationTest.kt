@@ -485,6 +485,147 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(get(3).reviewKeywords.reviewCount).isZero()
     }
 
+    // ---------- QA 계정 제외 ----------
+
+    @Test
+    fun `QA 계정이 보낸 신청만 받았으면 수락·거절·만료·기한 지난 대기가 있어도 분모가 0 이라 비율과 평균이 null 이다`() {
+        qa(20)
+        qa(21)
+        request(20, ME, "CONFIRMED", respondedAfter = Duration.ofHours(2))
+        request(21, ME, "REJECTED", respondedAfter = Duration.ofHours(4))
+        request(20, ME, "EXPIRED", respondedAfter = Duration.ofDays(7))
+        request(21, ME, "PENDING")
+        request(20, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1))
+
+        val stats = get(ME).response
+
+        assertThat(stats.settledRequestCount).isZero()
+        assertThat(stats.respondedInTimeCount).isZero()
+        assertThat(stats.responseRate).isNull()
+        assertThat(stats.averageResponseSeconds).isNull()
+    }
+
+    @Test
+    fun `일반 회원과 QA 계정의 신청이 섞여 있으면 QA 신청은 응답·무응답·평균 응답 시간 어디에도 들지 않는다`() {
+        qa(20)
+        qa(21, signupEmail = "QA21@DPM.TEST")
+        // 일반 회원: 수락(2시간 뒤), 기한이 지난 대기, 철회, 기한이 남은 대기
+        request(2, ME, "CONFIRMED", respondedAfter = Duration.ofHours(2))
+        request(3, ME, "PENDING")
+        request(4, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1))
+        request(5, ME, "PENDING", requestedAt = NOW.minus(Duration.ofDays(1)))
+        // QA 계정: 거절(10시간 뒤), 수락(20시간 뒤), 만료, 기한이 지난 대기, 철회
+        request(20, ME, "REJECTED", respondedAfter = Duration.ofHours(10))
+        request(21, ME, "CONFIRMED", respondedAfter = Duration.ofHours(20))
+        request(20, ME, "EXPIRED", respondedAfter = Duration.ofDays(7))
+        request(21, ME, "PENDING")
+        request(20, ME, "WITHDRAWN", respondedAfter = Duration.ofHours(1))
+
+        val stats = get(ME).response
+
+        // 일반 회원의 수락 1건과 기한이 지난 대기 1건만 남는다. 기한이 지난 대기는 한 번만 무응답으로 센다.
+        assertThat(stats.settledRequestCount).isEqualTo(2)
+        assertThat(stats.respondedInTimeCount).isEqualTo(1)
+        assertThat(stats.responseRate).isEqualTo(50)
+        assertThat(stats.averageResponseSeconds).isEqualTo(7_200)
+    }
+
+    @Test
+    fun `QA 계정이 쓴 후기만 받았으면 보낸 약속과 받은 약속 어느 쪽이든 후기·작성자·본문 수가 0 이고 키워드는 빈 리스트다`() {
+        qa(20)
+        qa(21)
+        // 내가 받은 약속의 신청자가 QA, 내가 보낸 약속의 받은 회원이 QA
+        fixture.review(fixture.appointment(20, ME), writerId = 20, keywords = listOf("COMFORTABLE"), comment = "QA 후기")
+        fixture.review(fixture.appointment(ME, 21), writerId = 21, keywords = listOf("WELL_PREPARED"), comment = "QA 후기")
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isZero()
+        assertThat(stats.reviewKeywords.writerCount).isZero()
+        assertThat(stats.reviewKeywords.keywords).isEmpty()
+        assertThat(stats.summarySource.commentCount).isZero()
+        assertThat(stats.summarySource.writerCount).isZero()
+    }
+
+    @Test
+    fun `일반 회원과 QA 계정의 후기가 섞여 있으면 양쪽 방향 모두 QA 후기를 빼고 키워드 비율의 분모도 일반 후기 수다`() {
+        qa(20)
+        qa(21)
+        // 내가 받은 약속: 일반 회원(2)과 QA(20)가 신청자
+        fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("COMFORTABLE"), comment = "편했어요")
+        fixture.review(fixture.appointment(20, ME), writerId = 20, keywords = listOf("COMFORTABLE", "NEW_PERSPECTIVE"), comment = "QA")
+        // 내가 보낸 약속: 일반 회원(3)과 QA(21)가 받은 회원
+        fixture.review(fixture.appointment(ME, 3), writerId = 3, keywords = listOf("WELL_PREPARED"))
+        fixture.review(fixture.appointment(ME, 21), writerId = 21, keywords = listOf("INDUSTRY_INSIGHT"), comment = "QA")
+        // QA 와의 약속에 내가 쓴 후기는 QA 의 집계다. 내 집계에는 원래 들지 않는다.
+        fixture.review(fixture.appointment(ME, 20, meetingAt = MEETING_AT.plus(Duration.ofDays(1))), writerId = ME)
+
+        val stats = get(ME)
+
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(2)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(2)
+        assertThat(stats.reviewKeywords.keywords.map { Triple(it.keyword, it.count, it.rate) })
+            .containsExactlyInAnyOrder(
+                Triple(COMFORTABLE, 1L, 50),
+                Triple(WELL_PREPARED, 1L, 50),
+                Triple(NEW_PERSPECTIVE, 0L, 0),
+                Triple(CLEAR_EXPLANATION, 0L, 0),
+                Triple(INDUSTRY_INSIGHT, 0L, 0),
+            )
+        assertThat(stats.summarySource.commentCount).isEqualTo(1)
+        assertThat(stats.summarySource.writerCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `상대가 탈퇴했거나 이전 기수에만 소속된 일반 회원이면 QA 제외와 무관하게 신청과 후기가 그대로 집계된다`() {
+        val deepers = fixture.requests.deepers
+        // 탈퇴(삭제 표시)한 일반 회원, 이전 기수에만 소속된 일반 회원
+        deepers.member(30, part = "SERVER", status = "WITHDRAWN", deleted = true)
+        deepers.join(30, CURRENT_COHORT)
+        deepers.member(31, part = "SERVER")
+        deepers.join(31, PREVIOUS_COHORT)
+        // 같은 상태의 QA 계정은 그대로 빠진다.
+        deepers.member(32, part = "SERVER", status = "WITHDRAWN", deleted = true, signupEmail = "qa32@dpm.test")
+        deepers.join(32, PREVIOUS_COHORT)
+        request(30, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
+        request(31, ME, "PENDING")
+        request(32, ME, "REJECTED", respondedAfter = Duration.ofHours(9))
+        fixture.review(fixture.appointment(30, ME), writerId = 30, keywords = listOf("COMFORTABLE"), comment = "탈퇴 전 후기")
+        fixture.review(fixture.appointment(ME, 31), writerId = 31, keywords = listOf("NEW_PERSPECTIVE"))
+        fixture.review(fixture.appointment(ME, 32), writerId = 32, keywords = listOf("INDUSTRY_INSIGHT"), comment = "QA")
+
+        val stats = get(ME)
+
+        // 받은 신청: 30 의 거절 1건, 31 의 기한 지난 대기 1건, 후기용으로 넣은 30 과의 확정 약속 1건. QA(32)의 거절은 빠진다.
+        assertThat(stats.response.settledRequestCount).isEqualTo(3)
+        assertThat(stats.response.respondedInTimeCount).isEqualTo(2)
+        assertThat(stats.response.responseRate).isEqualTo(67)
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(2)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(2)
+        assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword })
+            .containsExactlyInAnyOrder(COMFORTABLE, NEW_PERSPECTIVE)
+        assertThat(stats.summarySource.commentCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `집계 대상이 QA 계정이어도 제외 기준은 상대에게만 걸려 일반 회원의 신청·후기는 남고 QA 끼리의 것은 빠진다`() {
+        qa(20)
+        qa(21)
+        request(2, 20, "REJECTED", respondedAfter = Duration.ofHours(3))
+        request(21, 20, "REJECTED", respondedAfter = Duration.ofHours(30))
+        fixture.review(fixture.appointment(20, 3), writerId = 3, keywords = listOf("COMFORTABLE"))
+        fixture.review(fixture.appointment(20, 21), writerId = 21, keywords = listOf("NEW_PERSPECTIVE"), comment = "QA")
+
+        val stats = get(20)
+
+        assertThat(stats.response.settledRequestCount).isEqualTo(1)
+        assertThat(stats.response.respondedInTimeCount).isEqualTo(1)
+        assertThat(stats.response.averageResponseSeconds).isEqualTo(10_800)
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(COMFORTABLE)
+        assertThat(stats.summarySource.commentCount).isZero()
+    }
+
     // ---------- 접근 규칙 ----------
 
     @Test
@@ -590,6 +731,13 @@ class CoffeeChatStatsMySqlIntegrationTest {
             assertThat(row["type"].toString()).describedAs(row.toString()).isNotIn("ALL", "index")
             assertThat(row["key"]).describedAs(row.toString()).isNotNull()
         }
+        // QA 계정 제외: 세 집계 모두 상대 회원을 기본 키로 한 건씩 찾는다. 회원 표를 훑지 않는다.
+        plans.forEach { plan ->
+            assertThat(plan.filter { it["table"] == "members" }).hasSize(1).allSatisfy { row ->
+                assertThat(row["key"]).describedAs(row.toString()).isEqualTo("PRIMARY")
+                assertThat(row["type"].toString()).describedAs(row.toString()).isEqualTo("eq_ref")
+            }
+        }
         // 받은 신청 집계: 받은 회원으로 시작하는 인덱스
         assertThat(keysOf(plans[0], "coffee_chat_requests")).hasSize(1).allMatch { it in RECEIVER_INDEXES }
         // 받은 후기 집계: 신청자 쪽과 받은 회원 쪽을 각각 회원으로 시작하는 인덱스로 찾고, 후기는 (신청, 작성자) 유니크 키로 찾는다.
@@ -640,6 +788,17 @@ class CoffeeChatStatsMySqlIntegrationTest {
             statusChangedAt = requestedAt.plus(respondedAfter),
             responseDueAt = responseDueAt,
         )
+    }
+
+    /** 현재 기수 활동 회원이고 명함도 있는 QA 계정. 가입 이메일만 QA 도메인이다. */
+    private fun qa(
+        memberId: Long,
+        signupEmail: String = "qa$memberId@dpm.test",
+    ) {
+        val deepers = fixture.requests.deepers
+        deepers.member(memberId, part = "SERVER", signupEmail = signupEmail)
+        deepers.join(memberId, CURRENT_COHORT)
+        deepers.card(memberId)
     }
 
     private fun get(memberId: Long): CoffeeChatStatsResponse = service.getStats(MemberId(memberId))
