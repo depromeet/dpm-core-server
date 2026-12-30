@@ -132,6 +132,7 @@ class CoffeeChatRequestScheduleMySqlIntegrationTest {
         (1L..6L).forEach { fixture.deeper(it) }
         provider.reset()
         dispatch.requested.clear()
+        dispatch.onRequested = {}
     }
 
     // ---------- 스키마 ----------
@@ -753,6 +754,79 @@ class CoffeeChatRequestScheduleMySqlIntegrationTest {
 
         assertThat(notifications()).containsExactly("1 REQUEST_NO_RESPONSE $waiting INBOX", "2 REQUEST_RESPONSE_REMINDER $waiting PUSH")
         assertThat(fixture.pushDeliveryCount()).isEqualTo(1)
+    }
+
+    // ---------- 실행 시간 상한 ----------
+
+    @Test
+    fun `만료 작업이 묶음 중간에 시간 상한에 닿으면 처리 중이던 신청까지만 커밋하고 남은 신청은 다음 실행에서 한 번씩 처리한다`() {
+        val ids = (2L..6L).map { fixture.request(requesterId = 1, receiverId = it, requestedAt = NOW.minus(Duration.ofDays(8))) }
+        val before = ids.associateWith { fixture.requestRow(it) }
+        val budget = CoffeeChatRequestScheduleService.TIME_BUDGET
+        // 두 번째 신청의 트랜잭션 안에서(만료 알림의 발송 작업을 남긴 직후) 시작한 지 30초가 된다.
+        dispatch.onRequested = { if (dispatch.requested.size == 2) clock.now = NOW.plus(budget) }
+
+        assertThat(schedule.expireOverdue()).isEqualTo(2)
+
+        // 처리 중이던 두 번째 신청은 끝까지 커밋되고, 세 번째부터는 건드리지 않은 그대로다.
+        assertThat(ids.take(2).map { fixture.requestRow(it)["status"] }).containsOnly("EXPIRED")
+        ids.drop(2).forEach { assertThat(fixture.requestRow(it)).describedAs("신청 $it").isEqualTo(before[it]) }
+        assertThat(notifications()).containsExactlyElementsOf(ids.take(2).map { "1 REQUEST_EXPIRED $it PUSH" })
+        assertThat(fixture.pushDeliveryCount()).isEqualTo(2)
+
+        // 다음 실행은 남은 세 건만 읽어 처리한다.
+        dispatch.onRequested = {}
+        assertThat(schedule.expireOverdue()).isEqualTo(3)
+
+        assertThat(ids.map { fixture.requestRow(it)["status"] }).containsOnly("EXPIRED")
+        assertThat(ids.map { fixture.requestRow(it)["updated_at"] }).containsExactly(
+            at(NOW),
+            at(NOW),
+            at(NOW.plus(budget)),
+            at(NOW.plus(budget)),
+            at(NOW.plus(budget)),
+        )
+        assertThat(notifications()).containsExactlyElementsOf(ids.map { "1 REQUEST_EXPIRED $it PUSH" })
+        assertThat(fixture.pushDeliveryCount()).isEqualTo(5)
+        assertThat(schedule.expireOverdue()).isZero()
+        assertThat(fixture.notificationCount()).isEqualTo(5)
+    }
+
+    @Test
+    fun `만남 리마인드가 묶음 중간에 시간 상한에 닿으면 남은 약속은 기록 없이 남고 다음 실행에서 한 번씩 리마인드한다`() {
+        val first = fixture.request(requesterId = 1, receiverId = 2, status = "CONFIRMED", requestedAt = NOW)
+        val second = fixture.request(requesterId = 3, receiverId = 4, status = "CONFIRMED", requestedAt = NOW)
+        val third = fixture.request(requesterId = 5, receiverId = 6, status = "CONFIRMED", requestedAt = NOW)
+        val budget = CoffeeChatRequestScheduleService.TIME_BUDGET
+        clock.now = EVE_AT
+        // 첫 약속의 트랜잭션 안에서 시작한 지 30초가 된다.
+        dispatch.onRequested = { clock.now = EVE_AT.plus(budget) }
+
+        assertThat(schedule.remindMeeting()).isEqualTo(1)
+
+        assertThat(reminders()).containsExactly("$first 1 MEETING_EVE ${at(EVE_AT)}")
+        assertThat(notifications()).containsExactly("1 MEETING_EVE_REMINDER $first PUSH", "2 MEETING_EVE_REMINDER $first PUSH")
+        assertThat(fixture.pushDeliveryCount()).isEqualTo(2)
+
+        dispatch.onRequested = {}
+        assertThat(schedule.remindMeeting()).isEqualTo(2)
+
+        assertThat(reminders()).containsExactly(
+            "$first 1 MEETING_EVE ${at(EVE_AT)}",
+            "$second 1 MEETING_EVE ${at(EVE_AT.plus(budget))}",
+            "$third 1 MEETING_EVE ${at(EVE_AT.plus(budget))}",
+        )
+        assertThat(notifications()).containsExactly(
+            "1 MEETING_EVE_REMINDER $first PUSH",
+            "2 MEETING_EVE_REMINDER $first PUSH",
+            "3 MEETING_EVE_REMINDER $second PUSH",
+            "4 MEETING_EVE_REMINDER $second PUSH",
+            "5 MEETING_EVE_REMINDER $third PUSH",
+            "6 MEETING_EVE_REMINDER $third PUSH",
+        )
+        assertThat(fixture.pushDeliveryCount()).isEqualTo(6)
+        assertThat(schedule.remindMeeting()).isZero()
+        assertThat(fixture.notificationCount()).isEqualTo(6)
     }
 
     // ---------- 트랜잭션 ----------

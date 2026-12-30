@@ -32,7 +32,7 @@ class FakeCoffeeChatRequestReminderPersistencePort(
     /** 후보 조회 한 번에 돌려준 건수. 묶음 크기대로 나눠 읽는지 볼 때 쓴다. */
     val candidatePages = mutableListOf<Int>()
 
-    /** 만료 후보를 읽기 직전에 부른다. 작업 하나가 통째로 실패하는 상황(DB 장애)을 만들 때 쓴다. */
+    /** 만료 후보를 읽기 직전에 부른다. 작업 하나가 통째로 실패하는 상황(DB 장애)이나 조회가 오래 걸린 상황을 만들 때 쓴다. */
     var beforeFindExpiryCandidates: () -> Unit = {}
 
     @Synchronized
@@ -66,6 +66,9 @@ class FakeCoffeeChatRequestReminderPersistencePort(
                 )
         }
 
+    /** 만남 리마인드 후보를 읽기 직전에 부른다. 조회가 오래 걸려 그 사이에 시간이 흐른 상황을 만들 때 쓴다. */
+    var beforeFindMeetingCandidates: () -> Unit = {}
+
     @Synchronized
     override fun findMeetingCandidates(
         startAfter: Instant,
@@ -73,6 +76,7 @@ class FakeCoffeeChatRequestReminderPersistencePort(
         afterId: CoffeeChatRequestId?,
         limit: Int,
     ): List<CoffeeChatMeetingReminderCandidate> {
+        beforeFindMeetingCandidates()
         val startAts = requests.all().associate { it.requireId() to it }
         return page(afterId, limit) { request ->
             val startAt = request.confirmedStartAt
