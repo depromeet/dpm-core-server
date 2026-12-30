@@ -14,12 +14,15 @@ import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.port.outbound.query.MemberProfileCard
 import core.domain.member.vo.MemberId
+import core.domain.memberProfile.businessCard.aggregate.BusinessCard
+import core.domain.memberProfile.businessCard.enums.BusinessCardAffiliationType
+import core.domain.memberProfile.businessCard.port.outbound.BusinessCardPersistencePort
 import java.time.DayOfWeek
 import java.time.Instant
 
 /**
- * Fake 포트와 실제 커피챗 설정 서비스를 조립한다. [events] 는 회원 행 잠금·활성 기수 조회·자격 확인·저장소 호출 순서를 기록한다.
- * 활성 기수는 [cohorts] 로, 현재 기수 활동 회원 자격은 [profileCards] 로 바꿔 가며 시험한다.
+ * Fake 포트와 실제 커피챗 설정 서비스를 조립한다. [events] 는 회원 행 잠금·활성 기수 조회·자격 확인·명함 확인·저장소 호출 순서를 기록한다.
+ * 활성 기수는 [cohorts] 로, 현재 기수 활동 회원 자격은 [profileCards] 로, 명함 등록 여부는 [cards] 로 바꿔 가며 시험한다.
  */
 class CoffeeChatSettingTestFixture {
     val events = mutableListOf<String>()
@@ -27,18 +30,21 @@ class CoffeeChatSettingTestFixture {
     val profileCards = FakeMemberProfileCardPort(events)
     val settings = FakeCoffeeChatSettingPersistencePort(events, profileCards::isCurrentCohortMember)
     val members = FakeMemberProfileLockPort(events)
-    val commandService = CoffeeChatSettingCommandService(settings, members, profileCards, cohorts)
+    val cards = FakeBusinessCardExistencePort(events)
+    val commandService = CoffeeChatSettingCommandService(settings, members, profileCards, cards, cohorts)
     val queryService = CoffeeChatSettingQueryService(settings, cohorts)
 
     /**
      * 회원 행을 만든다. [activeInCohort] 가 있으면 그 기수의 활동 회원 자격도 준다(기본은 지금 활성 기수).
      * 자격 없는 회원(승인 대기, 역할 미배정, 활동 정지·종료, 이전 기수만 소속)은 [activeInCohort] 를 null 로 준다.
+     * 기본은 명함을 등록한 회원이다. 명함 없는 회원은 [card] 를 false 로 준다.
      */
     fun addMember(
         memberId: Long,
         status: MemberStatus = MemberStatus.ACTIVE,
         deletedAt: Instant? = null,
         activeInCohort: CohortId? = cohorts.activeCohortId,
+        card: Boolean = true,
     ): MemberId {
         members.profiles[memberId] =
             MemberProfile(
@@ -50,6 +56,7 @@ class CoffeeChatSettingTestFixture {
                 completedAt = Instant.parse("2026-01-01T00:00:00Z"),
             )
         if (activeInCohort != null) profileCards.grant(MemberId(memberId), activeInCohort)
+        if (card) cards.register(MemberId(memberId))
         return MemberId(memberId)
     }
 
@@ -78,6 +85,7 @@ class CoffeeChatSettingTestFixture {
         settings.clear()
         members.profiles.clear()
         profileCards.clear()
+        cards.clear()
         cohorts.activeCohortId = COHORT
         cohorts.latestCohortId = null
         events.clear()
@@ -94,6 +102,39 @@ class CoffeeChatSettingTestFixture {
             memo: String? = null,
         ) = CoffeeChatAvailableTimeRequest(daysOfWeek = days, startTime = start, endTime = end, memo = memo)
     }
+}
+
+/**
+ * 명함 등록 여부만 흉내 낸다. 커피챗 설정은 열기 요청에서 본인 명함이 있는지만 본다.
+ * 조회할 때마다 [events] 에 "card:회원ID" 를 남겨, 회원 행 잠금 뒤에 확인하는지와 닫기·시간 저장에서는 묻지 않는지 볼 수 있게 한다.
+ */
+class FakeBusinessCardExistencePort(
+    private val events: MutableList<String>,
+) : BusinessCardPersistencePort {
+    private val cards = linkedMapOf<Long, BusinessCard>()
+
+    @Synchronized
+    fun register(memberId: MemberId) {
+        cards[memberId.value] =
+            BusinessCard.create(
+                memberId = memberId,
+                affiliationType = BusinessCardAffiliationType.EMPLOYED,
+                affiliationName = "디프만",
+                introduction = "회원${memberId.value} 입니다",
+                interests = listOf("커피"),
+            )
+    }
+
+    @Synchronized
+    fun clear() = cards.clear()
+
+    @Synchronized
+    override fun findByMemberId(memberId: MemberId): BusinessCard? {
+        events += "card:${memberId.value}"
+        return cards[memberId.value]
+    }
+
+    override fun save(card: BusinessCard): BusinessCard = throw UnsupportedOperationException()
 }
 
 /** 회원 행 잠금만 흉내 낸다. 커피챗 설정은 잠금 조회 외의 프로필 기능을 쓰지 않는다. */
