@@ -37,4 +37,15 @@ class InboxPushPolicyTest {
         assertThat(InboxPushDeviceToken.hash(token)).isEqualTo(hash)
         assertThat(InboxPushDeviceToken.hash("ExponentPushToken[bbbbbbbbbbbbbbbbbbbbbb]")).isNotEqualTo(hash)
     }
+
+    @Test
+    fun `티켓 ID 는 코드 포인트로 100자까지 저장할 수 있다`() {
+        assertThat(InboxPushPolicy.MAX_TICKET_ID_LENGTH).isEqualTo(100)
+        assertThat(InboxPushPolicy.isStorableTicketId("")).isTrue()
+        assertThat(InboxPushPolicy.isStorableTicketId("a".repeat(100))).isTrue()
+        assertThat(InboxPushPolicy.isStorableTicketId("a".repeat(101))).isFalse()
+        // 보조 평면 문자는 UTF-16 으로 두 단위지만 컬럼 길이로는 한 글자다.
+        assertThat(InboxPushPolicy.isStorableTicketId("\uD83D\uDE00".repeat(100))).isTrue()
+        assertThat(InboxPushPolicy.isStorableTicketId("\uD83D\uDE00".repeat(101))).isFalse()
+    }
 }
