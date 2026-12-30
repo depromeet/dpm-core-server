@@ -21,6 +21,7 @@ interface CoffeeChatSettingQueryApi {
                 "인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401 이다. " +
                 "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리한다. " +
                 "설정은 기수마다 따로이며 새 기수에서는 닫힘·빈 목록에서 시작한다. " +
+                "활성 기수가 없으면 이전 기수의 설정으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다. " +
                 "이번 기수에 설정을 저장한 적이 없으면 isOpen 은 false, availableTimes 는 빈 목록이다. " +
                 "가능한 시간은 저장한 순서대로 반환되고, 한 줄은 요일 여러 개와 시작·끝 시각(KST, HH:mm), 선택 메모로 이루어진다. " +
                 "하루의 끝에 끝나는 줄의 끝 시각은 24:00 이다.",
@@ -42,7 +43,7 @@ interface CoffeeChatSettingQueryApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "MEMBER-404-04 현재 기수 활동 회원이 아님",
+                description = "MEMBER-404-04 현재 기수 활동 회원이 아님. COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

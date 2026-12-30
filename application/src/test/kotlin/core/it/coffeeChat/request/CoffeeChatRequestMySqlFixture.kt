@@ -1,6 +1,7 @@
 package core.it.coffeeChat.request
 
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture
+import core.it.notification.InboxPushMySqlSchema
 import core.it.support.DeploymentSqlSchema
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.support.GeneratedKeyHolder
@@ -29,9 +30,15 @@ internal class CoffeeChatRequestMySqlFixture(
         deepers.recreateDeploymentTables()
         recreateRequestTablesWithoutResponseColumns()
         DeploymentSqlSchema.apply(jdbc, RESPONSE_SQL)
+        DeploymentSqlSchema.apply(jdbc, REMINDER_SQL)
+        // 발송 작업은 알림 행이 지워질 때 외래키로 함께 지워진다. 회원 영구 삭제 뒤에 남는 행이 없는지 보려면 배포 DDL 이어야 한다.
+        InboxPushMySqlSchema.recreate(jdbc)
     }
 
-    /** 응답용 컬럼을 더하는 스크립트를 적용하기 전의 구조(신청 생성까지만 배포된 상태)로 신청·회차 테이블을 다시 만든다. */
+    /**
+     * 응답용 컬럼을 더하는 스크립트를 적용하기 전의 구조(신청 생성까지만 배포된 상태)로 신청·회차 테이블을 다시 만든다.
+     * 처리 기록 테이블은 지우기만 한다. 그 뒤의 스크립트([REMINDER_SQL])를 적용해야 다시 생긴다.
+     */
     fun recreateRequestTablesWithoutResponseColumns() {
         DeploymentSqlSchema.recreate(jdbc, REQUEST_SQL, REQUEST_TABLES)
     }
@@ -40,11 +47,13 @@ internal class CoffeeChatRequestMySqlFixture(
     fun reapplyDeploymentSql() {
         DeploymentSqlSchema.recreate(jdbc, REQUEST_SQL, emptyList())
         DeploymentSqlSchema.apply(jdbc, RESPONSE_SQL)
+        DeploymentSqlSchema.apply(jdbc, REMINDER_SQL)
     }
 
     /** 모든 행을 지우고 기수·역할·팀을 넣는다. 신청은 회원을 참조하므로 회원보다 먼저 지운다. */
     fun reset() {
-        (REQUEST_TABLES + "inbox_notifications").forEach { jdbc.execute("delete from $it") }
+        (PUSH_TABLES + REQUEST_TABLES + "inbox_notifications" + "notification_tokens")
+            .forEach { jdbc.execute("delete from $it") }
         deepers.reset()
     }
 
@@ -161,6 +170,33 @@ internal class CoffeeChatRequestMySqlFixture(
 
     fun notificationCount(where: String = "1 = 1"): Int = count("select count(*) from inbox_notifications where $where")
 
+    fun reminderCount(where: String = "1 = 1"): Int =
+        count("select count(*) from coffee_chat_request_reminders where $where")
+
+    /** 푸시 발송 작업 수. 알림 행과 이어서 센다(조건은 n: 알림, d: 발송 작업 별칭으로 쓴다). */
+    fun pushDeliveryCount(where: String = "1 = 1"): Int =
+        count(
+            "select count(*) from inbox_push_deliveries d " +
+                "join inbox_notifications n on n.inbox_notification_id = d.inbox_notification_id where $where",
+        )
+
+    /** 서비스를 거치지 않고 처리 기록을 넣는다. */
+    fun reminder(
+        requestId: Long,
+        kind: String,
+        processedAt: Instant,
+        roundNo: Int = 1,
+    ) {
+        jdbc.update(
+            "insert into coffee_chat_request_reminders (coffee_chat_request_id, round_no, kind, processed_at) " +
+                "values (?, ?, ?, ?)",
+            requestId,
+            roundNo,
+            kind,
+            utc(processedAt),
+        )
+    }
+
     /** 응답을 기다리는 보낸 신청 수(저장된 상태 기준). */
     fun sentPendingCount(requesterId: Long): Int =
         count(
@@ -168,10 +204,17 @@ internal class CoffeeChatRequestMySqlFixture(
             requesterId,
         )
 
-    /** 부모가 없는 행 수: 신청 없는 회차, 회원 없는 신청·알림·명함·커피챗 설정, 설정 없는 가능한 시간, 명함 없는 관심사. */
+    /**
+     * 부모가 없는 행 수: 신청 없는 처리 기록·회차, 알림 없는 발송 작업, 회원 없는 신청·알림·명함·커피챗 설정,
+     * 설정 없는 가능한 시간, 명함 없는 관심사.
+     */
     fun orphanRows(): Int =
         count(
             "select " +
+                "(select count(*) from coffee_chat_request_reminders x where not exists " +
+                "(select 1 from coffee_chat_requests q where q.coffee_chat_request_id = x.coffee_chat_request_id)) + " +
+                "(select count(*) from inbox_push_deliveries d where not exists " +
+                "(select 1 from inbox_notifications n where n.inbox_notification_id = d.inbox_notification_id)) + " +
                 "(select count(*) from coffee_chat_request_rounds r where not exists " +
                 "(select 1 from coffee_chat_requests q where q.coffee_chat_request_id = r.coffee_chat_request_id)) + " +
                 "(select count(*) from coffee_chat_requests q where not exists " +
@@ -219,6 +262,9 @@ internal class CoffeeChatRequestMySqlFixture(
         /** 열람 시각·확정 일시·거절 사유 컬럼을 더하는 스크립트. [REQUEST_SQL] 뒤에 적용한다. */
         const val RESPONSE_SQL = "2612291600_coffee_chat_request_responses.sql"
 
+        /** 처리 기록 테이블과 주기 작업용 인덱스를 더하는 스크립트. [RESPONSE_SQL] 뒤에 적용한다. */
+        const val REMINDER_SQL = "2612291700_coffee_chat_request_reminders.sql"
+
         /** [request] 로 넣는 신청의 이야기와 오픈채팅 링크. 응답과 알림에 새지 않는지 볼 때 쓴다. */
         const val SEED_STORY = "직접 넣은 이야기"
         const val SEED_OPEN_CHAT_URL = "https://open.kakao.com/o/seed"
@@ -230,7 +276,11 @@ internal class CoffeeChatRequestMySqlFixture(
         private val UTC_DATETIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS")
 
         /** 자식 테이블부터 지운다. */
-        val REQUEST_TABLES = listOf("coffee_chat_request_rounds", "coffee_chat_requests")
+        val REQUEST_TABLES =
+            listOf("coffee_chat_request_reminders", "coffee_chat_request_rounds", "coffee_chat_requests")
+
+        /** 푸시 발송 작업 테이블. 자식 테이블부터다. */
+        val PUSH_TABLES = InboxPushMySqlSchema.TABLES_IN_DROP_ORDER
 
         /**
          * 이 테스트가 만든 외래키와 행을 치운다.
@@ -241,7 +291,7 @@ internal class CoffeeChatRequestMySqlFixture(
          * 테이블이 일부만 만들어진 상태(재생성 도중 실패)에서도 끝까지 돈다.
          */
         fun cleanUp(jdbc: JdbcTemplate) {
-            REQUEST_TABLES.forEach { table ->
+            (PUSH_TABLES + REQUEST_TABLES).forEach { table ->
                 val exists =
                     jdbc.queryForObject(
                         "select count(*) from information_schema.TABLES " +

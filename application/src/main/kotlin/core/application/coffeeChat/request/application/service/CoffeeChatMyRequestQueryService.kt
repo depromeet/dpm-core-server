@@ -40,12 +40,14 @@ import java.time.Instant
  *   ([CoffeeChatRequest.statusAt], [CoffeeChatAppointmentPhaseRule], [CoffeeChatUnmatchedRequestRule])이 정한다.
  * - 읽기만 한다. 신청함에 나왔다고 받은 회원의 최초 열람이 기록되지 않는다.
  * - 목록의 각 항목은 신청 ID 를 준다. 내용 전체는 신청 상세([CoffeeChatRequestQueryService.getDetail])에서 본다.
- * - 방향·지금 응답자·가능한 행동·상태·오픈채팅 링크 노출은 도메인([CoffeeChatRequest])의 판정을 그대로 쓴다.
+ * - 방향·지금 응답자·상태·오픈채팅 링크 노출은 도메인([CoffeeChatRequest])의 판정을 그대로 쓴다.
  *   오픈채팅 링크는 예정된 약속에서만 나간다. 거절 사유는 읽지 않는다.
+ * - 신청함의 가능한 행동은 신청 상세·알림함과 같은 [CoffeeChatRequestActionResolver] 로 정한다(상태로 정해지는 행동에
+ *   콕 찌르기를 더한 목록). 콕 찌르기를 정하는 찌른 기록은 페이지마다 한 번의 조회로 읽는다.
  * - 상대의 이름·파트는 회원 행의 지금 값을 페이지마다 한 번의 조회로 읽는다. 상대가 탈퇴했거나 현재 기수 활동 회원이
  *   아니어도 항목은 남는다. 회원을 영구 삭제하면 그 회원의 신청이 먼저 지워지므로 상대 없는 항목은 생기지 않는다.
  *
- * 한 요청은 건수 → 페이지의 신청 ID → 신청 내용 → 상대 표시 정보를 차례로 읽는다. 이 조회들이 같은 스냅샷을 보도록
+ * 한 요청은 건수 → 페이지의 신청 ID → 신청 내용 → 상대 표시 정보(신청함은 이어서 찌른 기록)를 차례로 읽는다. 이 조회들이 같은 스냅샷을 보도록
  * 읽기 전용 트랜잭션의 격리 수준을 REPEATABLE READ 로 명시한다. 그래야 한 응답의 건수와 목록이 같은 스냅샷에서 나오고,
  * 목록에 고른 신청이 내용을 읽는 사이에 다른 상태로 바뀌어 보이지 않는다. DB 나 연결 풀의 기본 격리 수준에 기대지 않으므로
  * 기본값이 바뀌어도 유지된다. 판정 시각도 요청마다 한 번만 읽어 모든 조회에 같은 값을 넘긴다.
@@ -56,6 +58,7 @@ import java.time.Instant
 class CoffeeChatMyRequestQueryService(
     private val coffeeChatMyRequestPersistencePort: CoffeeChatMyRequestPersistencePort,
     private val coffeeChatRequestPersistencePort: CoffeeChatRequestPersistencePort,
+    private val coffeeChatRequestActionResolver: CoffeeChatRequestActionResolver,
     private val clock: Clock,
 ) {
     /**
@@ -98,6 +101,7 @@ class CoffeeChatMyRequestQueryService(
     /**
      * 신청함: 응답을 기다리는 신청. 신청 시각이 늦은 순(같은 시각이면 신청 ID 가 큰 순)이다.
      * 건수는 고른 필터와 무관하게 전체·받음·보냄을 모두 준다.
+     * 가능한 행동은 목록을 고른 것과 같은 판정 시각으로 페이지의 신청을 한꺼번에 판정한다.
      */
     fun getPendingRequests(
         memberId: MemberId,
@@ -118,15 +122,16 @@ class CoffeeChatMyRequestQueryService(
                     limit = limit,
                 )
             }
+        val actions = coffeeChatRequestActionResolver.resolveAll(page.items.map { it.request }, memberId, now)
         return CoffeeChatPendingRequestsResponse(
             counts = CoffeeChatPendingRequestCountsResponse.from(counts),
             requests =
                 page.items.map {
                     CoffeeChatPendingRequestResponse.of(
-                        it.request,
-                        memberId,
-                        it.counterpart,
-                        now,
+                        request = it.request,
+                        viewerId = memberId,
+                        counterpart = it.counterpart,
+                        availableActions = actions.getValue(it.request.requireId()),
                     )
                 },
             hasNext = page.hasNext,

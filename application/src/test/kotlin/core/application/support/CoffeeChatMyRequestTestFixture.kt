@@ -20,7 +20,8 @@ import java.time.Instant
 /**
  * 내 커피챗 목록 조회(예정된 약속, 신청함, 히스토리)를 Fake 포트 위에 조립한다.
  * 신청과 회원 행은 [CoffeeChatRequestTestFixture] 의 Fake 를 그대로 쓰므로, 신청 생성·수락·거절·철회 서비스로 만든 상태를
- * 같은 데이터에서 목록으로 읽을 수 있다. 목록 조회 서비스는 실제 구현이다.
+ * 같은 데이터에서 목록으로 읽을 수 있다. 목록 조회 서비스는 실제 구현이다. 신청함의 가능한 행동도 신청 상세·알림함과 같은
+ * 판정([CoffeeChatRequestTestFixture.requestActionResolver])과 같은 처리 기록 Fake 를 쓴다.
  * 실제 SQL 의 필터·정렬·건수는 MySQL 통합 테스트(CoffeeChatMyRequestMySqlIntegrationTest)에서 검증한다.
  */
 class CoffeeChatMyRequestTestFixture {
@@ -31,6 +32,7 @@ class CoffeeChatMyRequestTestFixture {
         CoffeeChatMyRequestQueryService(
             coffeeChatMyRequestPersistencePort = lists,
             coffeeChatRequestPersistencePort = requests.requests,
+            coffeeChatRequestActionResolver = requests.requestActionResolver,
             clock = clock,
         )
 }

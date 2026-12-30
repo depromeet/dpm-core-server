@@ -3,6 +3,8 @@ package core.application.coffeeChat.request.presentation.controller
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestNudgeService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
 import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestDetailResponse
 import core.application.common.configuration.OperationIdCustomizer
@@ -57,6 +59,7 @@ import org.springframework.test.context.web.WebAppConfiguration
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.bind.annotation.RequestMapping
@@ -66,11 +69,13 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 /**
  * 내 커피챗 목록(예정된 약속·신청함·히스토리) API 의 경로·권한·파라미터·JSON 필드 이름·오류 코드·OpenAPI 스펙이
  * 의도와 다르게 바뀌는 것을 막는다. 컨트롤러와 서비스는 실제 구현이고 저장소만 Fake 다.
  * 오픈채팅 링크는 예정된 약속에만 나가고, 거절 사유와 이야기는 어느 목록에도 나가지 않는지 응답 원문으로 확인한다.
+ * 신청함의 가능한 행동이 같은 신청의 상세 응답과 같은지 보려고 신청 상세와 콕 찌르기 컨트롤러도 함께 올린다.
  */
 @SpringJUnitConfig(CoffeeChatMyRequestContractControllerTest.Config::class)
 @WebAppConfiguration
@@ -269,6 +274,52 @@ class CoffeeChatMyRequestContractControllerTest {
     }
 
     @Test
+    fun `신청함의 가능한 행동은 같은 신청의 상세 응답과 같고 48시간이 된 순간부터 콕 찌르기가 내려간다`() {
+        val sent = pending(ME, OTHER, NOW)
+        val received = pending(OTHER, ME, NOW)
+        val nudgeAt = NOW.plus(Duration.ofHours(48))
+
+        fixture.clock.now = nudgeAt.minus(1, ChronoUnit.MICROS)
+        assertActions(ME, sent, "WITHDRAW")
+        assertActions(ME, received, "ACCEPT", "REJECT")
+
+        fixture.clock.now = nudgeAt
+        assertActions(ME, sent, "WITHDRAW", "NUDGE")
+        // 받은 신청에는 없다. 그 신청을 보낸 회원의 신청함에는 있다.
+        assertActions(ME, received, "ACCEPT", "REJECT")
+        assertActions(OTHER, received, "WITHDRAW", "NUDGE")
+        assertActions(OTHER, sent, "ACCEPT", "REJECT")
+
+        val state = data(authenticated(post("$REQUESTS/$sent/nudge"), ME))
+        assertThat(state["availableActions"].map { it.asText() }).containsExactly("WITHDRAW")
+
+        // 찌른 신청에서만 빠진다.
+        assertActions(ME, sent, "WITHDRAW")
+        assertActions(OTHER, received, "WITHDRAW", "NUDGE")
+    }
+
+    @Test
+    fun `응답이 끝났거나 기한이 지난 신청은 신청함에 없고 상세 응답의 가능한 행동도 비어 있다`() {
+        val rejected = pending(ME, OTHER, NOW)
+        val overdue = pending(ME, THIRD, NOW)
+        fixture.clock.now = NOW.plus(Duration.ofHours(48))
+        assertActions(ME, rejected, "WITHDRAW", "NUDGE")
+        assertActions(ME, overdue, "WITHDRAW", "NUDGE")
+
+        fixture.requests.responseService.reject(
+            MemberId(OTHER),
+            CoffeeChatRequestId(rejected),
+            CoffeeChatRequestRejectRequest(reason = CoffeeChatRejectReason.SCHEDULE_MISMATCH, detail = null),
+        )
+        fixture.clock.now = NOW.plus(Duration.ofDays(7))
+
+        assertThat(data(authenticated(get(PENDING), ME))["requests"]).isEmpty()
+        listOf(rejected, overdue).forEach { id ->
+            assertThat(data(authenticated(get("$REQUESTS/$id"), ME))["availableActions"]).describedAs("request $id").isEmpty()
+        }
+    }
+
+    @Test
     fun `만남 기록 응답에는 약속된 필드만 있고 오픈채팅 링크는 없다`() {
         val december = confirmed(ME, OTHER, Instant.parse("2026-12-20T10:00:00Z"))
         confirmed(THIRD, ME, Instant.parse("2026-11-20T10:00:00Z"))
@@ -437,7 +488,15 @@ class CoffeeChatMyRequestContractControllerTest {
         assertThat(pendingItem["currentRound"]["\$ref"].asText()).endsWith("/CoffeeChatRequestRoundResponse")
         assertThat(pendingItem["currentResponder"]["type"].asText()).isEqualTo("boolean")
         assertThat(pendingItem["viewedByReceiver"]["type"].asText()).isEqualTo("boolean")
-        assertThat(pendingItem["availableActions"]["items"]["enum"].map { it.asText() }).containsExactly("ACCEPT", "REJECT", "WITHDRAW")
+        assertThat(pendingItem["availableActions"]["items"]["enum"].map { it.asText() })
+            .containsExactly("ACCEPT", "REJECT", "WITHDRAW", "NUDGE")
+        // 신청 상세와 같은 값 목록이다.
+        assertThat(pendingItem["availableActions"]["items"]["enum"])
+            .isEqualTo(schemas["CoffeeChatRequestDetailResponse"]["properties"]["availableActions"]["items"]["enum"])
+        // 콕 찌르기가 언제 있는지(보낸 신청, 48시간, 한 번)를 항목 설명과 목록 설명에 적는다.
+        assertThat(pendingItem["availableActions"]["description"].asText()).contains("NUDGE", "내가 보낸 신청", "48시간", "찌르고 나면 빠진다")
+        assertThat(operations.getValue(PENDING)["description"].asText())
+            .contains("NUDGE", "48시간", "POST /v1/coffee-chats/requests/{requestId}/nudge")
         // 가능한 행동은 표시용 값이고 수락 때 자격과 일정 충돌을 다시 검사한다는 점을 신청 상세와 같은 문장으로 알린다.
         val detailActions =
             CoffeeChatRequestDetailResponse::class.java
@@ -534,6 +593,21 @@ class CoffeeChatMyRequestContractControllerTest {
                 statusChangedAt = changedAt,
             ).requireId()
             .value
+
+    /** [viewer] 가 본 신청함의 항목과 신청 상세의 availableActions 가 모두 [expected] 다(순서 포함). */
+    private fun assertActions(
+        viewer: Long,
+        requestId: Long,
+        vararg expected: String,
+    ) {
+        val listed =
+            data(authenticated(get(PENDING), viewer))["requests"]
+                .single { it["requestId"].asLong() == requestId }["availableActions"]
+                .map { it.asText() }
+        val detail = data(authenticated(get("$REQUESTS/$requestId"), viewer))["availableActions"].map { it.asText() }
+        assertThat(listed).describedAs("list $viewer $requestId").containsExactly(*expected)
+        assertThat(detail).describedAs("detail $viewer $requestId").containsExactly(*expected)
+    }
 
     private fun assertCounterpart(
         counterpart: JsonNode,
@@ -637,6 +711,9 @@ class CoffeeChatMyRequestContractControllerTest {
         // 컨트롤러가 돌려준 CustomResponse 의 상태를 HTTP 상태로 옮긴다.
         CustomResponseStatusAspect::class,
         CoffeeChatMyRequestQueryController::class,
+        // 신청함의 가능한 행동을 같은 신청의 상세 응답과 견주고, 찌른 뒤의 변화를 보기 위해 올린다.
+        CoffeeChatRequestQueryController::class,
+        CoffeeChatRequestNudgeCommandController::class,
         GlobalExceptionHandler::class,
         SwaggerConfig::class,
         SwaggerConvertersConfig::class,
@@ -661,6 +738,12 @@ class CoffeeChatMyRequestContractControllerTest {
         @Bean
         fun coffeeChatMyRequestQueryService(fixture: CoffeeChatMyRequestTestFixture): CoffeeChatMyRequestQueryService = fixture.service
 
+        @Bean
+        fun coffeeChatRequestQueryService(fixture: CoffeeChatMyRequestTestFixture): CoffeeChatRequestQueryService = fixture.requests.queryService
+
+        @Bean
+        fun coffeeChatRequestNudgeService(fixture: CoffeeChatMyRequestTestFixture): CoffeeChatRequestNudgeService = fixture.requests.nudgeService
+
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver())
         }
@@ -679,6 +762,7 @@ class CoffeeChatMyRequestContractControllerTest {
         const val MET = "/v1/coffee-chats/me/requests/history/met"
         const val UNMATCHED = "/v1/coffee-chats/me/requests/history/unmatched"
         val PATHS = listOf(UPCOMING, PENDING, MET, UNMATCHED)
+        const val REQUESTS = "/v1/coffee-chats/requests"
         const val ME = 1L
         const val OTHER = 2L
         const val THIRD = 3L

@@ -3,6 +3,7 @@ package core.it.coffeeChat.request
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatMyRequestDirectionFilter
 import core.application.support.MutableClock
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestAction
 import core.domain.coffeeChat.request.port.outbound.CoffeeChatMyRequestPersistencePort
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -34,7 +35,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 내 커피챗 목록 조회가 한 요청 안에서 같은 스냅샷을 읽는지 실제 MySQL 에서 검증한다.
  *
- * 조회 서비스는 건수 → 페이지의 신청 ID → 신청 내용 → 상대 표시 정보를 차례로 읽는다. 그 사이에 다른 연결이 상태를 바꿔 커밋해도
+ * 조회 서비스는 건수 → 페이지의 신청 ID → 신청 내용 → 상대 표시 정보(신청함은 이어서 찌른 기록)를 차례로 읽는다. 그 사이에 다른 연결이 상태를 바꿔 커밋해도
  * 응답의 건수와 목록이 어긋나지 않으려면 서비스의 트랜잭션이 REPEATABLE READ 여야 한다.
  *
  * - 이 컨텍스트는 연결 풀의 기본 격리 수준을 READ COMMITTED 로 낮춘다. MySQL 의 기본값이 REPEATABLE READ 라서, 낮추지 않으면
@@ -131,6 +132,25 @@ class CoffeeChatMyRequestSnapshotMySqlIntegrationTest {
         assertThat(after.counts.all).isEqualTo(2)
         assertThat(after.requests.map { it.requestId }).containsExactly(added, oldest)
         assertThat(after.requests.last().counterpart.name).isEqualTo("바뀐이름")
+    }
+
+    @Test
+    fun `신청함의 콕 찌르기도 조회 도중 다른 연결이 찌른 기록을 커밋한 것과 무관하게 첫 조회의 스냅샷에서 나온다`() {
+        val request = pending(1, 2, NOW.minus(Duration.ofHours(49)))
+        hook.afterQuery = { query ->
+            // 상대 표시 정보까지 읽은 뒤(찌른 기록을 읽기 직전): 같은 회원이 다른 기기에서 이 신청을 찔러 기록이 커밋된다.
+            if (query == "findCounterparts") onAnotherConnection { fixture.reminder(request, "NUDGE", NOW) }
+        }
+
+        val response = service.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 20)
+        hook.afterQuery = null
+
+        // 찌른 기록은 실제로 커밋됐다. 응답은 목록을 고른 스냅샷의 판정이고, 다음 요청은 찌른 뒤의 상태를 읽는다.
+        assertThat(fixture.reminderCount("coffee_chat_request_id = $request and kind = 'NUDGE'")).isEqualTo(1)
+        assertThat(response.requests.single().availableActions)
+            .containsExactly(CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        val after = service.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 20)
+        assertThat(after.requests.single().availableActions).containsExactly(CoffeeChatRequestAction.WITHDRAW)
     }
 
     @Test

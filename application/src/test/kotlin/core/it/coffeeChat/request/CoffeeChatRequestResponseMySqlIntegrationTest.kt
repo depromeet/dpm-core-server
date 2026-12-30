@@ -31,6 +31,7 @@ import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.PREVIOUS_COHORT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.FIRST_PROPOSED_AT
+import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.REMINDER_SQL
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.RESPONSE_SQL
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SECOND_PROPOSED_AT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SEED_OPEN_CHAT_URL
@@ -211,6 +212,8 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             jdbc.execute("delete from coffee_chat_requests")
             fixture.recreateRequestTablesWithoutResponseColumns()
             DeploymentSqlSchema.apply(jdbc, RESPONSE_SQL)
+            // 신청 테이블을 다시 만들면서 지워진 처리 기록 테이블과 주기 작업용 인덱스도 되돌린다.
+            DeploymentSqlSchema.apply(jdbc, REMINDER_SQL)
         }
     }
 
@@ -592,7 +595,8 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             assertThat(notification["target_id"]).isEqualTo(id.value)
             assertThat(notification["dedup_key"]).isEqualTo("coffee-chat:request:${id.value}:confirmed")
             assertThat(notification["occurred"]).isEqualTo("2026-12-29 04:00:00.987654")
-            assertThat(notification["push_requested"]).isEqualTo(false)
+            // 확정 알림은 OS 푸시도 함께 보낸다.
+            assertThat(notification["push_requested"]).isEqualTo(true)
             assertThat(notification.values.joinToString("\n")).doesNotContain("open.kakao", "://", STORY, "이야기 나누고")
         }
         assertThat(rows.map { mapper.readTree(it["payload"].toString())["counterpartMemberId"].asText() }).containsExactly("2", "1")
@@ -962,11 +966,15 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
         val confirmed = create()
         service.recordFirstView(receiver, confirmed)
         service.accept(receiver, confirmed, accept())
-        val rejected = CoffeeChatRequestId(createService.create(stranger, body()).response.requestId)
+        // 회원 1 과 2 는 월요일 19:00 에 확정된 약속이 있다. 두 사람이 끼는 새 신청은 그 시각을 후보로 쓸 수 없다(409-16).
+        val later = { receiverId: Long ->
+            body(receiverMemberId = receiverId, firstProposedAt = MONDAY_20, secondProposedAt = "2027-01-04T20:30:00+09:00")
+        }
+        val rejected = CoffeeChatRequestId(createService.create(stranger, later(2)).response.requestId)
         service.reject(receiver, rejected, reject(CoffeeChatRejectReason.CUSTOM, "어렵습니다"))
-        val withdrawn = CoffeeChatRequestId(createService.create(receiver, body(receiverMemberId = 4)).response.requestId)
+        val withdrawn = CoffeeChatRequestId(createService.create(receiver, later(4)).response.requestId)
         service.withdraw(receiver, withdrawn)
-        val unrelated = CoffeeChatRequestId(createService.create(requester, body(receiverMemberId = 3)).response.requestId)
+        val unrelated = CoffeeChatRequestId(createService.create(requester, later(3)).response.requestId)
         service.accept(stranger, unrelated, accept(MONDAY_20))
         val notificationsOfRequester = fixture.notificationCount("recipient_member_id = 1")
 

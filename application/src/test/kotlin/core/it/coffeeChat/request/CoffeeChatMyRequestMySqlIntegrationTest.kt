@@ -3,9 +3,12 @@ package core.it.coffeeChat.request
 import com.fasterxml.jackson.databind.ObjectMapper
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestCursorCodec
 import core.application.coffeeChat.request.application.service.CoffeeChatMyRequestQueryService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestActionResolver
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestNudgeService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestQueryService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestScheduleService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatMyRequestDirectionFilter
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestAcceptRequest
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
@@ -13,6 +16,9 @@ import core.application.coffeeChat.request.presentation.response.CoffeeChatPastA
 import core.application.coffeeChat.request.presentation.response.CoffeeChatPendingRequestsResponse
 import core.application.coffeeChat.request.presentation.response.CoffeeChatUnmatchedRequestsResponse
 import core.application.coffeeChat.request.presentation.response.CoffeeChatUpcomingAppointmentsResponse
+import core.application.common.exception.BusinessException
+import core.application.notification.inbox.application.service.InboxNotificationQueryService
+import core.application.notification.inbox.presentation.request.InboxNotificationFilter
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
 import core.application.support.CoffeeChatRequestTestFixture.Companion.OPEN_CHAT_URL
 import core.application.support.CoffeeChatRequestTestFixture.Companion.body
@@ -28,6 +34,7 @@ import core.domain.coffeeChat.request.vo.CoffeeChatHistoryMonth
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
+import core.domain.notification.inbox.enums.InboxNotificationArea
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.PREVIOUS_COHORT
@@ -35,8 +42,10 @@ import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.FIRST_
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SECOND_PROPOSED_AT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SEED_OPEN_CHAT_URL
 import core.persistence.coffeeChat.request.repository.CoffeeChatMyRequestRepository
+import core.persistence.coffeeChat.request.repository.CoffeeChatRequestReminderRepository
 import core.persistence.coffeeChat.request.repository.CoffeeChatRequestRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.catchThrowable
 import org.jooq.DSLContext
 import org.jooq.ExecuteContext
 import org.jooq.ExecuteListener
@@ -60,7 +69,8 @@ import java.time.Instant
 
 /**
  * 내 커피챗 목록(예정된 약속·신청함·히스토리) 조회를 실제 MySQL 에서 검증한다.
- * 신청·회차 테이블은 배포 SQL 두 개(테이블 생성, 응답용 컬럼 추가)를 순서대로 적용한 구조다. 이 기능은 스키마를 바꾸지 않는다.
+ * 신청·회차·처리 기록 테이블은 배포 SQL 세 개(테이블 생성, 응답용 컬럼 추가, 처리 기록 추가)를 순서대로 적용한 구조다.
+ * 이 기능은 스키마를 바꾸지 않는다.
  *
  * Fake 로는 볼 수 없는 것
  * - 실제 SQL 의 당사자 조건·상태 조건·방향 필터와, 건수가 목록과 같은 조건으로 세어지는지
@@ -69,6 +79,8 @@ import java.time.Instant
  * - 마이크로초까지 담긴 정렬 값이 커서 → 다음 요청 → DATETIME(6) 비교를 거쳐도 어긋나지 않는지(내림차순 세 목록과 오름차순 예정 목록)
  * - 상대가 탈퇴했거나 현재 기수 활동 회원이 아니어도 회원 행에서 이름·파트를 읽어 항목이 남는지
  * - 페이지의 항목 수와 무관하게 실행하는 SQL 수가 같은지, 기존 인덱스(회원이 앞에 오는 인덱스)로 읽는지
+ * - 신청함의 가능한 행동(콕 찌르기 포함)이 48시간 경계와 실제 처리 기록 행(찌른 기록, 다른 회차·다른 종류의 기록),
+ *   응답·철회·만료 뒤에 신청 상세, 그리고 그 신청을 가리키는 알림함 알림과 같은지
  */
 @Tag("mysql-integration")
 @EnabledIfEnvironmentVariable(named = AttendanceConcurrencyMySqlIntegrationTest.URL_ENV, matches = ".+")
@@ -90,6 +102,12 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
     @Autowired lateinit var responseService: CoffeeChatRequestResponseService
 
     @Autowired lateinit var detailService: CoffeeChatRequestQueryService
+
+    @Autowired lateinit var nudgeService: CoffeeChatRequestNudgeService
+
+    @Autowired lateinit var scheduleService: CoffeeChatRequestScheduleService
+
+    @Autowired lateinit var inboxQueries: InboxNotificationQueryService
 
     @Autowired lateinit var clock: MutableClock
 
@@ -333,6 +351,150 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         }
         // 조회는 저장된 상태를 바꾸지 않는다.
         assertThat(fixture.requestCount("status = 'PENDING'")).isEqualTo(2)
+    }
+
+    // ---------- 신청함의 콕 찌르기: 신청 상세·알림함과 같은 판정 ----------
+
+    @Test
+    fun `신청함의 콕 찌르기는 신청 후 48시간이 된 순간부터 있고 받은 회원에게는 없으며 신청 상세와 알림함과 같다`() {
+        val requestedAt = Instant.parse("2026-12-29T03:00:00.000456Z")
+        val nudgeAt = requestedAt.plus(Duration.ofHours(48))
+        clock.now = requestedAt
+        val sent = createService.create(me, body(receiverMemberId = 2)).response.requestId
+        val received = createService.create(MemberId(3), body(receiverMemberId = 1)).response.requestId
+
+        // 신청 직후, 48시간 1마이크로초 전, 그리고 그보다 뒤지만 아직 48시간 전인 마이크로초 아래의 시각
+        listOf(requestedAt, nudgeAt.minusNanos(1_000), nudgeAt.minusNanos(1)).forEach { before ->
+            clock.now = before
+            assertActions(me, sent, CoffeeChatRequestAction.WITHDRAW)
+            assertActions(MemberId(2), sent, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+            assertActions(me, received, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+            assertActions(MemberId(3), received, CoffeeChatRequestAction.WITHDRAW)
+        }
+
+        // 정각, 직후, 며칠 뒤
+        listOf(nudgeAt, nudgeAt.plusNanos(1), nudgeAt.plusNanos(1_000), requestedAt.plus(Duration.ofDays(5))).forEach { after ->
+            clock.now = after
+            assertActions(me, sent, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+            assertActions(MemberId(2), sent, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+            // 받은 신청에는 없다. 그 신청을 보낸 회원의 신청함에는 있다.
+            assertActions(me, received, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+            assertActions(MemberId(3), received, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        }
+        // 응답 기한 직전: 두 후보 일시가 지나 수락은 세 곳 모두에서 빠지고, 콕 찌르기는 남는다.
+        clock.now = requestedAt.plus(Duration.ofDays(7)).minusNanos(1_000)
+        assertActions(me, sent, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        assertActions(MemberId(2), sent, CoffeeChatRequestAction.REJECT)
+        assertActions(me, received, CoffeeChatRequestAction.REJECT)
+        assertActions(MemberId(3), received, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        // 조회는 처리 기록을 남기지 않는다.
+        assertThat(fixture.reminderCount()).isZero()
+    }
+
+    @Test
+    fun `한 페이지에 찌른 신청과 찌를 수 있는 신청과 아직 이른 신청과 받은 신청이 섞여 있어도 건마다 신청 상세와 알림함과 같다`() {
+        val nudged = createService.create(me, body(receiverMemberId = 2)).response.requestId
+        val withOtherRecords = createService.create(me, body(receiverMemberId = 3)).response.requestId
+        val received = createService.create(MemberId(5), body(receiverMemberId = 1)).response.requestId
+        clock.now = NOW.plus(Duration.ofHours(2))
+        val young = createService.create(me, body(receiverMemberId = 4)).response.requestId
+        // 다른 종류의 처리 기록과 다른 회차에서 찌른 기록은 지금 회차의 콕 찌르기를 막지 않는다.
+        fixture.reminder(withOtherRecords, "NO_RESPONSE_NOTICE", NOW.plus(Duration.ofHours(24)))
+        fixture.reminder(withOtherRecords, "NUDGE", NOW.plus(Duration.ofHours(30)), roundNo = 2)
+        clock.now = NOW.plus(Duration.ofHours(49))
+        listOf(nudged, withOtherRecords).forEach {
+            assertActions(me, it, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        }
+
+        val state = nudgeService.nudge(me, CoffeeChatRequestId(nudged))
+
+        assertThat(state.availableActions).containsExactly(CoffeeChatRequestAction.WITHDRAW)
+        assertThat(fixture.reminderCount("coffee_chat_request_id = $nudged and round_no = 1 and kind = 'NUDGE'")).isEqualTo(1)
+        // 신청함 한 페이지와 알림함 한 페이지를 각각 한 번씩만 읽어 견준다.
+        val expected =
+            mapOf(
+                nudged to listOf(CoffeeChatRequestAction.WITHDRAW),
+                withOtherRecords to listOf(CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE),
+                young to listOf(CoffeeChatRequestAction.WITHDRAW),
+                received to listOf(CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT),
+            )
+        val page = service.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 20)
+        assertThat(page.requests.associate { it.requestId to it.availableActions }).isEqualTo(expected)
+        val inbox = inbox(me)
+        assertThat(inbox.map { it.targetId }).containsExactlyInAnyOrderElementsOf(expected.keys)
+        inbox.forEach { assertThat(it.availableActions).describedAs("request ${it.targetId}").isEqualTo(expected[it.targetId]?.map { a -> a.name }) }
+        expected.forEach { (id, actions) -> assertActions(me, id, *actions.toTypedArray()) }
+        // 받은 회원 쪽은 찔린 뒤에도 그대로다. 찔렸다는 알림과 신청 도착 알림이 같은 행동을 준다.
+        assertThat(inbox(MemberId(2)).map { it.type }).containsExactlyInAnyOrder("REQUEST_RECEIVED", "REQUEST_NUDGED")
+        assertActions(MemberId(2), nudged, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+        assertActions(MemberId(5), received, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+
+        // 시간이 더 지나면 이르던 신청에 생기고, 찌른 신청에는 같은 회차에서 다시 생기지 않는다.
+        clock.now = NOW.plus(Duration.ofHours(50))
+        assertActions(me, young, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        assertActions(me, nudged, CoffeeChatRequestAction.WITHDRAW)
+        assertActions(me, withOtherRecords, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+    }
+
+    @Test
+    fun `수락과 거절과 철회 뒤에는 양쪽 신청함에 없고 신청 상세와 알림함에도 가능한 행동이 없다`() {
+        val toAccept = createService.create(me, body(receiverMemberId = 2)).response.requestId
+        val toReject = createService.create(me, body(receiverMemberId = 3)).response.requestId
+        val toWithdraw = createService.create(me, body(receiverMemberId = 4)).response.requestId
+        val receivers = mapOf(toAccept to MemberId(2), toReject to MemberId(3), toWithdraw to MemberId(4))
+        clock.now = NOW.plus(Duration.ofHours(48))
+        // 끝나기 전에는 세 건 모두 찌를 수 있다.
+        receivers.forEach { (id, receiver) ->
+            assertActions(me, id, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+            assertActions(receiver, id, CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+        }
+
+        responseService.accept(MemberId(2), CoffeeChatRequestId(toAccept), CoffeeChatRequestAcceptRequest(MONDAY_19))
+        responseService.reject(
+            MemberId(3),
+            CoffeeChatRequestId(toReject),
+            CoffeeChatRequestRejectRequest(reason = CoffeeChatRejectReason.CUSTOM, detail = REJECT_DETAIL),
+        )
+        responseService.withdraw(me, CoffeeChatRequestId(toWithdraw))
+
+        // 응답·철회 직후와 시간이 더 지난 뒤 모두 같다.
+        listOf(clock.now, NOW.plus(Duration.ofDays(3))).forEach { at ->
+            clock.now = at
+            receivers.forEach { (id, receiver) ->
+                assertNoActions(me, id)
+                assertNoActions(receiver, id)
+            }
+        }
+        // 끝난 신청을 찌르려 하면 이미 처리된 신청으로 거절된다. 행동 목록에 없던 것과 맞는다.
+        receivers.keys.forEach { id ->
+            val thrown = catchThrowable { nudgeService.nudge(me, CoffeeChatRequestId(id)) }
+            assertThat(thrown).describedAs("request $id").isInstanceOf(BusinessException::class.java)
+            assertThat((thrown as BusinessException).getCode().getCode()).describedAs("request $id").isEqualTo("COFFEE_CHAT_REQUEST-409-08")
+        }
+        assertThat(fixture.reminderCount("kind = 'NUDGE'")).isZero()
+    }
+
+    @Test
+    fun `응답 기한이 지나면 찌른 적이 없어도 신청함에서 빠지고 신청 상세와 알림함에도 가능한 행동이 없으며 만료 처리 뒤에도 같다`() {
+        val requestId = createService.create(me, body(receiverMemberId = 2)).response.requestId
+        val dueAt = NOW.plus(Duration.ofDays(7))
+        // 기한 직전에는 두 후보 일시가 이미 지나 받은 회원에게 거절만 남는다.
+        clock.now = dueAt.minusNanos(1_000)
+        assertActions(me, requestId, CoffeeChatRequestAction.WITHDRAW, CoffeeChatRequestAction.NUDGE)
+        assertActions(MemberId(2), requestId, CoffeeChatRequestAction.REJECT)
+
+        // 기한이 된 순간: 저장된 상태는 아직 대기지만 세 곳 모두 행동이 없다.
+        clock.now = dueAt
+        assertThat(fixture.requestCount("status = 'PENDING'")).isEqualTo(1)
+        assertNoActions(me, requestId)
+        assertNoActions(MemberId(2), requestId)
+
+        // 만료 처리가 상태를 바꾸고 만료 알림을 남긴 뒤에도 같다.
+        assertThat(scheduleService.expireOverdue()).isEqualTo(1)
+        assertThat(fixture.requestCount("status = 'EXPIRED'")).isEqualTo(1)
+        assertThat(inbox(me).map { it.type }).contains("REQUEST_EXPIRED")
+        assertNoActions(me, requestId)
+        assertNoActions(MemberId(2), requestId)
     }
 
     @Test
@@ -778,7 +940,12 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         val statements = mutableListOf<String>()
         val capturing = capturing(statements)
         val counted =
-            CoffeeChatMyRequestQueryService(CoffeeChatMyRequestRepository(capturing), CoffeeChatRequestRepository(capturing), clock)
+            CoffeeChatMyRequestQueryService(
+                CoffeeChatMyRequestRepository(capturing),
+                CoffeeChatRequestRepository(capturing),
+                CoffeeChatRequestActionResolver(CoffeeChatRequestReminderRepository(capturing)),
+                clock,
+            )
 
         fun count(action: () -> Unit): Int {
             statements.clear()
@@ -799,8 +966,22 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         assertThat(pastTwenty).isEqualTo(pastOne)
         assertThat(unmatchedTwenty).isEqualTo(unmatchedOne)
         assertThat(upcomingTwenty).isEqualTo(upcomingOne)
-        // 건수 1 + 페이지의 신청 ID 1 + 신청(회차 포함) 1 + 상대 회원 1
+        // 건수 1 + 페이지의 신청 ID 1 + 신청(회차 포함) 1 + 상대 회원 1. 찌를 조건이 되는 신청이 없으면 찌른 기록은 읽지 않는다.
         assertThat(listOf(upcomingOne, pendingOne, pastOne, unmatchedOne)).containsOnly(4)
+
+        // 찌를 조건이 되는 신청이 있으면 신청함은 찌른 기록을 한 번 더 읽는다. 그 수도 페이지의 항목 수와 무관하다.
+        clock.now = NOW.plus(Duration.ofHours(48))
+        // 맨 앞의 한 건은 이미 찔러 둔다. 나머지 열아홉 건은 찌를 수 있다.
+        val newest = counted.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 1).requests.single().requestId
+        nudgeService.nudge(me, CoffeeChatRequestId(newest))
+        val nudgeableOne = count { counted.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 1) }
+        val nudgeableTwenty =
+            count {
+                val page = counted.getPendingRequests(me, CoffeeChatMyRequestDirectionFilter.ALL, null, 20).requests
+                assertThat(page.map { CoffeeChatRequestAction.NUDGE in it.availableActions }).isEqualTo(listOf(false) + List(19) { true })
+            }
+        assertThat(listOf(nudgeableOne, nudgeableTwenty)).containsOnly(5)
+        assertThat(statements.last()).contains("coffee_chat_request_reminders")
     }
 
     @Test
@@ -985,6 +1166,56 @@ class CoffeeChatMyRequestMySqlIntegrationTest {
         } while (cursor != null)
         return pages
     }
+
+    /**
+     * 같은 시각에 [viewer] 가 본 신청함·신청 상세·알림함의 가능한 행동이 모두 [expected] 다(순서 포함).
+     * 신청함에 그 신청이 없거나, [viewer] 의 알림함에 그 신청을 가리키는 알림이 없으면 실패한다.
+     * 알림함은 그 신청을 가리키는 알림이 여러 건이면 모두 같아야 한다.
+     */
+    private fun assertActions(
+        viewer: MemberId,
+        requestId: Long,
+        vararg expected: CoffeeChatRequestAction,
+    ) {
+        val label = "viewer ${viewer.value} request $requestId at ${clock.now}"
+        val listed =
+            service
+                .getPendingRequests(viewer, CoffeeChatMyRequestDirectionFilter.ALL, null, 50)
+                .requests
+                .single { it.requestId == requestId }
+                .availableActions
+        assertThat(listed).describedAs(label).containsExactly(*expected)
+        assertThat(detailService.getDetail(viewer, CoffeeChatRequestId(requestId)).availableActions)
+            .describedAs(label)
+            .isEqualTo(listed)
+        assertThat(inboxActions(viewer, requestId)).describedAs(label).isNotEmpty().containsOnly(listed.map { it.name })
+    }
+
+    /** [viewer] 의 신청함에 그 신청이 없고, 신청 상세와 그 신청을 가리키는 알림함 알림 모두 가능한 행동이 없다. */
+    private fun assertNoActions(
+        viewer: MemberId,
+        requestId: Long,
+    ) {
+        val label = "viewer ${viewer.value} request $requestId at ${clock.now}"
+        val pending = service.getPendingRequests(viewer, CoffeeChatMyRequestDirectionFilter.ALL, null, 50)
+        assertThat(pending.requests.map { it.requestId }).describedAs(label).doesNotContain(requestId)
+        assertThat(detailService.getDetail(viewer, CoffeeChatRequestId(requestId)).availableActions).describedAs(label).isEmpty()
+        assertThat(inboxActions(viewer, requestId)).describedAs(label).isNotEmpty().containsOnly(emptyList())
+    }
+
+    /** [viewer] 의 알림함(커피챗 영역 첫 페이지)에서 그 신청을 가리키는 알림마다의 가능한 행동. */
+    private fun inboxActions(
+        viewer: MemberId,
+        requestId: Long,
+    ): List<List<String>> =
+        inbox(viewer)
+            .filter { it.targetType == "COFFEE_CHAT_REQUEST" && it.targetId == requestId }
+            .map { it.availableActions }
+
+    private fun inbox(memberId: MemberId) =
+        inboxQueries
+            .getNotifications(memberId, InboxNotificationArea.COFFEE_CHAT, InboxNotificationFilter.ALL, null, 50)
+            .notifications
 
     private fun pending(
         requesterId: Long,

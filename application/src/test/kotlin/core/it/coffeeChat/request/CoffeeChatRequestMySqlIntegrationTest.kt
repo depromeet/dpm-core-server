@@ -144,6 +144,9 @@ class CoffeeChatRequestMySqlIntegrationTest {
             // 이력 판정은 기수로 거르지 않는다. 신청자 인덱스에 cohort_id 가 없다.
             "coffee_chat_requests:idx_coffee_chat_requests_requester_status_receiver:1:" +
                 "requester_member_id,status,receiver_member_id",
+            // 주기 작업(만료 전환, 안내·리마인드)이 회원과 무관하게 상태와 시각으로 읽는다.
+            "coffee_chat_requests:idx_coffee_chat_requests_status_confirmed_start:1:status,confirmed_start_at",
+            "coffee_chat_requests:idx_coffee_chat_requests_status_response_due:1:status,response_due_at",
             "coffee_chat_requests:PRIMARY:0:coffee_chat_request_id",
             "coffee_chat_requests:uk_coffee_chat_requests_requester_request_key:0:requester_member_id,request_key",
         )
@@ -314,7 +317,8 @@ class CoffeeChatRequestMySqlIntegrationTest {
             assertThat(row["dedup_key"]).isEqualTo("coffee-chat:request:${result.response.requestId}:requested")
             assertThat(row["occurred"]).isEqualTo("2026-12-29 03:00:00.000000")
             assertThat(row["read_at"]).isNull()
-            assertThat(row["push_requested"]).isEqualTo(false)
+            // OS 푸시는 받은 회원의 "신청 도착"에만 붙는다.
+            assertThat(row["push_requested"]).isEqualTo(row["type"] == "REQUEST_RECEIVED")
             // 알림의 모든 컬럼에 오픈채팅 링크·이야기 원문·장소가 없다.
             val text = row.values.joinToString("\n")
             assertThat(text).doesNotContain("open.kakao", "sAbCdEfg", "://", STORY, "이야기 나누고", PLACE_NAME, PLACE_ADDRESS)
@@ -387,11 +391,146 @@ class CoffeeChatRequestMySqlIntegrationTest {
     }
 
     @Test
-    fun `명함을 등록하지 않은 상대에게도 열어 두었다면 신청할 수 있다`() {
-        // 미등록 상대 신청을 막을지는 정해지지 않았다. 지금은 명함 화면의 판정과 같이 막지 않는다.
+    fun `명함을 등록하지 않은 상대는 열어 두었어도 신청할 수 없고 아무 행도 남지 않으며 명함을 등록하면 신청할 수 있다`() {
+        // 명함 없이 열 수 없게 되기 전에 만들어진 설정 행: 열림, 가능한 시간 있음, 명함 없음.
         fixture.deeper(7, card = false)
+        assertThat(fixture.count("select count(*) from coffee_chat_settings where member_id = 7 and is_open = true")).isEqualTo(1)
+        assertThat(fixture.count("select count(*) from business_cards where member_id = 7")).isZero()
 
-        assertThat(service.create(requester, body(receiverMemberId = 7)).created).isTrue()
+        // 자격 판정과 신청 생성이 같은 사유다. 회원 ID 를 직접 적어 보내도 "신청할 수 없는 상대"다.
+        assertThat(eligibilityChecker.check(requester, MemberId(7)).blockReason).isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(requester, body(receiverMemberId = 7)) }
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(requester, body(receiverMemberId = 7, requestKey = REQUEST_KEY)) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.card(7)
+
+        assertThat(eligibilityChecker.check(requester, MemberId(7)).isRequestable).isTrue()
+        assertThat(service.create(requester, body(receiverMemberId = 7, requestKey = REQUEST_KEY)).created).isTrue()
+        assertThat(fixture.requestCount("receiver_member_id = 7")).isEqualTo(1)
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 신청자는 409-15 로 거절되고 디퍼 명함 상세도 같은 사유이며 아무 행도 남지 않는다`() {
+        fixture.deeper(7, card = false)
+        val noCard = MemberId(7)
+        val eligibility = { deeperQueries.getDeeperCard(noCard, target).requestEligibility }
+
+        // 명함이 없어도 상대의 명함 상세는 볼 수 있다. 신청 가능 여부만 막힌다.
+        assertThat(eligibility().requestable).isFalse()
+        assertThat(eligibility().blockReason).isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(noCard, body()) }
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(noCard, body(requestKey = REQUEST_KEY)) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.card(7)
+
+        assertThat(eligibility().requestable).isTrue()
+        assertThat(service.create(noCard, body(requestKey = REQUEST_KEY)).created).isTrue()
+        assertThat(fixture.requestCount("requester_member_id = 7")).isEqualTo(1)
+        assertThat(fixture.roundCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
+    fun `후보 일시가 신청자나 상대의 확정된 약속과 시작 시각이 같으면 409-16 이고 아무 행도 남지 않는다`() {
+        // 신청자(1)와 상대(2)가 각각 다른 신청의 신청자·받은 회원으로 확정해 둔 경우를, 첫째 후보와 겹칠 때와 둘째 후보만 겹칠 때로 본다.
+        listOf(1L to 4L, 4L to 1L, 2L to 5L, 5L to 2L).forEach { (otherRequester, otherReceiver) ->
+            listOf(CoffeeChatRequestMySqlFixture.FIRST_PROPOSED_AT, CoffeeChatRequestMySqlFixture.SECOND_PROPOSED_AT).forEach { confirmedAt ->
+                val description = "$otherRequester -> $otherReceiver, $confirmedAt"
+                fixture.reset()
+                (1L..6L).forEach { fixture.deeper(it) }
+                fixture.request(
+                    requesterId = otherRequester,
+                    receiverId = otherReceiver,
+                    status = "CONFIRMED",
+                    requestedAt = NOW.minusSeconds(120),
+                    confirmedStartAt = confirmedAt,
+                )
+
+                assertCode("COFFEE_CHAT_REQUEST-409-16", description) { service.create(requester, body(requestKey = REQUEST_KEY)) }
+
+                assertThat(fixture.requestCount()).describedAs(description).isEqualTo(1)
+                assertThat(fixture.roundCount()).describedAs(description).isEqualTo(1)
+                assertThat(fixture.notificationCount()).describedAs(description).isZero()
+                // 겹치지 않는 후보 일시로 바꾸면 만들어진다.
+                val moved = body(firstProposedAt = "2027-01-04T19:30:00+09:00", secondProposedAt = "2027-01-04T20:30:00+09:00")
+                assertThat(service.create(requester, moved).created).describedAs(description).isTrue()
+            }
+        }
+    }
+
+    @Test
+    fun `확정되지 않은 신청의 후보 일시와 시작 시각이 다른 확정 약속과 두 사람과 무관한 확정 약속은 신청을 막지 않는다`() {
+        (7L..9L).forEach { fixture.deeper(it) }
+        // 같은 후보 일시(월요일 19:00, 20:00)를 가진 대기·거절·철회·만료 신청. 확정된 약속이 아니다.
+        fixture.request(requesterId = 3, receiverId = 2, requestedAt = NOW)
+        fixture.request(requesterId = 4, receiverId = 2, status = "REJECTED", requestedAt = NOW)
+        fixture.request(requesterId = 5, receiverId = 1, status = "WITHDRAWN", requestedAt = NOW)
+        fixture.request(requesterId = 6, receiverId = 1, status = "EXPIRED", requestedAt = NOW.minus(Duration.ofDays(8)))
+        // 신청자와 상대의 확정 약속이지만 시작 시각이 30분 다르다.
+        fixture.request(requesterId = 1, receiverId = 7, status = "CONFIRMED", requestedAt = NOW, confirmedStartAt = CoffeeChatRequestMySqlFixture.FIRST_PROPOSED_AT.plusSeconds(1800))
+        fixture.request(requesterId = 8, receiverId = 2, status = "CONFIRMED", requestedAt = NOW, confirmedStartAt = CoffeeChatRequestMySqlFixture.SECOND_PROPOSED_AT.plusSeconds(1800))
+        // 같은 시작 시각이지만 두 사람과 무관한 확정 약속.
+        fixture.request(requesterId = 8, receiverId = 9, status = "CONFIRMED", requestedAt = NOW, confirmedStartAt = CoffeeChatRequestMySqlFixture.FIRST_PROPOSED_AT)
+        val before = fixture.requestCount()
+
+        assertThat(service.create(requester, body()).created).isTrue()
+
+        assertThat(fixture.requestCount()).isEqualTo(before + 1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
+    fun `활성 기수가 없으면 번호가 가장 큰 기수에 자격이 남아 있어도 신청을 만들지 않고 아무 행도 남지 않는다`() {
+        // 기수 행과 회원의 19기 활동 자격·명함·열린 설정은 그대로 두고 활성 기수만 없앤다.
+        jdbc.update("update cohorts set is_active = false")
+
+        assertCode("COHORT-404-1") { service.create(requester, body()) }
+        assertCode("COHORT-404-1") { service.create(requester, body(requestKey = REQUEST_KEY)) }
+        assertCode("COHORT-404-1") { eligibilityChecker.check(requester, target) }
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        fixture.deepers.activateCohort(CURRENT_COHORT)
+
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        assertThat(created.created).isTrue()
+        assertThat(fixture.requestCount("cohort_id = $CURRENT_COHORT")).isEqualTo(1)
+    }
+
+    @Test
+    fun `같은 요청 키의 재전송은 그 사이 명함이 없어졌거나 상대가 닫았거나 활성 기수가 없어져도 처음 신청을 돌려준다`() {
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        // 명함을 지우는 API 는 없다. 조건이 달라진 상황을 만들려고 직접 지운다.
+        jdbc.update(
+            "delete from business_card_interests where business_card_id in " +
+                "(select business_card_id from business_cards where member_id in (1, 2))",
+        )
+        jdbc.update("delete from business_cards where member_id in (1, 2)")
+        jdbc.update("update coffee_chat_settings set is_open = false where member_id = 2")
+        jdbc.update("update cohorts set is_active = false")
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(created.response)
+        assertThat(fixture.requestCount()).isEqualTo(1)
+        assertThat(fixture.roundCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+
+        // 같은 조건에서 새 신청은 만들어지지 않는다.
+        assertCode("COHORT-404-1") { service.create(requester, body(receiverMemberId = 3)) }
+        fixture.deepers.activateCohort(CURRENT_COHORT)
+        assertCode("COFFEE_CHAT_REQUEST-409-15") { service.create(requester, body(receiverMemberId = 3)) }
+        assertCode("COFFEE_CHAT_REQUEST-404-01") { service.create(MemberId(3), body(receiverMemberId = 2)) }
+        assertThat(fixture.requestCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
     }
 
     @Test
@@ -447,8 +586,15 @@ class CoffeeChatRequestMySqlIntegrationTest {
     @Test
     fun `응답을 기다리는 보낸 신청은 3건까지이고 받은 신청과 확정된 신청은 세지 않는다`() {
         // 받은 대기 신청 3건과 확정된 보낸 신청은 한도와 무관하다.
+        // 확정된 약속의 시작 시각은 새 후보 일시와 다르게 둔다. 같은 시작 시각이면 한도가 아니라 일정 충돌(409-16)로 막힌다.
         (3L..5L).forEach { fixture.request(requesterId = it, receiverId = 1, requestedAt = NOW.minusSeconds(60)) }
-        fixture.request(requesterId = 1, receiverId = 6, status = "CONFIRMED", requestedAt = NOW.minusSeconds(60))
+        fixture.request(
+            requesterId = 1,
+            receiverId = 6,
+            status = "CONFIRMED",
+            requestedAt = NOW.minusSeconds(60),
+            confirmedStartAt = CoffeeChatRequestMySqlFixture.FIRST_PROPOSED_AT.plus(Duration.ofDays(7)),
+        )
 
         (2L..4L).forEach { assertThat(service.create(requester, body(receiverMemberId = it)).created).isTrue() }
         assertCode("COFFEE_CHAT_REQUEST-409-02") { service.create(requester, body(receiverMemberId = 5)) }
@@ -456,12 +602,19 @@ class CoffeeChatRequestMySqlIntegrationTest {
             .isEqualTo(CoffeeChatRequestBlockReason.SENT_PENDING_LIMIT_REACHED)
         assertThat(fixture.sentPendingCount(1)).isEqualTo(3)
 
-        // 한 건이 확정되면 다시 한 건을 보낼 수 있다.
+        // 한 건이 확정되면 다시 한 건을 보낼 수 있다. 확정 일시(월요일 19:00)와 겹치지 않는 후보 일시로 보낸다.
         fixture.changeStatus(requestIdOf(1, 2), "CONFIRMED", NOW.plusSeconds(1))
-        assertThat(service.create(requester, body(receiverMemberId = 5)).created).isTrue()
-        assertCode("COFFEE_CHAT_REQUEST-409-02") { service.create(requester, body(receiverMemberId = 6)) }
+        val halfPast = { receiverId: Long ->
+            body(
+                receiverMemberId = receiverId,
+                firstProposedAt = "2027-01-04T19:30:00+09:00",
+                secondProposedAt = "2027-01-04T20:30:00+09:00",
+            )
+        }
+        assertThat(service.create(requester, halfPast(5)).created).isTrue()
+        assertCode("COFFEE_CHAT_REQUEST-409-02") { service.create(requester, halfPast(6)) }
         // 다른 회원의 한도는 따로다.
-        assertThat(service.create(target, body(receiverMemberId = 6)).created).isTrue()
+        assertThat(service.create(target, halfPast(6)).created).isTrue()
     }
 
     @Test

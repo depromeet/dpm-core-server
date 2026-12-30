@@ -28,7 +28,9 @@ interface CoffeeChatDeeperQueryApi {
                 "totalElements 는 같은 조건(전체 또는 고른 파트)의 전체 인원 수이고, 대상이 없으면 0 과 빈 리스트다. " +
                 "페이지를 넘겨도 순서가 이어지지만, 넘기는 사이에 누군가 커피챗을 열거나 닫으면 " +
                 "같은 회원이 두 번 보이거나 한 명이 빠질 수 있다(고정된 스냅샷을 만들지 않는다). " +
-                "호출자는 현재 기수 활동 회원이어야 한다. 아니면 403 또는 404(MEMBER-404-04).",
+                "호출자는 현재 기수 활동 회원이어야 한다. 아니면 403 또는 404(MEMBER-404-04). " +
+                "호출자가 명함을 등록하지 않았어도 조회할 수 있다. " +
+                "활성 기수가 없으면 이전 기수의 목록으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다.",
     )
     @ApiResponses(
         value = [
@@ -52,7 +54,7 @@ interface CoffeeChatDeeperQueryApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "MEMBER-404-04 호출자가 현재 기수 활동 회원이 아님",
+                description = "MEMBER-404-04 호출자가 현재 기수 활동 회원이 아님 / COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -78,13 +80,20 @@ interface CoffeeChatDeeperQueryApi {
                 "availableTimes 는 대상이 등록한 주간 가능한 시간(KST, HH:mm)이며 하루의 끝은 24:00 이다. " +
                 "대상이 커피챗을 열어 두지 않았으면 빈 리스트다. " +
                 "requestEligibility.requestable 이 false 면 blockReason 에 이유가 담긴다. " +
-                "SELF(본인), TARGET_CLOSED(상대가 열어 두지 않음), TARGET_NOT_ELIGIBLE(상대가 현재 기수 활동 회원이 아님. " +
+                "SELF(본인), REQUESTER_BUSINESS_CARD_NOT_REGISTERED(로그인한 회원이 명함을 등록하지 않음. " +
+                "명함과 가능한 시간은 그대로 보이고 신청만 막힌다), " +
+                "TARGET_CLOSED(상대가 열어 두지 않음), " +
+                "TARGET_NOT_ELIGIBLE(상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않음. " +
                 "이 API 는 그런 대상을 404 로 응답하므로 신청 API 에서만 쓰인다). " +
+                "판정 순서는 SELF → REQUESTER_BUSINESS_CARD_NOT_REGISTERED → TARGET_NOT_ELIGIBLE → TARGET_CLOSED 이고 " +
+                "앞에서 걸리면 뒤는 보지 않는다. " +
                 "로그인한 회원 본인이 커피챗을 닫아 두었는지는 신청 가능 여부와 무관하다. " +
                 "보낸 대기 3건, 같은 상대 대기 중, 거절·만료 후 7일 이내 제한과 재신청 가능 시각은 신청 기능과 함께 추가되며, " +
                 "그 전에는 이 제한을 판정하지 않고 reapplyAvailableAt 은 항상 null 이다. " +
                 "본인 ID 로도 조회할 수 있다(blockReason 은 SELF). " +
-                "호출자는 현재 기수 활동 회원이어야 한다. 아니면 403 또는 404(MEMBER-404-04).",
+                "호출자는 현재 기수 활동 회원이어야 한다. 아니면 403 또는 404(MEMBER-404-04). " +
+                "호출자가 명함을 등록하지 않았어도 조회할 수 있다. " +
+                "활성 기수가 없으면 이전 기수의 목록으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다.",
     )
     @ApiResponses(
         value = [
@@ -110,7 +119,7 @@ interface CoffeeChatDeeperQueryApi {
                 responseCode = "404",
                 description =
                     "MEMBER-404-04 조회할 수 없는 디퍼이거나 호출자가 현재 기수 활동 회원이 아님 / " +
-                        "BUSINESS_CARD-404-01 대상이 명함을 등록하지 않음",
+                        "BUSINESS_CARD-404-01 대상이 명함을 등록하지 않음 / COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
