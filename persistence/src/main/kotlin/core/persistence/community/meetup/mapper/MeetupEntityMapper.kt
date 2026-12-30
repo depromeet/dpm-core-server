@@ -40,6 +40,7 @@ object MeetupEntityMapper {
             updatedAt = entity.updatedAt,
             canceledAt = entity.canceledAt,
             deletedAt = entity.deletedAt,
+            version = entity.version,
         )
 
     fun toEntity(domain: Meetup): MeetupEntity =
@@ -61,6 +62,7 @@ object MeetupEntityMapper {
             status = domain.status.name,
             canceledAt = domain.canceledAt,
             firstJoinNotifiedAt = domain.firstJoinNotifiedAt,
+            version = domain.version,
             createdAt = domain.createdAt ?: domain.meetAt,
             updatedAt = domain.updatedAt ?: domain.meetAt,
             deletedAt = domain.deletedAt,

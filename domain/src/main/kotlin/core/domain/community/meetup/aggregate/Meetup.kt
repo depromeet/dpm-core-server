@@ -38,6 +38,12 @@ class Meetup(
     updatedAt: LocalDateTime? = null,
     canceledAt: LocalDateTime? = null,
     deletedAt: LocalDateTime? = null,
+    /**
+     * Optimistic lock 버전. 매퍼에서 DB 엔티티로부터 복원되고 저장 시 그대로 전달된다.
+     * 참여/취소/수정이 동시에 들어와 이미 커밋된 CANCELED 를 덮어쓰려 할 때
+     * Hibernate 가 OptimisticLockException 을 던지도록 하기 위함.
+     */
+    val version: Long = 0,
 ) {
     var title: String = title
         private set

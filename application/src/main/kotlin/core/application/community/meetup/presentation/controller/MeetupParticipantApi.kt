@@ -19,7 +19,7 @@ interface MeetupParticipantApi {
             ApiResponse(responseCode = "201", description = "참여 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "403",
-                description = "MEETUP-403-01 권한 없음",
+                description = "GLOBAL-403-01 권한 없음 (create:meetup-participant)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

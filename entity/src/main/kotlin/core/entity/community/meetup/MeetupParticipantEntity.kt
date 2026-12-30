@@ -12,7 +12,15 @@ import java.time.LocalDateTime
 
 /**
  * 모임 참여자 JPA 엔티티 (table: community_meetup_participants).
- * UNIQUE (meetup_id, member_id, canceled_at) 로 **재참여 허용** 정책을 구현.
+ *
+ * **활성 중복 참여 금지는 DB 측 generated column `canceled_at_bucket` 기반 UNIQUE** 로 처리한다.
+ * MySQL UNIQUE 는 NULL != NULL 이라 `(meetup_id, member_id, canceled_at)` 만으로는
+ * `canceled_at = NULL` 활성 참여가 여러 건 저장되는 걸 막지 못한다.
+ * 실제 유니크 정의는 `db/pending/2612282258_community_meetup_create.sql` 참조.
+ *
+ * 여기 @UniqueConstraint 은 **엔티티가 활성 중복을 만들지 않겠다는 선언용**이며, DB 측 실제 제약과는 정의가 다르다
+ * (Hibernate ddl-auto 가 validate/update 일 때 DDL 을 자동 생성하지 않도록 이 테이블은 마이그레이션 SQL 로만 관리).
+ *
  * 물리 FK 는 두지 않는다(레포 관례).
  */
 @Entity

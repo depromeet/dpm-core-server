@@ -23,8 +23,13 @@ interface MeetupQueryApi {
         value = [
             ApiResponse(responseCode = "200", description = "목록 성공 (빈 목록도 200)", useReturnTypeSchema = true),
             ApiResponse(
+                responseCode = "400",
+                description = "GLOBAL-400-01 category enum 값 오류",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
+            ApiResponse(
                 responseCode = "403",
-                description = "MEETUP-403-01 권한 없음",
+                description = "GLOBAL-403-01 권한 없음 (read:meetup)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -40,7 +45,7 @@ interface MeetupQueryApi {
             ApiResponse(responseCode = "200", description = "상세 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "403",
-                description = "MEETUP-403-01 권한 없음",
+                description = "GLOBAL-403-01 권한 없음 (read:meetup)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -62,6 +67,11 @@ interface MeetupQueryApi {
     @ApiResponses(
         value = [
             ApiResponse(responseCode = "200", description = "내 모임 성공", useReturnTypeSchema = true),
+            ApiResponse(
+                responseCode = "400",
+                description = "GLOBAL-400-01 period/role enum 값 오류",
+                content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
+            ),
         ],
     )
     fun listMy(

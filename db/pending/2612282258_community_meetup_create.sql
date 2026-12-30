@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS community_meetups (
     status                       VARCHAR(30)   NOT NULL,                  -- OPEN/FULL/CLOSED/CANCELED
     canceled_at                  DATETIME(6)   NULL,
     first_join_notified_at       DATETIME(6)   NULL,                      -- 첫 참여 알림 중복 방지
+    version                      BIGINT        NOT NULL DEFAULT 0,        -- @Version optimistic lock. 커밋된 취소를 참여 저장이 덮어쓰는 것을 막는다
     created_at                   DATETIME(6)   NOT NULL,
     updated_at                   DATETIME(6)   NOT NULL,
     deleted_at                   DATETIME(6)   NULL,
@@ -60,16 +61,20 @@ COMMIT;
 -- -----------------------------------------------------------------------------
 START TRANSACTION;
 
+-- MySQL UNIQUE 는 NULL != NULL 이므로 (meetup_id, member_id, canceled_at) 만으로는 활성 중복 참여를 막지 못한다.
+-- generated column canceled_at_bucket 을 두어 활성(null) → epoch, 취소(값) → 그 값 자체로 변환해
+-- 같은 (meetup, member) 의 활성 참여가 반드시 1건임을 DB 수준에서 보장한다.
+-- 재참여는 canceled_at 값이 서로 달라 통과, 2 중 취소도 canceled_at 값 차이로 허용.
 CREATE TABLE IF NOT EXISTS community_meetup_participants (
     community_meetup_participant_id BIGINT       NOT NULL AUTO_INCREMENT,
     community_meetup_id             BIGINT       NOT NULL,
     member_id                       BIGINT       NOT NULL,
     joined_at                       DATETIME(6)  NOT NULL,
     canceled_at                     DATETIME(6)  NULL,
+    canceled_at_bucket              DATETIME(6)  NOT NULL
+                                    GENERATED ALWAYS AS (IFNULL(canceled_at, '1970-01-01 00:00:00.000000')) STORED,
     PRIMARY KEY (community_meetup_participant_id),
-    -- 재참여 허용: canceled_at 이 다르면 (meetup_id, member_id) 중복 insert 가능.
-    -- 활성 중복 참여는 (null == null → false) 로 자연히 하나만 유지된다.
-    UNIQUE KEY uk_meetup_participant_active (community_meetup_id, member_id, canceled_at),
+    UNIQUE KEY uk_meetup_participant_active (community_meetup_id, member_id, canceled_at_bucket),
     INDEX idx_participant_meetup (community_meetup_id, canceled_at),
     INDEX idx_participant_member (member_id, canceled_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -153,7 +158,9 @@ ORDER BY p.action;
 -- 기대: MEETUP/CREATE, MEETUP/PARTICIPANT_CREATE, MEETUP/READ, MEETUP/UPDATE
 
 -- [4] 역할별 부여 (MASTER/CORE/ORGANIZER/DEEPER 는 4건, GUEST 는 0건)
-SELECT r.name AS role, COUNT(rp.permission_id) AS meetup_perm_count
+-- COUNT(p.permission_id) 로 집계해야 다른 리소스 권한을 세지 않는다.
+-- (role_permissions rp 는 다른 리소스에 대해서도 남지만, MEETUP 필터링된 permissions p 가 NULL 이면 COUNT 에서 제외됨)
+SELECT r.name AS role, COUNT(p.permission_id) AS meetup_perm_count
 FROM roles r
 LEFT JOIN role_permissions rp
   ON rp.role_id = r.role_id AND rp.revoked_at IS NULL

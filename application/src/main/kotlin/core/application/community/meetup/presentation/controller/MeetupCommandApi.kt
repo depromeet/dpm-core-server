@@ -32,7 +32,7 @@ interface MeetupCommandApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "MEETUP-403-02 개설 권한 없음",
+                description = "GLOBAL-403-01 개설 권한 없음 (create:meetup)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

@@ -7,6 +7,7 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Index
 import jakarta.persistence.Table
+import jakarta.persistence.Version
 import java.time.LocalDateTime
 
 /**
@@ -59,6 +60,11 @@ class MeetupEntity(
     val canceledAt: LocalDateTime? = null,
     @Column(name = "first_join_notified_at", nullable = true)
     val firstJoinNotifiedAt: LocalDateTime? = null,
+    // Optimistic lock. 참여/취소/수정 레이스로 이미 커밋된 CANCELED 가 덮이지 않도록 보호한다.
+    // Hibernate 가 UPDATE 때 version 을 증가시켜야 하므로 var 로 선언한다(다른 필드는 매퍼로만 재구성).
+    @Version
+    @Column(name = "version", nullable = false)
+    var version: Long = 0,
     @Column(name = "created_at", nullable = false)
     val createdAt: LocalDateTime,
     @Column(name = "updated_at", nullable = false)

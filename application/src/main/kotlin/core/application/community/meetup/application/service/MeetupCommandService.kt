@@ -33,6 +33,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * 모임 생성·수정·오픈채팅 등록·전체 취소 서비스.
@@ -239,5 +240,11 @@ class MeetupCommandService(
         if (!image.isOwnedBy(memberId)) throw MeetupRepresentativeImageInvalidException()
     }
 
-    private fun now(): LocalDateTime = LocalDateTime.now(clock)
+    // meetAt 은 Asia/Seoul 기준 LocalDateTime 이고 공용 Clock 은 UTC 이므로
+    // 과거 일시 검증을 위해 wall-clock 을 Asia/Seoul 기준으로 변환한다.
+    private fun now(): LocalDateTime = LocalDateTime.ofInstant(clock.instant(), KST)
+
+    companion object {
+        private val KST: ZoneId = ZoneId.of("Asia/Seoul")
+    }
 }
