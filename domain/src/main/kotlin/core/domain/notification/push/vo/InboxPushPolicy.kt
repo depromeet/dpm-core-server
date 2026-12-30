@@ -57,6 +57,16 @@ object InboxPushPolicy {
      */
     const val RECEIPT_BATCH_SIZE = 1000
 
+    /**
+     * 저장할 수 있는 티켓 ID 의 최대 길이. 기기별 행의 ticket_id 컬럼(VARCHAR(100)) 길이와 같다.
+     * 컬럼 길이는 문자 수라서 UTF-16 단위가 아니라 코드 포인트로 센다.
+     */
+    const val MAX_TICKET_ID_LENGTH = 100
+
+    /** 티켓 ID 를 기기별 행에 그대로 저장할 수 있는지. 넘치는 ID 는 잘라 쓰지 않고 접수 불명으로 남긴다. */
+    fun isStorableTicketId(ticketId: String): Boolean =
+        ticketId.codePointCount(0, ticketId.length) <= MAX_TICKET_ID_LENGTH
+
     /** [attemptCount] 번째 시도가 실패한 뒤 다음 시도까지 기다릴 시간. */
     fun retryDelayAfter(attemptCount: Int): Duration {
         require(attemptCount >= 1) { "attemptCount must be at least 1" }
