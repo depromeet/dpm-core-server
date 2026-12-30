@@ -342,6 +342,12 @@ class CoffeeChatRequestCommandServiceTest {
             "https://map.naver.com/p/search/ca\u3000fe",
             "https://map.naver.com/p/search/cafe\u200B",
             "https://map.naver.com/p/search/\u202Eefac",
+            // UTF-16 두 칸으로 적히는 서식 문자(U+1BCA0, U+E0001)
+            "https://map.naver.com/p/search/cafe\uD82F\uDCA0",
+            "https://map.naver.com/p/search/cafe\uDB40\uDC01",
+            // 호스트에는 브라우저가 없는 것으로 읽는 글자(이형 선택자 U+FE0F, U+E0100)를 받지 않는다
+            "https://map\uFE0F.naver.com/p/search/cafe",
+            "https://map\uDB40\uDD00.naver.com/p/search/cafe",
             // 짝이 없는 서로게이트
             "https://map.naver.com/p/search/cafe\uD83D",
             "https://map.naver.com/p/search/\uDE00cafe",
@@ -368,6 +374,8 @@ class CoffeeChatRequestCommandServiceTest {
             // 한글 같은 비 ASCII 문자는 경로에도 호스트에도 받는다.
             "https://map.naver.com/p/search/커피빈 강남역점".replace(" ", "%20"),
             "https://커피빈.한국/매장",
+            // 이형 선택자는 호스트에서만 막는다. 경로의 이모지(U+2615 U+FE0F)는 받는다.
+            "https://map.naver.com/p/search/\u2615\uFE0F",
             // 호스트만 본다. 경로에 오픈채팅 주소와 같은 글자가 있어도 다른 호스트면 받는다.
             "https://example.com/open.kakao.com",
             "https://not-open.kakao.com/cafe",
@@ -448,6 +456,11 @@ class CoffeeChatRequestCommandServiceTest {
             "https://ｏｐｅｎ.kakao.com/o/sAbCdEfg",
             "https://open。kakao。com/o/sAbCdEfg",
             "https://\u1D52pen.kakao.com/o/sAbCdEfg",
+            // 브라우저가 없는 것으로 읽는 글자를 끼운 호스트(U+E0100, U+180F, U+034F, U+1BCA0)
+            "https://open\uDB40\uDD00.kakao.com/o/sAbCdEfg",
+            "https://open\u180F.kakao.com/o/sAbCdEfg",
+            "https://op\u034Fen.kakao.com/o/sAbCdEfg",
+            "https://open\uD82F\uDCA0.kakao.com/o/sAbCdEfg",
         ).forEach { url ->
             assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
                 .describedAs(url)

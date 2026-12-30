@@ -13,10 +13,11 @@ import java.text.Normalizer
  * - 포트는 생략할 수 있다. 적었다면 1 ~ 65535 의 숫자여야 한다. `host:` 처럼 콜론만 있고 숫자가 없는 표기,
  *   0 과 65535 를 넘는 값, 숫자가 아닌 값은 거절한다.
  * - 공백, 제어 문자, 화면에 보이지 않는 서식 문자(방향 전환 문자 등), 짝이 없는 서로게이트가 하나라도 있으면 거절한다.
- *   한글 같은 비 ASCII 문자는 받는다.
+ *   UTF-16 두 칸으로 적히는 글자도 놓치지 않도록 코드포인트 단위로 본다. 한글 같은 비 ASCII 문자는 받는다.
  * - 호스트가 오픈채팅 주소([CoffeeChatOpenChatUrl.HOST])면 거절한다. 오픈채팅 링크는 일정이 확정된 뒤에만 보여 주는
  *   값이라, 대기 중에도 보이는 지도 링크 자리에 넣어 먼저 드러내지 못하게 한다. 대소문자, 끝에 붙인 점,
  *   전각 문자, 호스트 안의 `%` 인코딩, `\` 로 경로를 시작하는 표기처럼 브라우저가 같은 호스트로 읽는 변형도 함께 막는다.
+ *   브라우저가 호스트에서 없는 것으로 읽는 글자(이형 선택자 등)를 끼운 호스트는 어떤 호스트든 거절한다.
  *
  * 브라우저가 실제로 여는 주소와 어긋나지 않도록 `java.net.URI` 에 맡기지 않고 권한 부분을 직접 나눈다.
  * `URI` 는 비 ASCII 호스트를 호스트로 읽지 못하고, `\` 를 경로 구분자로 보지 않는다.
@@ -30,11 +31,35 @@ internal object CoffeeChatPlaceMapUrl {
     private val PORT_DIGITS = Regex("^[0-9]{1,5}$")
     private val PORT_RANGE = 1..65535
 
+    /**
+     * 유니코드의 Default_Ignorable_Code_Point. 브라우저는 호스트를 읽을 때 이 글자들을 없는 것으로 다루거나 주소로 받지 않는다.
+     * `java.net.IDN` 은 오래된 유니코드 표에 없는 글자(예: U+E0100, U+180F)를 지우지 않고 남겨서, 이런 글자를 끼운 호스트가
+     * 브라우저에서는 오픈채팅 주소인데 여기서는 다른 호스트로 보인다. 정상 도메인 이름에는 쓰이지 않으므로 호스트에서는 모두 거절한다.
+     */
+    private val HOST_IGNORABLE_CODE_POINTS =
+        listOf(
+            0x00AD..0x00AD,
+            0x034F..0x034F,
+            0x061C..0x061C,
+            0x115F..0x1160,
+            0x17B4..0x17B5,
+            0x180B..0x180F,
+            0x200B..0x200F,
+            0x202A..0x202E,
+            0x2060..0x206F,
+            0x3164..0x3164,
+            0xFE00..0xFE0F,
+            0xFEFF..0xFEFF,
+            0xFFA0..0xFFA0,
+            0xFFF0..0xFFF8,
+            0x1BCA0..0x1BCA3,
+            0x1D173..0x1D17A,
+            0xE0000..0xE0FFF,
+        )
+
     fun isAcceptable(raw: String): Boolean {
         if (raw.isEmpty() || raw.hasUnpairedSurrogate() || raw.codePointLength() > MAX_LENGTH) return false
-        if (raw.any { it.isWhitespace() || Character.isSpaceChar(it) || it.isISOControl() || it.isFormat() }) {
-            return false
-        }
+        if (raw.codePoints().anyMatch(::isBlankOrInvisible)) return false
         val prefix = SCHEME_PREFIXES.firstOrNull { raw.startsWith(it, ignoreCase = true) } ?: return false
         val afterScheme = raw.substring(prefix.length)
         val authorityEnd = afterScheme.indexOfAny(AUTHORITY_END)
@@ -68,6 +93,7 @@ internal object CoffeeChatPlaceMapUrl {
      */
     private fun normalize(host: String): String? {
         if ('%' in host) return null
+        if (host.codePoints().anyMatch { codePoint -> HOST_IGNORABLE_CODE_POINTS.any { codePoint in it } }) return null
         if (':' in host) return host
         return try {
             // IDN 변환은 오래된 유니코드 표만 알아서, 그 뒤에 추가된 호환 문자(예: U+1D52)를 그대로 통과시킨다.
@@ -80,5 +106,10 @@ internal object CoffeeChatPlaceMapUrl {
         }
     }
 
-    private fun Char.isFormat(): Boolean = Character.getType(this) == Character.FORMAT.toInt()
+    /** 공백, 제어 문자, 서식 문자. `Char` 가 아니라 코드포인트로 보므로 기본 다국어 평면 밖의 서식 문자(U+1BCA0 등)도 걸린다. */
+    private fun isBlankOrInvisible(codePoint: Int): Boolean =
+        Character.isWhitespace(codePoint) ||
+            Character.isSpaceChar(codePoint) ||
+            Character.isISOControl(codePoint) ||
+            Character.getType(codePoint) == Character.FORMAT.toInt()
 }
