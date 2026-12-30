@@ -175,18 +175,101 @@ class CoffeeChatRequestScheduleServiceTest {
     }
 
     @Test
-    fun `한 번 실행이 시간 상한을 넘기면 남은 묶음은 다음 실행으로 넘긴다`() {
+    fun `묶음 중간에 시간 상한에 닿으면 처리 중이던 신청까지만 끝내고 남은 신청은 다음 실행에서 빠짐없이 한 번씩 처리한다`() {
         repeat(150) { fixture.existingRequest(1, 2, requestedAt = NOW) }
+        fixture.clock.now = DUE_AT
+        // 세 번째 신청을 처리하는 도중(회원 행을 잠근 직후)에 시작한 지 30초가 된다.
+        advanceClockAtLock(5, CoffeeChatRequestScheduleService.TIME_BUDGET)
+
+        assertThat(service.expireOverdue()).isEqualTo(3)
+
+        // 처리 중이던 세 번째 신청은 끝까지 처리되고, 같은 묶음의 네 번째부터는 시작하지 않는다.
+        assertThat(fixture.reminders.candidatePages).containsExactly(100)
+        assertThat(expiredIds()).containsExactlyElementsOf(1L..3L)
+        assertThat(fixture.events.filter { it.startsWith("lock:") }).hasSize(6)
+        assertThat(fixture.notificationCalls).hasSize(3)
+
+        // 건너뛴 신청은 상태가 그대로라 다음 실행에서 다시 읽힌다. 이미 처리한 신청은 다시 읽히지 않는다.
+        fixture.members.onLock = {}
+        fixture.reminders.candidatePages.clear()
+        assertThat(service.expireOverdue()).isEqualTo(147)
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(100, 47)
+        assertThat(expiredIds()).containsExactlyElementsOf(1L..150L)
+        assertThat(fixture.notificationCalls.map { it.second.dedupKey })
+            .containsExactlyElementsOf((1L..150L).map { "coffee-chat:request:$it:expired" })
+        assertThat(service.expireOverdue()).isZero()
+    }
+
+    @Test
+    fun `후보를 읽는 동안 시간 상한이 지나면 읽어 온 신청을 하나도 시작하지 않고 다음 실행에서 처리한다`() {
+        repeat(3) { fixture.existingRequest(1, 2, requestedAt = NOW) }
+        fixture.clock.now = DUE_AT
+        fixture.reminders.beforeFindExpiryCandidates = {
+            fixture.clock.now = fixture.clock.now.plus(CoffeeChatRequestScheduleService.TIME_BUDGET)
+        }
+
+        assertThat(service.expireOverdue()).isZero()
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(3)
+        assertThat(expiredIds()).isEmpty()
+        assertThat(fixture.events).isEmpty()
+        assertThat(fixture.notificationCalls).isEmpty()
+
+        fixture.reminders.beforeFindExpiryCandidates = {}
+        assertThat(service.expireOverdue()).isEqualTo(3)
+        assertThat(expiredIds()).containsExactly(1L, 2L, 3L)
+        assertThat(fixture.notificationCalls).hasSize(3)
+    }
+
+    @Test
+    fun `시간 상한에 닿기 직전까지는 다음 신청을 시작하고 정확히 닿은 순간부터 시작하지 않는다`() {
+        repeat(3) { fixture.existingRequest(1, 2, requestedAt = NOW) }
         fixture.clock.now = DUE_AT
         var locks = 0
         fixture.members.onLock = {
-            if (++locks == 1) fixture.clock.now = DUE_AT.plus(CoffeeChatRequestScheduleService.TIME_BUDGET)
+            locks++
+            // 첫 신청 처리 중에 30초 직전까지, 두 번째 신청 처리 중에 정확히 30초까지 흐른다.
+            if (locks == 1) fixture.clock.now = DUE_AT.plus(CoffeeChatRequestScheduleService.TIME_BUDGET).minus(MICRO)
+            if (locks == 3) fixture.clock.now = DUE_AT.plus(CoffeeChatRequestScheduleService.TIME_BUDGET)
         }
 
-        assertThat(service.expireOverdue()).isEqualTo(100)
-        assertThat(fixture.reminders.candidatePages).containsExactly(100)
+        assertThat(service.expireOverdue()).isEqualTo(2)
 
-        assertThat(service.expireOverdue()).isEqualTo(50)
+        assertThat(expiredIds()).containsExactly(1L, 2L)
+    }
+
+    @Test
+    fun `무응답 안내와 응답 리마인드도 시간 상한에 닿으면 남은 신청을 시작하지 않고 다음 실행에서 한 번씩 남긴다`() {
+        repeat(3) { fixture.existingRequest(1, 2, requestedAt = NOW) }
+        fixture.clock.now = hours(48)
+        advanceClockAtLock(1, CoffeeChatRequestScheduleService.TIME_BUDGET)
+        assertThat(service.noticeNoResponse()).isEqualTo(1)
+        advanceClockAtLock(3, CoffeeChatRequestScheduleService.TIME_BUDGET)
+        assertThat(service.remindResponse()).isEqualTo(2)
+
+        assertThat(fixture.reminders.all().map { "${it.requestId.value} ${it.kind}" }).containsExactly(
+            "1 NO_RESPONSE_NOTICE",
+            "1 RESPONSE_REMINDER",
+            "2 RESPONSE_REMINDER",
+        )
+        assertThat(fixture.pushCalls).hasSize(2)
+
+        fixture.members.onLock = {}
+        assertThat(service.noticeNoResponse()).isEqualTo(2)
+        assertThat(service.remindResponse()).isEqualTo(1)
+
+        assertThat(fixture.reminders.all().map { "${it.requestId.value} ${it.kind}" }).containsExactlyInAnyOrder(
+            "1 NO_RESPONSE_NOTICE",
+            "2 NO_RESPONSE_NOTICE",
+            "3 NO_RESPONSE_NOTICE",
+            "1 RESPONSE_REMINDER",
+            "2 RESPONSE_REMINDER",
+            "3 RESPONSE_REMINDER",
+        )
+        assertThat(fixture.notificationCalls.map { it.second.dedupKey }).doesNotHaveDuplicates().hasSize(6)
+        assertThat(fixture.pushCalls.map { it.draft.dedupKey }).doesNotHaveDuplicates().hasSize(3)
+        assertThat(service.noticeNoResponse() + service.remindResponse()).isZero()
     }
 
     @Test
@@ -453,6 +536,48 @@ class CoffeeChatRequestScheduleServiceTest {
     }
 
     @Test
+    fun `만남 리마인드도 묶음 중간에 시간 상한에 닿으면 남은 약속을 시작하지 않고 다음 실행에서 한 번씩 남긴다`() {
+        repeat(3) { confirmed() }
+        fixture.clock.now = EVE_AT
+        // 첫 약속을 처리하는 도중에 시작한 지 30초가 된다.
+        advanceClockAtLock(1, CoffeeChatRequestScheduleService.TIME_BUDGET)
+
+        assertThat(service.remindMeeting()).isEqualTo(1)
+
+        assertThat(fixture.reminders.all().map { "${it.requestId.value} ${it.kind}" }).containsExactly("1 MEETING_EVE")
+        assertThat(fixture.events.filter { it.startsWith("lock:") }).hasSize(2)
+        assertThat(fixture.pushCalls).hasSize(2)
+
+        fixture.members.onLock = {}
+        assertThat(service.remindMeeting()).isEqualTo(2)
+
+        assertThat(fixture.reminders.all().map { "${it.requestId.value} ${it.kind}" })
+            .containsExactly("1 MEETING_EVE", "2 MEETING_EVE", "3 MEETING_EVE")
+        // 약속마다 두 당사자에게 한 건씩이다.
+        assertThat(fixture.pushCalls.map { "${it.recipientId.value} ${it.draft.dedupKey}" }).doesNotHaveDuplicates().hasSize(6)
+        assertThat(service.remindMeeting()).isZero()
+    }
+
+    @Test
+    fun `만남 리마인드 후보를 읽는 동안 시간 상한이 지나면 읽어 온 약속을 하나도 시작하지 않는다`() {
+        repeat(2) { confirmed() }
+        fixture.clock.now = EVE_AT
+        fixture.reminders.beforeFindMeetingCandidates = {
+            fixture.clock.now = fixture.clock.now.plus(CoffeeChatRequestScheduleService.TIME_BUDGET)
+        }
+
+        assertThat(service.remindMeeting()).isZero()
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(2)
+        assertThat(fixture.events).isEmpty()
+        assertThat(fixture.reminders.all()).isEmpty()
+
+        fixture.reminders.beforeFindMeetingCandidates = {}
+        assertThat(service.remindMeeting()).isEqualTo(2)
+        assertThat(fixture.reminders.all()).hasSize(2)
+    }
+
+    @Test
     fun `보낼 리마인드가 없는 약속은 회원 행을 잠그지 않는다`() {
         confirmed()
         fixture.clock.now = EVE_AT.minusSeconds(3600)
@@ -544,6 +669,24 @@ class CoffeeChatRequestScheduleServiceTest {
     private fun stored(request: CoffeeChatRequest): CoffeeChatRequest = fixture.requests.get(request.requireId())
 
     private fun hours(hours: Long): Instant = NOW.plus(Duration.ofHours(hours))
+
+    private fun expiredIds(): List<Long> =
+        fixture.requests
+            .all()
+            .filter { it.status == CoffeeChatRequestStatus.EXPIRED }
+            .map { it.requireId().value }
+            .sorted()
+
+    /** 지금부터 [lockNo] 번째 회원 행 잠금(신청 한 건에 두 번)을 얻은 직후에 시계를 [elapsed] 만큼 한 번 앞으로 돌린다. */
+    private fun advanceClockAtLock(
+        lockNo: Int,
+        elapsed: Duration,
+    ) {
+        var locks = 0
+        fixture.members.onLock = {
+            if (++locks == lockNo) fixture.clock.now = fixture.clock.now.plus(elapsed)
+        }
+    }
 
     /** 두 회원 행을 모두 잠근 직후(신청을 다시 읽기 전)에 [change] 를 한 번 실행한다. */
     private fun whenLocked(change: () -> Unit) {

@@ -30,9 +30,13 @@ import java.util.UUID
  * 한 요청에 담을 수 있는 기기 수([InboxPushPolicy.SEND_BATCH_SIZE])만큼씩 묶어, 묶음마다 세 단계를 거친다.
  * 1. 준비(짧은 트랜잭션): 작업을 선점하거나, 다음 묶음이면 선점이 그대로일 때 선점 만료 시각을 다시 잡는다. 그 시점의
  *    유효 시간·수신자 상태·원본 상태·기기 소유자를 다시 확인한 뒤 이번 묶음의 기기만 SENDING 으로 남기고 커밋한다.
+ *    유효 시간은 선점할 때 읽은 시각이 아니라 확인하는 시점의 시각으로 판정한다. 잠금을 기다리거나 원본을 확인하는
+ *    동안에도 시간이 흐르기 때문이다.
  *    이 트랜잭션은 READ COMMITTED 로 연다. 기본 격리 수준(REPEATABLE READ)에서는 선점 직후 작업을 읽을 때 정해진
  *    시점의 내용만 보여, 그 뒤에 커밋된 토큰 이동이나 탈퇴를 놓친 채 보낼 수 있다.
  * 2. 전송(트랜잭션 없음): DB 잠금과 연결을 쥐지 않은 채 공급자를 호출한다. 요청은 한 번만 보낸다.
+ *    호출 직전에 유효 시간을 한 번 더 본다. 준비를 커밋한 뒤에 지났으면 호출하지 않고, 선점이 그대로일 때만 이번 묶음과
+ *    아직 요청하지 않은 기기를 만료로 닫는다.
  * 3. 기록(짧은 트랜잭션): 선점이 그대로인지 확인하고 그 묶음의 기기별 결과를 남긴다.
  * 마지막 묶음을 기록할 때 기기별 행의 상태를 보고 작업을 끝내거나 재시도를 예약한다.
  * 기기가 한 묶음 이하면 트랜잭션은 선점·준비와 기록·마무리 두 번뿐이다.
@@ -107,6 +111,7 @@ class InboxPushDeliveryProcessor(
                     is Step.Finished -> return current.result
                     is Step.Batch -> current
                 }
+            if (!clock.instant().isBefore(batch.delivery.validUntil)) return expireUnsent(batch, progress)
             // 결과와 상관없이 이번 처리에서는 이 기기들에 다시 요청하지 않는다.
             progress.attempted += batch.targets.map { it.tokenHash }
             val outcomes = send(batch)
@@ -148,7 +153,7 @@ class InboxPushDeliveryProcessor(
         if (interrupted > 0) {
             logger.warn { "inbox push left uncertain after interrupted attempt: deliveryId=$id, devices=$interrupted" }
         }
-        return prepareBatch(delivery, progress, now)
+        return prepareBatch(delivery, progress)
     }
 
     /**
@@ -172,23 +177,26 @@ class InboxPushDeliveryProcessor(
             logger.warn { "inbox push stopped because the claim was lost: deliveryId=${delivery.id}" }
             return Step.Finished(InboxPushProcessResult.CLAIM_LOST)
         }
-        return prepareBatch(delivery, progress, now)
+        return prepareBatch(delivery, progress)
     }
 
     /**
      * 작업 행을 잠근 트랜잭션 안에서 발송 조건을 지금 시각으로 다시 확인하고 이번에 보낼 묶음 하나를 SENDING 으로 남긴다.
      * 더 보낼 기기가 없으면 작업을 마무리한다.
+     *
+     * 시각은 선점·갱신 때 읽은 값을 넘겨받지 않고 여기서 다시 읽는다. 선점은 행 잠금을 기다릴 수 있고 발송 조건 확인은
+     * 원본을 조회하므로, 앞에서 읽은 시각으로 판정하면 그사이 유효 시간이 지난 작업을 보내게 된다.
      */
     private fun prepareBatch(
         delivery: InboxPushDelivery,
         progress: Progress,
-        now: Instant,
     ): Step {
         val id = delivery.id
-        closeReason(delivery, now)?.let { reason ->
-            close(delivery, reason, now)
+        closeReason(delivery)?.let { reason ->
+            close(delivery, reason, clock.instant())
             return Step.Finished(progress.resultWithoutRetry())
         }
+        val now = clock.instant()
 
         // 지금 이 회원에게만 등록된 토큰. 로그아웃했거나 다른 계정으로 넘어간 기기는 여기서 빠진다.
         val registered = currentTargets(delivery).associateBy { it.tokenHash }
@@ -242,12 +250,12 @@ class InboxPushDeliveryProcessor(
         return Step.Batch(delivery, targets, last = remaining.size == targets.size)
     }
 
-    /** 보내면 안 되는 이유. 보낼 수 있으면 null. */
-    private fun closeReason(
-        delivery: InboxPushDelivery,
-        now: Instant,
-    ): CloseReason? {
-        if (!now.isBefore(delivery.validUntil)) return CloseReason.EXPIRED
+    /**
+     * 보내면 안 되는 이유. 보낼 수 있으면 null.
+     * 유효 시간은 수신자와 원본을 확인하기 전과 후에 각각 그때의 시각으로 본다.
+     */
+    private fun closeReason(delivery: InboxPushDelivery): CloseReason? {
+        if (!clock.instant().isBefore(delivery.validUntil)) return CloseReason.EXPIRED
         // 탈퇴하면 회원 행은 삭제 표시만 되고 푸시 토큰은 남는다. 로그인 가능 여부와 같은 조건(삭제되지 않았고
         // 탈퇴 상태가 아님)으로 걸러 낸다. 가입 대기나 수료 같은 다른 상태는 여기서 막지 않는다.
         if (!memberPersistencePort.isLoginAvailable(delivery.recipientId.value)) return CloseReason.RECIPIENT_WITHDRAWN
@@ -255,6 +263,7 @@ class InboxPushDeliveryProcessor(
         if (guard != null && !guard.canSend(delivery.recipientId, delivery.type, delivery.target)) {
             return CloseReason.SOURCE_INVALID
         }
+        if (!clock.instant().isBefore(delivery.validUntil)) return CloseReason.EXPIRED
         return null
     }
 
@@ -288,6 +297,51 @@ class InboxPushDeliveryProcessor(
         )
         inboxPushDeliveryPersistencePort.finish(delivery.id, delivery.claimToken, reason.deliveryStatus, now)
         logger.info { "inbox push closed: deliveryId=${delivery.id}, status=${reason.deliveryStatus}, reason=$reason" }
+    }
+
+    /**
+     * 준비를 커밋한 뒤 공급자를 호출하기 전에 유효 시간이 지난 묶음을 닫는다. 이 묶음은 요청이 나가지 않은 것이 분명하므로
+     * SENDING 으로 두지 않는다. 그대로 두면 선점이 만료된 뒤 접수 불명으로 정리돼, 보내지 않은 기기가 요청이 나갔을 수 있는
+     * 기기로 남는다.
+     *
+     * 선점이 그대로일 때만 닫는다. 다른 실행자가 이어받았으면 SENDING 을 그 실행자가 정리하므로 아무것도 바꾸지 않는다.
+     * 닫는 것은 이번 묶음의 SENDING 과 아직 요청하지 않은 RETRY_WAITING 뿐이고, 앞 묶음에서 접수됐거나 접수 불명으로 남은
+     * 기기는 그대로 둔다. 끝내 닫지 못하면 이 묶음은 SENDING 으로 남아 선점이 만료된 뒤 접수 불명으로 정리된다.
+     */
+    private fun expireUnsent(
+        batch: Step.Batch,
+        progress: Progress,
+    ): InboxPushProcessResult {
+        val delivery = batch.delivery
+        var lastFailure: RuntimeException? = null
+        repeat(RECORD_ATTEMPTS) {
+            try {
+                return requireNotNull(
+                    transactionTemplate.execute {
+                        if (!inboxPushDeliveryPersistencePort.holdsClaim(delivery.id, delivery.claimToken)) {
+                            logger.warn { "inbox push expired after the claim was lost: deliveryId=${delivery.id}" }
+                            InboxPushProcessResult.CLAIM_LOST
+                        } else {
+                            val now = clock.instant()
+                            inboxPushDeliveryPersistencePort.transitionDevices(
+                                id = delivery.id,
+                                from = InboxPushDeviceStatus.SENDING,
+                                to = CloseReason.EXPIRED.deviceStatus,
+                                errorCode = CloseReason.EXPIRED.errorCode,
+                                now = now,
+                                tokenHashes = batch.targets.map { it.tokenHash },
+                            )
+                            close(delivery, CloseReason.EXPIRED, now)
+                            progress.resultWithoutRetry()
+                        }
+                    },
+                )
+            } catch (e: RuntimeException) {
+                lastFailure = e
+            }
+        }
+        logger.error(lastFailure) { "inbox push could not be expired before sending: deliveryId=${delivery.id}" }
+        return InboxPushProcessResult.RECORD_FAILED
     }
 
     private fun send(batch: Step.Batch): Map<Target, DeviceOutcome> {
@@ -369,6 +423,9 @@ class InboxPushDeliveryProcessor(
      * 정상으로 보이므로 접수 불명으로 남긴다. 어느 쪽이든 다시 보내지는 않는다.
      * - 티켓 ID 가 없으면 영수증을 조회할 수 없다.
      * - 같은 ID 가 한 응답의 여러 기기에 붙어 있으면 그 ID 의 영수증이 어느 기기의 것인지 알 수 없다.
+     * - 저장 한도를 넘는 ID 는 남길 수 없다. 그대로 기록하면 그 행에서 예외가 나 같은 묶음의 다른 기기 결과까지
+     *   롤백되므로, 기록 트랜잭션에 들어가기 전에 여기서 걸러 그 기기만 접수 불명으로 둔다. 잘라서 저장하지 않는다.
+     *   잘린 ID 로는 영수증을 찾을 수 없다. ID 원문은 로그에 남기지 않는다.
      */
     private fun acceptedOutcome(
         ticketId: String?,
@@ -377,6 +434,7 @@ class InboxPushDeliveryProcessor(
         when {
             ticketId == null -> DeviceOutcome.Uncertain(ERROR_TICKET_ID_MISSING)
             ticketId in duplicatedTicketIds -> DeviceOutcome.Uncertain(ERROR_TICKET_ID_DUPLICATED)
+            !InboxPushPolicy.isStorableTicketId(ticketId) -> DeviceOutcome.Uncertain(ERROR_TICKET_ID_TOO_LONG)
             else -> DeviceOutcome.Ticketed(ticketId)
         }
 
@@ -625,6 +683,7 @@ class InboxPushDeliveryProcessor(
         private const val ERROR_TICKET_COUNT_MISMATCH = "TICKET_COUNT_MISMATCH"
         private const val ERROR_TICKET_ID_MISSING = "TICKET_ID_MISSING"
         private const val ERROR_TICKET_ID_DUPLICATED = "TICKET_ID_DUPLICATED"
+        private const val ERROR_TICKET_ID_TOO_LONG = "TICKET_ID_TOO_LONG"
         private const val ERROR_TICKET_STATUS_UNKNOWN = "TICKET_STATUS_UNKNOWN"
         private const val ERROR_DEVICE_NOT_REGISTERED = "DEVICE_NOT_REGISTERED"
     }

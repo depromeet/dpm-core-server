@@ -1387,6 +1387,230 @@ class InboxPushDeliveryMySqlIntegrationTest {
     }
 
     /** 프로세스 중단을 흉내 낸다. 발송 경로가 잡아서 처리하지 못하도록 RuntimeException 이 아닌 Error 로 둔다. */
+    @Test
+    fun `유효 시간이 끝나기 직전에 준비를 마치면 한 번 보낸다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        clock.now = validUntil.minusSeconds(1)
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(deviceStatus("token-a")).isEqualTo("TICKETED")
+        assertThat(deliveryStatusOf(me)).isEqualTo("COMPLETED")
+    }
+
+    @Test
+    fun `준비하는 동안 원본을 확인하다 유효 시간이 끝나면 보내지 않고 만료로 끝낸다`() {
+        // 정확히 끝나는 시각과 그 1초 뒤. 선점할 때는 둘 다 유효 시간 안이다.
+        listOf(validUntil, validUntil.plusSeconds(1)).forEachIndexed { index, movedTo ->
+            fixture()
+            register(me, "token-$index")
+            executor.mode = SwitchableTaskExecutor.Mode.DROP
+            recordGathering()
+            clock.now = validUntil.minusSeconds(1)
+            gatheringGuard.beforeCheck = { clock.now = movedTo }
+
+            assertThat(recovery.processDue()).describedAs("movedTo=$movedTo").isEqualTo(1)
+
+            assertThat(provider.sendRequests).describedAs("movedTo=$movedTo").isEmpty()
+            assertThat(deliveryStatusOf(me)).isEqualTo("EXPIRED")
+            assertThat(deliveries().single()["claim_token"]).isNull()
+            assertThat(devices()).isEmpty()
+            // 요청 중으로 남은 기기가 없으므로 선점 기한 뒤의 복구가 접수 불명을 만들지 않는다.
+            clock.now = movedTo.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
+            assertThat(recovery.processDue()).isZero()
+            assertThat(devices()).isEmpty()
+            assertThat(provider.sendRequests).isEmpty()
+        }
+    }
+
+    @Test
+    fun `둘째 묶음을 준비하는 동안 유효 시간이 끝나면 첫 묶음의 접수는 남기고 둘째 묶음은 보내지 않는다`() {
+        registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        clock.now = validUntil.minusSeconds(1)
+        val checks = java.util.concurrent.atomic.AtomicInteger()
+        gatheringGuard.beforeCheck = { if (checks.incrementAndGet() == 2) clock.now = validUntil }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(devices()).hasSize(InboxPushPolicy.SEND_BATCH_SIZE).allSatisfy { assertThat(it["status"]).isEqualTo("TICKETED") }
+        assertThat(deliveryStatusOf(me)).isEqualTo("EXPIRED")
+        assertThat(deliveries().single()["claim_token"]).isNull()
+    }
+
+    @Test
+    fun `준비를 커밋한 뒤 보내기 직전에 유효 시간이 끝나면 요청 중으로 남긴 기기를 만료로 닫고 보내지 않는다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        clock.now = validUntil.minusSeconds(1)
+        gatheringGuard.beforeCheck = { expireAfterCommit() }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLOSED)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(device("token-a")["status"]).isEqualTo("EXPIRED")
+        assertThat(device("token-a")["error_code"]).isEqualTo("VALID_UNTIL_PASSED")
+        assertThat(deliveryStatusOf(me)).isEqualTo("EXPIRED")
+        assertThat(deliveries().single()["claim_token"]).isNull()
+        // 요청 중으로 남지 않았으므로 선점 기한 뒤의 복구가 접수 불명으로 바꾸지 않는다.
+        clock.now = validUntil.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
+        assertThat(recovery.processDue()).isZero()
+        assertThat(deviceStatus("token-a")).isEqualTo("EXPIRED")
+        assertThat(provider.sendRequests).isEmpty()
+    }
+
+    @Test
+    fun `둘째 묶음을 커밋한 뒤 보내기 직전에 유효 시간이 끝나면 그 묶음만 만료로 닫고 첫 묶음의 접수는 남긴다`() {
+        registerOverOneBatch()
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        clock.now = validUntil.minusSeconds(1)
+        val checks = java.util.concurrent.atomic.AtomicInteger()
+        gatheringGuard.beforeCheck = { if (checks.incrementAndGet() == 2) expireAfterCommit() }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(devices().groupingBy { it["status"].toString() }.eachCount())
+            .isEqualTo(mapOf("TICKETED" to InboxPushPolicy.SEND_BATCH_SIZE, "EXPIRED" to 1))
+        assertThat(deliveryStatusOf(me)).isEqualTo("EXPIRED")
+        clock.now = validUntil.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
+        assertThat(recovery.processDue()).isZero()
+        assertThat(devices().count { it["status"] == "UNCERTAIN" }).isZero()
+        assertThat(provider.sendRequests).hasSize(1)
+    }
+
+    @Test
+    fun `보내기 직전에 유효 시간이 끝났어도 다른 실행자가 이어받은 작업은 건드리지 않는다`() {
+        register(me, "token-a")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        clock.now = validUntil.minusSeconds(1)
+        gatheringGuard.beforeCheck = {
+            expireAfterCommit {
+                // 커밋 뒤 콜백에서는 앞 트랜잭션의 연결이 아직 묶여 있어 새 트랜잭션으로 연다.
+                TransactionTemplate(transactionManager)
+                    .apply { propagationBehavior = org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW }
+                    .executeWithoutResult { jdbc.update("update inbox_push_deliveries set claim_token = 'another-worker'") }
+            }
+        }
+
+        val result = processor.process(deliveryId())
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLAIM_LOST)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(deviceStatus("token-a")).isEqualTo("SENDING")
+        assertThat(deliveries().single()["claim_token"]).isEqualTo("another-worker")
+        assertThat(deliveries().single()["status"]).isNotEqualTo("EXPIRED")
+    }
+
+    @Test
+    fun `티켓 ID 가 저장 한도인 100자면 접수로 남기고 영수증도 그 ID 로 조회한다`() {
+        val atLimit = "B".repeat(100)
+        register(me, "normal")
+        register(me, "at-limit")
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        provider.tickets["at-limit"] = InboxPushTicket.Accepted(atLimit)
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        assertThat(deviceStatus("normal")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("at-limit")).isEqualTo("TICKETED")
+        assertThat(device("at-limit")["ticket_id"]).isEqualTo(atLimit)
+        // 코드가 쓰는 한도는 배포 SQL 이 만든 컬럼의 문자 길이와 같다.
+        assertThat(
+            jdbc.queryForObject(
+                "select character_maximum_length from information_schema.columns where table_schema = database() " +
+                    "and table_name = 'inbox_push_delivery_devices' and column_name = 'ticket_id'",
+                Long::class.java,
+            ),
+        ).isEqualTo(InboxPushPolicy.MAX_TICKET_ID_LENGTH.toLong())
+        clock.now = now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY)
+        assertThat(receiptChecker.checkDue()).isEqualTo(2)
+        assertThat(provider.receiptRequests.flatten()).containsExactlyInAnyOrder("ticket-normal", atLimit)
+    }
+
+    @Test
+    fun `저장할 수 없는 티켓 ID 가 섞여 있으면 그 기기만 접수 불명으로 두고 나머지 기기의 접수는 남긴다`() {
+        val atLimit = "B".repeat(100)
+        // 101자, 그리고 UTF-16 으로는 한도를 넘지만 글자 수로는 100자인 ID 와 101자인 ID.
+        val overLimit = "C".repeat(101)
+        val astralAtLimit = "\uD83D\uDE00".repeat(100)
+        val astralOverLimit = "\uD83D\uDE00".repeat(101)
+        listOf("normal", "at-limit", "over-limit", "astral-at-limit", "astral-over-limit", "gone", "throttled").forEach { register(me, it) }
+        executor.mode = SwitchableTaskExecutor.Mode.DROP
+        recordGathering()
+        provider.tickets["at-limit"] = InboxPushTicket.Accepted(atLimit)
+        provider.tickets["over-limit"] = InboxPushTicket.Accepted(overLimit)
+        provider.tickets["astral-at-limit"] = InboxPushTicket.Accepted(astralAtLimit)
+        provider.tickets["astral-over-limit"] = InboxPushTicket.Accepted(astralOverLimit)
+        provider.tickets["gone"] = InboxPushTicket.DeviceNotRegistered
+        provider.tickets["throttled"] = InboxPushTicket.Throttled("MessageRateExceeded")
+
+        assertThat(recovery.processDue()).isEqualTo(1)
+
+        // 결과를 저장한 직후
+        assertThat(deviceStatus("normal")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("at-limit")).isEqualTo("TICKETED")
+        assertThat(device("at-limit")["ticket_id"]).isEqualTo(atLimit)
+        assertThat(deviceStatus("astral-at-limit")).isEqualTo("TICKETED")
+        assertThat(device("astral-at-limit")["ticket_id"]).isEqualTo(astralAtLimit)
+        listOf("over-limit", "astral-over-limit").forEach { token ->
+            assertThat(deviceStatus(token)).describedAs(token).isEqualTo("UNCERTAIN")
+            assertThat(device(token)["error_code"]).isEqualTo("TICKET_ID_TOO_LONG")
+            assertThat(device(token)["ticket_id"]).isNull()
+        }
+        // 무효 기기의 토큰 정리와 일시 실패의 재시도 대기는 그대로다.
+        assertThat(deviceStatus("gone")).isEqualTo("TOKEN_INVALID")
+        assertThat(tokens.findByMemberId(me).map { it.token }).doesNotContain("gone")
+        assertThat(deviceStatus("throttled")).isEqualTo("RETRY_WAITING")
+        assertThat(provider.sendRequests).hasSize(1)
+
+        // 선점 기한이 지난 뒤의 복구. 일시 실패 기기에만 다시 보내고 나머지 상태는 바뀌지 않는다.
+        provider.tickets.remove("throttled")
+        clock.now = now.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
+        assertThat(recovery.processDue()).isEqualTo(1)
+        assertThat(provider.sendRequests).hasSize(2)
+        assertThat(provider.sendRequests[1].map { it.token }).containsExactly("throttled")
+        assertThat(deviceStatus("normal")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("at-limit")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("astral-at-limit")).isEqualTo("TICKETED")
+        assertThat(deviceStatus("over-limit")).isEqualTo("UNCERTAIN")
+        assertThat(deviceStatus("astral-over-limit")).isEqualTo("UNCERTAIN")
+        assertThat(deliveryStatusOf(me)).isEqualTo("COMPLETED")
+
+        // 영수증은 저장된 티켓만 조회한다. 한도를 넘은 ID 는 잘라서 조회하지 않는다.
+        clock.now = clock.now.plus(InboxPushPolicy.RECEIPT_FIRST_CHECK_DELAY)
+        receiptChecker.checkDue()
+        assertThat(provider.receiptRequests.flatten())
+            .containsExactlyInAnyOrder("ticket-normal", atLimit, astralAtLimit, "ticket-throttled")
+    }
+
+    /**
+     * 지금 열려 있는 준비 트랜잭션이 커밋된 직후에 유효 시간이 끝난 시각으로 옮긴다. 발송 직전 재검사 안에서 불러
+     * 준비는 유효 시간 안에 끝났지만 보내기 전에 시간이 지난 상황을 만든다.
+     */
+    private fun expireAfterCommit(alsoAfterCommit: () -> Unit = {}) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            object : org.springframework.transaction.support.TransactionSynchronization {
+                override fun afterCommit() {
+                    clock.now = validUntil
+                    alsoAfterCommit()
+                }
+            },
+        )
+    }
+
     private class ProcessKilled : Error("process killed")
 
     private fun pushDraft(

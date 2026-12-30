@@ -136,7 +136,11 @@ class CoffeeChatRequestMySqlIntegrationTestApplication {
 class RecordedImmediateDispatch : InboxPushImmediateDispatch {
     val requested = CopyOnWriteArrayList<InboxPushDeliveryId>()
 
+    /** 발송 작업을 남긴 직후, 그 처리의 트랜잭션이 끝나기 전에 부른다. 처리 도중에 시간이 흐른 상황을 만들 때 쓴다. */
+    @Volatile var onRequested: () -> Unit = {}
+
     override fun afterCommit(ids: List<InboxPushDeliveryId>) {
         requested += ids
+        onRequested()
     }
 }

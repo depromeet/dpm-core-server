@@ -1,5 +1,6 @@
 package core.entity.notification
 
+import core.domain.notification.push.vo.InboxPushPolicy
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
@@ -49,7 +50,7 @@ class InboxPushDeliveryDeviceEntity(
     val status: String,
     @Column(name = "attempt_count", nullable = false)
     val attemptCount: Int,
-    @Column(name = "ticket_id", nullable = true, length = 100)
+    @Column(name = "ticket_id", nullable = true, length = InboxPushPolicy.MAX_TICKET_ID_LENGTH)
     val ticketId: String? = null,
     @Column(name = "error_code", nullable = true, length = 50)
     val errorCode: String? = null,
