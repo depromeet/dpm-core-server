@@ -21,7 +21,11 @@ import java.time.Instant
  *   의미가 없어진 알림은 조건에서 빠져 보내지 않는다: 이미 응답·철회·만료된 신청의 안내와 리마인드, 이미 지난 약속의 리마인드.
  * - 후보는 신청 ID 순으로 [BATCH_SIZE] 건씩 읽는다. 처리에 실패한 신청은 이번 실행에서 다시 읽지 않고 다음 신청으로 넘어가며,
  *   다음 주기에 다시 대상이 된다.
- * - 한 작업이 [TIME_BUDGET] 을 넘기면 남은 신청은 다음 주기로 넘긴다. 스케줄러 스레드를 다른 예약 작업과 나눠 쓰기 때문이다.
+ * - 한 작업이 시작한 지 [TIME_BUDGET] 이 되면 새 처리를 시작하지 않는다. 후보를 더 읽지 않고, 이미 읽어 둔 후보도 한 건씩
+ *   시작하기 직전에 다시 확인한다. 스케줄러 스레드를 다른 예약 작업과 나눠 쓰기 때문이다. 시작하지 않은 신청은 상태도 처리 기록도
+ *   그대로라 다음 주기에 다시 후보로 읽히고, 반환값에는 실제로 처리한 건수만 들어간다.
+ *   [TIME_BUDGET] 은 새 처리를 시작하지 않는 기준일 뿐이다. 이미 시작한 한 건의 트랜잭션은 끊지 않으므로 그 한 건이 끝나는
+ *   시각까지 제한하지는 않는다(잠금 대기처럼 한 건이 오래 걸리면 작업은 그만큼 더 걸린다).
  * - 같은 작업이 겹쳐 실행돼도 처리기가 회원 행 잠금과 조건부 갱신·처리 기록으로 한 번만 처리한다. 분산 잠금은 쓰지 않는다.
  *
  * 만남이 끝난 뒤의 완료 전환과 후기 요청은 아직 없다.
@@ -70,7 +74,7 @@ class CoffeeChatRequestScheduleService(
      * 약속이 다가온 확정 신청의 두 당사자에게 전날·당일 리마인드를 남긴다.
      * 약속이 28시간 안에 있는 확정 신청을 읽고, 그 가운데 지금 보낼 리마인드가 있고 아직 기록이 없는 것만 처리기로 넘긴다.
      *
-     * @return 남긴 리마인드 수(신청·종류 기준. 한 건이 두 당사자에게 간다)
+     * @return 실제로 남긴 리마인드 수(신청·종류 기준. 한 건이 두 당사자에게 간다). 시간 상한으로 시작하지 않은 것은 세지 않는다.
      */
     fun remindMeeting(): Int {
         val startedAt = clock.instant()
@@ -102,6 +106,8 @@ class CoffeeChatRequestScheduleService(
                             now = now,
                         )
                     if (!due) continue
+                    // 한 신청에 보낼 종류가 여럿이어도 종류마다 시작하기 직전에 확인한다.
+                    if (!withinBudget(startedAt)) return stopped("meeting-reminder", processed)
                     processed += guarded("meeting-reminder", candidate.party) { processor.remindMeeting(it, kind) }
                 }
             }
@@ -123,7 +129,8 @@ class CoffeeChatRequestScheduleService(
             val now = clock.instant()
             val candidates = find(now, afterId)
             if (candidates.isEmpty()) break
-            candidates.forEach { candidate ->
+            for (candidate in candidates) {
+                if (!withinBudget(startedAt)) return stopped(job, processed)
                 processed += guarded(job, candidate, process)
             }
             afterId = candidates.last().requestId
@@ -145,13 +152,26 @@ class CoffeeChatRequestScheduleService(
             0
         }
 
+    /** 새 처리를 시작해도 되는지. 후보를 읽기 전과 한 건을 시작하기 직전에 본다. 처리 중인 한 건은 이 값과 무관하게 끝까지 간다. */
     private fun withinBudget(startedAt: Instant): Boolean = Duration.between(startedAt, clock.instant()) < TIME_BUDGET
+
+    /** 읽어 둔 후보를 남긴 채 멈출 때 남긴다. 남은 후보는 건드리지 않았으므로 다음 주기에 다시 읽힌다. */
+    private fun stopped(
+        job: String,
+        processed: Int,
+    ): Int {
+        logger.warn { "coffee chat request schedule stopped by time budget: job=$job, processed=$processed" }
+        return processed
+    }
 
     companion object {
         /** 후보를 한 번에 읽는 건수. */
         const val BATCH_SIZE = 100
 
-        /** 작업 하나가 한 번 실행에 쓰는 시간 상한. */
+        /**
+         * 작업 하나가 한 번 실행에서 새 처리를 시작할 수 있는 시간. 시작한 지 이만큼 지나면 다음 후보 조회도 다음 한 건도 시작하지 않는다.
+         * 처리 중인 한 건이 끝나는 시각을 보장하는 값은 아니다.
+         */
         val TIME_BUDGET: Duration = Duration.ofSeconds(30)
     }
 }
