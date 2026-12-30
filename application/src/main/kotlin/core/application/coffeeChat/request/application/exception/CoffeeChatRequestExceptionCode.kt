@@ -109,6 +109,16 @@ enum class CoffeeChatRequestExceptionCode(
         "신청 후 48시간이 지나야 콕 찌를 수 있습니다",
     ),
     ALREADY_NUDGED(HttpStatus.CONFLICT, "COFFEE_CHAT_REQUEST-409-14", "이미 콕 찌른 신청입니다"),
+    REQUESTER_BUSINESS_CARD_NOT_REGISTERED(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-15",
+        "명함을 등록해야 커피챗을 신청할 수 있습니다",
+    ),
+    PROPOSED_TIME_SCHEDULE_CONFLICT(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_REQUEST-409-16",
+        "제안 일시에 신청자 또는 상대의 확정된 커피챗이 이미 있어 신청할 수 없습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status

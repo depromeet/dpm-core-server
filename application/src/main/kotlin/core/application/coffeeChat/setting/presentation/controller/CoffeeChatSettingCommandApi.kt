@@ -24,7 +24,10 @@ interface CoffeeChatSettingCommandApi {
                 "인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401 이다. " +
                 "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리한다. " +
                 "설정은 기수마다 따로이며 새 기수에서는 닫힘·빈 목록에서 시작한다. " +
+                "활성 기수가 없으면 이전 기수의 설정으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다. " +
                 "가능한 시간이 한 줄도 없으면 열 수 없고 409(COFFEE_CHAT_SETTING-409-01) 를 반환한다. " +
+                "본인 명함을 등록해야 열 수 있다. 명함 없이 isOpen true 를 보내면 409(COFFEE_CHAT_SETTING-409-02) 를 반환하고 " +
+                "아무것도 바꾸지 않는다. 닫기(isOpen false)는 명함이 없어도 된다. " +
                 "닫으면 새 탐색·신청 대상에서 빠지며, 이미 진행 중인 신청과 확정된 일정은 그대로 유지된다.",
     )
     @ApiResponses(
@@ -49,12 +52,14 @@ interface CoffeeChatSettingCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "MEMBER-404-04 현재 기수 활동 회원이 아님",
+                description = "MEMBER-404-04 현재 기수 활동 회원이 아님. COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "가능한 시간이 없어 열 수 없음",
+                description =
+                    "COFFEE_CHAT_SETTING-409-01 가능한 시간이 없어 열 수 없음 / " +
+                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않아 열 수 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -73,6 +78,7 @@ interface CoffeeChatSettingCommandApi {
                 "인증 가능한 회원으로 해석할 수 없는 토큰(탈퇴·삭제된 계정 등)은 인증 단계에서 401 이다. " +
                 "계정 병합으로 다른 회원에 연결된 토큰은 그 회원으로 처리한다. " +
                 "설정은 기수마다 따로이며 새 기수에서는 닫힘·빈 목록에서 시작한다. " +
+                "활성 기수가 없으면 이전 기수의 설정으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다. " +
                 "시각은 KST 기준 HH:mm 이며 30분 단위만 받는다. 구간은 시작 시각을 포함하고 끝 시각을 포함하지 않으므로 " +
                 "14:00 에 끝나는 줄과 14:00 에 시작하는 줄은 겹치지 않는다. " +
                 "끝 시각에 한해 24:00 을 쓸 수 있다(23:30 ~ 24:00 가능). " +
@@ -82,7 +88,10 @@ interface CoffeeChatSettingCommandApi {
                 "빈 목록을 보내면 가능한 시간을 전부 지우고 커피챗도 함께 닫는다. " +
                 "isOpen 을 생략하거나 null 로 보냈는데 열려 있던 커피챗이 이렇게 닫히면 응답의 autoClosed 가 true 다. " +
                 "isOpen 을 false 로 함께 보내 닫았다면 autoClosed 는 false 다. " +
-                "빈 목록과 isOpen true 를 함께 보내면 409(COFFEE_CHAT_SETTING-409-01) 를 반환하고 아무것도 저장하지 않는다.",
+                "빈 목록과 isOpen true 를 함께 보내면 409(COFFEE_CHAT_SETTING-409-01) 를 반환하고 아무것도 저장하지 않는다. " +
+                "가능한 시간 저장은 명함을 등록하지 않아도 할 수 있다. 다만 isOpen true 를 함께 보내려면 본인 명함이 있어야 하고, " +
+                "없으면 409(COFFEE_CHAT_SETTING-409-02) 를 반환하며 가능한 시간도 저장하지 않는다. " +
+                "isOpen 을 생략하거나 false 로 보내는 요청과 빈 목록(자동 닫힘 포함)은 명함이 없어도 된다.",
     )
     @ApiResponses(
         value = [
@@ -108,12 +117,14 @@ interface CoffeeChatSettingCommandApi {
             ),
             ApiResponse(
                 responseCode = "404",
-                description = "MEMBER-404-04 현재 기수 활동 회원이 아님",
+                description = "MEMBER-404-04 현재 기수 활동 회원이 아님. COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "409",
-                description = "가능한 시간 없이 열기를 요청함",
+                description =
+                    "COFFEE_CHAT_SETTING-409-01 가능한 시간 없이 열기를 요청함 / " +
+                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않고 열기를 요청함(가능한 시간도 저장하지 않음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
