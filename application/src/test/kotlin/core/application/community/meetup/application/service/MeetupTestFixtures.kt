@@ -14,8 +14,9 @@ import core.domain.image.enums.ImageContentType
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.vo.MemberId
-import org.springframework.context.ApplicationEvent
-import org.springframework.context.ApplicationEventPublisher
+import core.domain.notification.inbox.aggregate.InboxNotificationDraft
+import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
+import core.domain.notification.push.vo.InboxPushOptions
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -56,6 +57,11 @@ class FakeMeetupPersistencePort : MeetupPersistencePort {
     }
 
     override fun findById(meetupId: MeetupId): Meetup? = store[meetupId.value]?.takeIf { it.deletedAt == null }
+
+    override fun findAllById(meetupIds: Collection<MeetupId>): List<Meetup> {
+        val set = meetupIds.toSet()
+        return store.values.filter { it.id in set && it.deletedAt == null }
+    }
 
     override fun findActive(
         category: MeetupCategory?,
@@ -188,25 +194,39 @@ class FakeMeetupParticipantPersistencePort : MeetupParticipantPersistencePort {
 }
 
 /**
- * 테스트용 이벤트 수집기. 발행된 이벤트 순서대로 저장하고 타입별 조회를 돕는다.
+ * 테스트용 알림함·푸시 발송 수집기. 공통 모듈 호출을 기록만 하고 실제 발송은 하지 않는다.
  */
-class RecordingEventPublisher : ApplicationEventPublisher {
-    val events: MutableList<Any> = mutableListOf()
+class FakeInboxNotificationPushCommandUseCase : InboxNotificationPushCommandUseCase {
+    data class Recorded(
+        val recipientIds: List<MemberId>,
+        val notification: InboxNotificationDraft,
+        val push: InboxPushOptions,
+    )
 
-    override fun publishEvent(event: Any) {
-        events.add(event)
+    val records: MutableList<Recorded> = mutableListOf()
+
+    override fun recordWithPush(
+        recipientId: MemberId,
+        notification: InboxNotificationDraft,
+        push: InboxPushOptions,
+    ) {
+        records += Recorded(listOf(recipientId), notification, push)
     }
 
-    override fun publishEvent(event: ApplicationEvent) {
-        events.add(event)
+    override fun recordAllWithPush(
+        recipientIds: Collection<MemberId>,
+        notification: InboxNotificationDraft,
+        push: InboxPushOptions,
+    ) {
+        records += Recorded(recipientIds.toList(), notification, push)
     }
 
-    inline fun <reified T : Any> firstEventOrNull(): T? = events.filterIsInstance<T>().firstOrNull()
+    fun single(typeCode: String): Recorded = records.single { it.notification.type == typeCode }
 
-    inline fun <reified T : Any> allEventsOf(): List<T> = events.filterIsInstance<T>()
+    fun allOf(typeCode: String): List<Recorded> = records.filter { it.notification.type == typeCode }
 
     fun clear() {
-        events.clear()
+        records.clear()
     }
 }
 

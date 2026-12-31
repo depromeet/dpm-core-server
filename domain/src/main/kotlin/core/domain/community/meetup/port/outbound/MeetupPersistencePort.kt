@@ -15,6 +15,9 @@ interface MeetupPersistencePort {
 
     fun findById(meetupId: MeetupId): Meetup?
 
+    /** 삭제되지 않은 모임을 id 집합으로 일괄 조회. 알림함 상태 해소용 1회 쿼리. */
+    fun findAllById(meetupIds: Collection<MeetupId>): List<Meetup>
+
     /**
      * 메인 목록. 카테고리 필터 optional.
      * 반환 조건: deletedAt IS NULL AND status IN ([activeStatuses]). 정렬: meetAt ASC.

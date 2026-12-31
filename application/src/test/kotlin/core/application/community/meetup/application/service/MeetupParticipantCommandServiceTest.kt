@@ -8,7 +8,7 @@ import core.domain.cohort.vo.AuthorityId
 import core.domain.cohort.vo.CohortId
 import core.domain.community.meetup.aggregate.Meetup
 import core.domain.community.meetup.enums.MeetupCategory
-import core.domain.community.meetup.event.MeetupNotificationEvent
+import core.domain.community.meetup.notification.GatheringNotificationType
 import core.domain.community.meetup.vo.MeetupId
 import core.domain.community.meetup.vo.MeetupPlace
 import core.domain.member.aggregate.Member
@@ -36,8 +36,8 @@ class MeetupParticipantCommandServiceTest {
         val meetups = FakeMeetupPersistencePort()
         val participants = FakeMeetupParticipantPersistencePort()
         val clock = MutableClock(now)
-        val publisher = RecordingEventPublisher()
-        val dispatcher = MeetupNotificationDispatcher(publisher)
+        val pushCommand = FakeInboxNotificationPushCommandUseCase()
+        val dispatcher = MeetupNotificationDispatcher(pushCommand, clock)
         val memberQuery = FakeMemberQueryUseCase()
         memberQuery.seed(memberA, name = "디퍼A")
         memberQuery.seed(memberB, name = "디퍼B")
@@ -64,7 +64,7 @@ class MeetupParticipantCommandServiceTest {
         participants.save(
             core.domain.community.meetup.aggregate.MeetupParticipant.create(mid, hostId, LocalDateTime.now()),
         )
-        return Fixture(meetups, participants, service, mid, publisher)
+        return Fixture(meetups, participants, service, mid, pushCommand)
     }
 
     @Test
@@ -153,42 +153,42 @@ class MeetupParticipantCommandServiceTest {
     }
 
     @Test
-    fun `첫 참여자가 들어오면 FirstJoin 이벤트가 발행된다 (오픈채팅 미등록 분기)`() {
+    fun `첫 참여자가 들어오면 FIRST_JOIN 알림이 발행된다 (오픈채팅 미등록 분기)`() {
         val f = fixture()
 
         f.service.join(f.meetupId, memberA)
 
-        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.FirstJoin>()
-        assertThat(event).isNotNull
-        assertThat(event?.hasOpenChat).isFalse
-        assertThat(event?.hostMemberId).isEqualTo(hostId.value)
+        val recorded =
+            f.pushCommand.allOf(GatheringNotificationType.GATHERING_FIRST_JOIN_NO_CHAT.code).singleOrNull()
+        assertThat(recorded).isNotNull
+        assertThat(recorded?.recipientIds).containsExactly(hostId)
     }
 
     @Test
-    fun `두 번째 참여자가 들어오면 FirstJoin 이벤트는 중복 발행되지 않는다`() {
+    fun `두 번째 참여자가 들어오면 FIRST_JOIN 알림이 중복 발행되지 않는다`() {
         val f = fixture()
         f.service.join(f.meetupId, memberA)
-        f.publisher.clear()
+        f.pushCommand.clear()
 
         f.service.join(f.meetupId, memberB)
 
-        assertThat(f.publisher.allEventsOf<MeetupNotificationEvent.FirstJoin>()).isEmpty()
+        assertThat(f.pushCommand.allOf(GatheringNotificationType.GATHERING_FIRST_JOIN_NO_CHAT.code)).isEmpty()
+        assertThat(f.pushCommand.allOf(GatheringNotificationType.GATHERING_FIRST_JOIN_WITH_CHAT.code)).isEmpty()
     }
 
     @Test
-    fun `참여자가 취소하면 ParticipantCanceled 이벤트가 발행된다`() {
+    fun `참여자가 취소하면 PARTICIPANT_CANCELED 알림이 발행된다`() {
         val f = fixture()
         f.service.join(f.meetupId, memberA)
-        f.publisher.clear()
+        f.pushCommand.clear()
 
         f.service.leave(f.meetupId, memberA)
 
-        val event = f.publisher.firstEventOrNull<MeetupNotificationEvent.ParticipantCanceled>()
-        assertThat(event).isNotNull
-        assertThat(event?.hostMemberId).isEqualTo(hostId.value)
-        assertThat(event?.name).isEqualTo("디퍼A")
-        assertThat(event?.currentCount).isEqualTo(1)
-        assertThat(event?.capacity).isEqualTo(3)
+        val recorded =
+            f.pushCommand.allOf(GatheringNotificationType.GATHERING_PARTICIPANT_CANCELED.code).singleOrNull()
+        assertThat(recorded).isNotNull
+        assertThat(recorded?.recipientIds).containsExactly(hostId)
+        assertThat(recorded?.notification?.body).contains("디퍼A").contains("1/3")
     }
 
     private data class Fixture(
@@ -196,7 +196,7 @@ class MeetupParticipantCommandServiceTest {
         val participants: FakeMeetupParticipantPersistencePort,
         val service: MeetupParticipantCommandService,
         val meetupId: MeetupId,
-        val publisher: RecordingEventPublisher,
+        val pushCommand: FakeInboxNotificationPushCommandUseCase,
     )
 }
 

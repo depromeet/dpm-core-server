@@ -21,6 +21,12 @@ class MeetupRepository(
     override fun findById(meetupId: MeetupId): Meetup? =
         jpa.findByIdAndDeletedAtIsNull(meetupId.value)?.let { MeetupEntityMapper.toDomain(it) }
 
+    override fun findAllById(meetupIds: Collection<MeetupId>): List<Meetup> {
+        if (meetupIds.isEmpty()) return emptyList()
+        return jpa.findAllByIdInAndDeletedAtIsNull(meetupIds.map { it.value })
+            .map { MeetupEntityMapper.toDomain(it) }
+    }
+
     override fun findActive(
         category: MeetupCategory?,
         activeStatuses: Set<MeetupStatus>,

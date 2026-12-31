@@ -120,36 +120,6 @@ enum class NotificationMessageType(
         bodyTemplate = "나도 팀원에게 롤링페이퍼를 써볼까요?",
         description = "같은 팀원에게 롤링페이퍼를 쓴 팀원이 절반(올림) 이상이 되면 아직 안 쓴 팀원에게 발송(팀당 1회)",
     ),
-    MEETUP_FIRST_JOIN_NO_CHAT(
-        title = "모임에 첫 참여자가 생겼어요!",
-        bodyTemplate = "'{title}'에 첫 번째 참여자가 함께해요. 오픈채팅 링크를 등록해 연락처를 공유해보세요.",
-        description = "오픈채팅 미등록 상태에서 첫 참여자가 들어왔을 때 개설자에게 발송",
-    ),
-    MEETUP_FIRST_JOIN_WITH_CHAT(
-        title = "모임에 첫 참여자가 생겼어요!",
-        bodyTemplate = "'{title}'에 첫 번째 참여자가 함께해요.",
-        description = "오픈채팅이 이미 등록된 상태에서 첫 참여자가 들어왔을 때 개설자에게 발송",
-    ),
-    MEETUP_OPEN_CHAT_REGISTERED(
-        title = "오픈채팅 링크가 등록됐어요",
-        bodyTemplate = "'{title}' 모임의 오픈채팅에 참여해 보세요!",
-        description = "개설자가 오픈채팅 링크를 최초로 등록했을 때 현재 참여자(개설자 제외)에게 발송",
-    ),
-    MEETUP_SCHEDULE_CHANGED(
-        title = "모임 일정·장소가 변경됐어요",
-        bodyTemplate = "{meetAt}, {placeName}로 변경됐어요.",
-        description = "모임 일정 또는 장소가 변경됐을 때 현재 참여자(개설자 제외)에게 발송",
-    ),
-    MEETUP_CANCELED(
-        title = "모임이 취소됐어요",
-        bodyTemplate = "'{title}' 모임이 취소됐어요.",
-        description = "개설자가 모임을 전체 취소했을 때 취소 직전 참여자(개설자 제외)에게 발송",
-    ),
-    MEETUP_PARTICIPANT_CANCELED(
-        title = "참여자가 모임을 취소했어요",
-        bodyTemplate = "{name}님이 참여를 취소했어요. 지금 {currentCount}/{capacity}명이에요.",
-        description = "참여자가 자기 참여를 취소했을 때 개설자에게 발송",
-    ),
     ;
 
     fun format(variables: Map<String, Any>): String {
