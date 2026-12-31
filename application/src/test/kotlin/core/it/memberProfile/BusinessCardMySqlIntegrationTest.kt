@@ -406,7 +406,7 @@ class BusinessCardMySqlIntegrationTest {
         viewerId: Long = memberId,
     ) = queries.getBusinessCard(MemberId(viewerId), MemberId(memberId))
 
-    private fun isPublicRow(memberId: Long): Boolean = jdbc.queryForObject("select is_public from business_cards where member_id = ?", Boolean::class.java, memberId)!!
+    private fun isPublicRow(memberId: Long): Boolean = requireNotNull(jdbc.queryForObject("select is_public from business_cards where member_id = ?", Boolean::class.java, memberId))
 
     private fun interestsOf(index: Int): List<String> = (1..5).map { "요청$index-관심사$it" }
 
@@ -463,7 +463,7 @@ class BusinessCardMySqlIntegrationTest {
             .isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode().getCode()).isEqualTo(code) }
     }
 
-    private fun count(table: String): Int = jdbc.queryForObject("select count(*) from $table", Int::class.java)!!
+    private fun count(table: String): Int = requireNotNull(jdbc.queryForObject("select count(*) from $table", Int::class.java))
 
     private fun interestRows(memberId: Long): List<Pair<Int, String>> =
         jdbc.query(
@@ -475,11 +475,13 @@ class BusinessCardMySqlIntegrationTest {
         )
 
     private fun timestamps(memberId: Long): Pair<String, String> =
-        jdbc.queryForObject(
-            "select created_at, updated_at from business_cards where member_id = ?",
-            { rs, _ -> rs.getString(1) to rs.getString(2) },
-            memberId,
-        )!!
+        requireNotNull(
+            jdbc.queryForObject(
+                "select created_at, updated_at from business_cards where member_id = ?",
+                { rs, _ -> rs.getString(1) to rs.getString(2) },
+                memberId,
+            ),
+        )
 
     private fun insertCardRow(memberId: Long) {
         jdbc.update(
