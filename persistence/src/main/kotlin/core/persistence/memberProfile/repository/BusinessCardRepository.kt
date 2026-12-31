@@ -50,6 +50,16 @@ class BusinessCardRepository(
         return domain
     }
 
+    @Transactional
+    override fun changeVisibility(
+        memberId: MemberId,
+        isPublic: Boolean,
+    ): BusinessCard? {
+        val entity = cardJpaRepository.findLockedByMemberId(memberId.value) ?: return null
+        if (entity.isPublic != isPublic) entity.changeVisibility(isPublic, Instant.now())
+        return entity.toDomain(interestNames(entity.id))
+    }
+
     private fun interestNames(cardId: Long): List<String> =
         interestJpaRepository.findAllByBusinessCardIdOrderByDisplayOrderAsc(cardId).map { it.name }
 }

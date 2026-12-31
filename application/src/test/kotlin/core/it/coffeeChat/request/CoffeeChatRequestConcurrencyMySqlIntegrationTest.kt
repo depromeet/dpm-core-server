@@ -7,6 +7,7 @@ import core.application.coffeeChat.setting.application.service.CoffeeChatSetting
 import core.application.coffeeChat.setting.presentation.request.CoffeeChatAvailableTimeRequest
 import core.application.common.exception.BusinessException
 import core.application.member.application.service.MemberPurgeService
+import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.application.support.CoffeeChatRequestTestFixture.Companion.REQUEST_KEY
 import core.application.support.CoffeeChatRequestTestFixture.Companion.body
 import core.application.support.MutableClock
@@ -61,6 +62,8 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
     @Autowired lateinit var settingCommands: CoffeeChatSettingCommandService
 
     @Autowired lateinit var settingQueries: CoffeeChatSettingQueryService
+
+    @Autowired lateinit var businessCardCommands: BusinessCardCommandService
 
     @Autowired lateinit var purgeService: MemberPurgeService
 
@@ -342,6 +345,79 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
 
         println("[coffee-chat-request] 닫기 대 신청 ${RACE_ROUNDS}회: 신청 먼저 $requestedFirst, 닫기 먼저 $closedFirst")
         assertThat(requestedFirst + closedFirst).isEqualTo(RACE_ROUNDS)
+    }
+
+    @Test
+    fun `상대가 먼저 명함을 비공개로 바꾸면 신청은 기다렸다가 404-01 로 거절되고 아무것도 남기지 않는다`() {
+        val hide = holdOpen { businessCardCommands.changeMyVisibility(target, false) }
+        val request = pool.submit(Callable { runCatching { service.create(requester, body()) } })
+        assertWaitingForLock(request, "신청")
+        // 비공개 전환이 아직 커밋되지 않았으므로 밖에서는 열려 있는 것으로 보인다.
+        assertThat(settingQueries.isOpen(target)).isTrue()
+
+        hide.commit()
+
+        assertCode(request.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), TARGET_NOT_ELIGIBLE, "신청")
+        assertThat(settingQueries.isOpen(target)).isFalse()
+        assertThat(fixture.requestCount()).isZero()
+        assertThat(fixture.roundCount()).isZero()
+        assertThat(fixture.notificationCount()).isZero()
+
+        // 다시 공개해도 커피챗은 닫힌 채라 신청할 수 없고, 직접 열어야 신청할 수 있다.
+        businessCardCommands.changeMyVisibility(target, true)
+        assertCode(runCatching { service.create(requester, body()) }.exceptionOrNull(), TARGET_CLOSED, "다시 공개한 뒤 신청")
+        settingCommands.changeOpen(target, true)
+        assertThat(service.create(requester, body()).created).isTrue()
+    }
+
+    @Test
+    fun `신청이 먼저 상대 회원 행을 잠그면 비공개 전환은 기다렸다가 커피챗을 닫고 이미 만든 신청은 남는다`() {
+        val request = holdOpen { service.create(requester, body()) }
+        val hide = pool.submit(Callable { runCatching { businessCardCommands.changeMyVisibility(target, false) } })
+        assertWaitingForLock(hide, "비공개 전환")
+        assertThat(fixture.requestCount()).isZero()
+
+        assertThat(request.commit().created).isTrue()
+
+        assertThat(hide.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow().isPublic).isFalse()
+        assertThat(settingQueries.isOpen(target)).isFalse()
+        assertThat(fixture.requestCount()).isEqualTo(1)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
+    fun `상대의 비공개 전환과 신청이 동시에 와도 비공개로 바뀐 뒤에 만들어진 신청은 없다`() {
+        var requestedFirst = 0
+        var hiddenFirst = 0
+
+        repeat(RACE_ROUNDS) { round ->
+            clearRequests()
+            businessCardCommands.changeMyVisibility(target, true)
+            settingCommands.changeOpen(target, true)
+
+            val results =
+                runConcurrently<Any>(2) { index ->
+                    if (index == 0) businessCardCommands.changeMyVisibility(target, false) else service.create(requester, body())
+                }
+
+            assertThat(results[0].exceptionOrNull()).describedAs("round $round 비공개 전환").isNull()
+            assertThat(settingQueries.isOpen(target)).describedAs("round $round 최종 닫힘").isFalse()
+            val failure = results[1].exceptionOrNull()
+            if (failure == null) {
+                // 신청이 먼저 회원 행을 잠갔다.
+                assertThat(fixture.requestCount()).describedAs("round $round 신청 수").isEqualTo(1)
+                assertThat(fixture.notificationCount()).isEqualTo(2)
+                requestedFirst++
+            } else {
+                assertCode(failure, TARGET_NOT_ELIGIBLE, "round $round 신청")
+                assertThat(fixture.requestCount()).describedAs("round $round 신청 수").isZero()
+                assertThat(fixture.notificationCount()).isZero()
+                hiddenFirst++
+            }
+        }
+
+        println("[coffee-chat-request] 비공개 전환 대 신청 ${RACE_ROUNDS}회: 신청 먼저 $requestedFirst, 비공개 먼저 $hiddenFirst")
+        assertThat(requestedFirst + hiddenFirst).isEqualTo(RACE_ROUNDS)
     }
 
     @Test

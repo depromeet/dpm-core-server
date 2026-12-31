@@ -14,6 +14,7 @@ import core.application.common.configuration.JooqDslConfig
 import core.application.member.application.service.MemberProfileCardQueryService
 import core.application.member.application.service.MemberPurgeService
 import core.application.member.application.service.access.MemberAccessService
+import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.notification.inbox.application.service.InboxNotificationCommandService
 import core.application.notification.inbox.application.service.InboxNotificationQueryService
@@ -62,6 +63,7 @@ import java.time.Instant
     SocialBadgeRepository::class,
     BusinessCardRepository::class,
     BusinessCardQueryService::class,
+    BusinessCardCommandService::class,
     CoffeeChatSettingRepository::class,
     CoffeeChatSettingCommandService::class,
     CoffeeChatSettingQueryService::class,

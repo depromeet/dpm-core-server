@@ -119,7 +119,7 @@ class CoffeeChatDeeperRepository(
     /**
      * 목록에 노출할 회원 조건. 전체 수와 페이지가 같은 조건을 쓴다.
      * - 커피챗 열림은 설정 저장소(CoffeeChatSettingRepository.findOpenMemberIds)와 같은 기준이다: 그 기수의 설정 행이 열려 있음.
-     * - 명함 등록은 명함 상세 조회가 요구하는 조건이다. 빠지면 목록에 뜬 회원의 상세가 BUSINESS_CARD-404-01 이 된다.
+     * - 명함 등록과 공개는 명함 상세 조회가 요구하는 조건이다. 빠지면 목록에 뜬 회원의 상세가 BUSINESS_CARD-404-01 이 된다.
      * - QA(@dpm.test) 제외는 자격이 아니라 사람이 보는 목록의 표시용 필터다. 상세 조회와 신청 가능 여부 판정에는 걸지 않는다.
      */
     private fun openDeeperCondition(
@@ -138,7 +138,13 @@ class CoffeeChatDeeperRepository(
                             .and(COFFEE_CHAT_SETTINGS.IS_OPEN.eq(true)),
                     ),
                 )
-                .and(exists(selectOne().from(BUSINESS_CARDS).where(BUSINESS_CARDS.MEMBER_ID.eq(MEMBERS.MEMBER_ID))))
+                .and(
+                    exists(
+                        selectOne().from(BUSINESS_CARDS)
+                            .where(BUSINESS_CARDS.MEMBER_ID.eq(MEMBERS.MEMBER_ID))
+                            .and(BUSINESS_CARDS.IS_PUBLIC.eq(true)),
+                    ),
+                )
                 .and(notTestAccountEmail())
         return if (part == null) condition else condition.and(exactPart().eq(inline(part.name)))
     }

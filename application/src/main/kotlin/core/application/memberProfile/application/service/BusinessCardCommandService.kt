@@ -3,9 +3,11 @@ package core.application.memberProfile.application.service
 import core.application.common.exception.BusinessException
 import core.application.member.application.exception.MemberExceptionCode
 import core.application.member.application.service.MemberProfileCardQueryService
+import core.application.member.presentation.response.MemberProfileCardResponse
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
 import core.application.memberProfile.presentation.request.BusinessCardSaveRequest
 import core.application.memberProfile.presentation.response.MyBusinessCardResponse
+import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.businessCard.aggregate.BusinessCard
@@ -30,9 +32,11 @@ class BusinessCardCommandService(
     private val socialBadgePersistencePort: SocialBadgePersistencePort,
     private val memberProfilePersistencePort: MemberProfilePersistencePort,
     private val memberProfileCardQueryService: MemberProfileCardQueryService,
+    private val coffeeChatSettingPersistencePort: CoffeeChatSettingPersistencePort,
 ) {
     /**
      * 내 명함을 요청 내용으로 저장한다. 처음이면 만들고, 있으면 소속·소개를 덮어쓰고 관심사를 전부 교체한다.
+     * 처음 만든 명함은 공개다. 이미 있는 명함의 공개 여부는 이 저장으로 바뀌지 않는다([changeMyVisibility]).
      * 저장 대상은 로그인한 회원 본인뿐이며, 이름·파트·기수·팀은 저장하지 않는다(회원 활동 정보에서 조회).
      *
      * 순서: 입력 검증 → 회원 행 잠금 → 현재 기수 활동 자격 확인 → 저장.
@@ -61,10 +65,7 @@ class BusinessCardCommandService(
         }
         val interests = normalizeInterests(request.interests.orEmpty())
 
-        // 잠금이 자격 확인보다 먼저다. 순서를 바꾸면 확인과 저장 사이에 영구 삭제·활동 정지가 끼어든다.
-        memberProfilePersistencePort.lockProfile(memberId.value)
-            ?: throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
-        val profile = memberProfileCardQueryService.getProfile(memberId)
+        val profile = lockAndGetProfile(memberId)
         val saved =
             businessCardPersistencePort.save(
                 BusinessCard.create(
@@ -80,6 +81,37 @@ class BusinessCardCommandService(
             card = saved,
             socialBadges = socialBadgePersistencePort.findAllByMemberId(memberId),
         )
+    }
+
+    /**
+     * 내 명함의 공개 여부를 바꾼다. 같은 값을 다시 보내도 결과가 같다.
+     * 자격과 잠금 순서는 [saveMyBusinessCard] 와 같다(회원 행 잠금 → 자격 확인 → 변경). 명함이 없으면 BUSINESS_CARD-404-01.
+     *
+     * 비공개로 바꾸면 열어 둔 커피챗도 같은 트랜잭션에서 닫는다. 커피챗 열기도 같은 회원 행을 먼저 잠그고 명함을 확인하므로,
+     * 두 요청이 겹쳐도 비공개인데 커피챗이 열린 상태는 남지 않는다. 이미 받은 신청과 확정된 약속은 바꾸지 않는다.
+     * 다시 공개해도 커피챗은 열지 않는다. 커피챗을 닫는 것은 명함의 공개 여부를 바꾸지 않는다.
+     */
+    fun changeMyVisibility(
+        memberId: MemberId,
+        isPublic: Boolean,
+    ): MyBusinessCardResponse {
+        val profile = lockAndGetProfile(memberId)
+        val card =
+            businessCardPersistencePort.changeVisibility(memberId, isPublic)
+                ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        if (!isPublic) coffeeChatSettingPersistencePort.closeAll(memberId)
+        return MyBusinessCardResponse.of(
+            profile = profile,
+            card = card,
+            socialBadges = socialBadgePersistencePort.findAllByMemberId(memberId),
+        )
+    }
+
+    /** 잠금이 자격 확인보다 먼저다. 순서를 바꾸면 확인과 저장 사이에 영구 삭제·활동 정지가 끼어든다. */
+    private fun lockAndGetProfile(memberId: MemberId): MemberProfileCardResponse {
+        memberProfilePersistencePort.lockProfile(memberId.value)
+            ?: throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
+        return memberProfileCardQueryService.getProfile(memberId)
     }
 
     private fun normalizeInterests(items: List<String?>): List<String> {

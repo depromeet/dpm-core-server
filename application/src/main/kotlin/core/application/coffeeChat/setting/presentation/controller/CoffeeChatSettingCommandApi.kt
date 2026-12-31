@@ -27,7 +27,8 @@ interface CoffeeChatSettingCommandApi {
                 "활성 기수가 없으면 이전 기수의 설정으로 넘어가지 않고 404(COHORT-404-1) 를 반환한다. " +
                 "가능한 시간이 한 줄도 없으면 열 수 없고 409(COFFEE_CHAT_SETTING-409-01) 를 반환한다. " +
                 "본인 명함을 등록해야 열 수 있다. 명함 없이 isOpen true 를 보내면 409(COFFEE_CHAT_SETTING-409-02) 를 반환하고 " +
-                "아무것도 바꾸지 않는다. 닫기(isOpen false)는 명함이 없어도 된다. " +
+                "아무것도 바꾸지 않는다. 명함이 비공개면 409(COFFEE_CHAT_SETTING-409-03) 이다. " +
+                "닫기(isOpen false)는 명함이 없거나 비공개여도 된다. " +
                 "닫으면 새 탐색·신청 대상에서 빠지며, 이미 진행 중인 신청과 확정된 일정은 그대로 유지된다.",
     )
     @ApiResponses(
@@ -59,7 +60,8 @@ interface CoffeeChatSettingCommandApi {
                 responseCode = "409",
                 description =
                     "COFFEE_CHAT_SETTING-409-01 가능한 시간이 없어 열 수 없음 / " +
-                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않아 열 수 없음",
+                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않아 열 수 없음 / " +
+                        "COFFEE_CHAT_SETTING-409-03 명함이 비공개라 열 수 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -90,8 +92,9 @@ interface CoffeeChatSettingCommandApi {
                 "isOpen 을 false 로 함께 보내 닫았다면 autoClosed 는 false 다. " +
                 "빈 목록과 isOpen true 를 함께 보내면 409(COFFEE_CHAT_SETTING-409-01) 를 반환하고 아무것도 저장하지 않는다. " +
                 "가능한 시간 저장은 명함을 등록하지 않아도 할 수 있다. 다만 isOpen true 를 함께 보내려면 본인 명함이 있어야 하고, " +
-                "없으면 409(COFFEE_CHAT_SETTING-409-02) 를 반환하며 가능한 시간도 저장하지 않는다. " +
-                "isOpen 을 생략하거나 false 로 보내는 요청과 빈 목록(자동 닫힘 포함)은 명함이 없어도 된다.",
+                "없으면 409(COFFEE_CHAT_SETTING-409-02), 비공개면 409(COFFEE_CHAT_SETTING-409-03) 를 반환하며 " +
+                "가능한 시간도 저장하지 않는다. " +
+                "isOpen 을 생략하거나 false 로 보내는 요청과 빈 목록(자동 닫힘 포함)은 명함이 없거나 비공개여도 된다.",
     )
     @ApiResponses(
         value = [
@@ -124,7 +127,8 @@ interface CoffeeChatSettingCommandApi {
                 responseCode = "409",
                 description =
                     "COFFEE_CHAT_SETTING-409-01 가능한 시간 없이 열기를 요청함 / " +
-                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않고 열기를 요청함(가능한 시간도 저장하지 않음)",
+                        "COFFEE_CHAT_SETTING-409-02 명함을 등록하지 않고 열기를 요청함(가능한 시간도 저장하지 않음) / " +
+                        "COFFEE_CHAT_SETTING-409-03 명함이 비공개인데 열기를 요청함(가능한 시간도 저장하지 않음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
