@@ -10,9 +10,13 @@ enum class CoffeeChatRequestBlockReason {
     /** 본인에게는 신청할 수 없다. */
     SELF,
 
+    /** 신청하는 회원이 명함을 등록하지 않았다. 명함을 등록하면 풀린다. 상대가 누구든 같은 사유다. */
+    REQUESTER_BUSINESS_CARD_NOT_REGISTERED,
+
     /**
      * 상대가 현재 기수 활동 회원이 아니다
      * (없는 회원, 이전 기수만 소속, 가입 승인 대기, 역할 미배정, 활동 정지·종료, 탈퇴·삭제).
+     * 활동 회원이지만 명함을 등록하지 않은 상대도 이 사유다. 그런 상대는 디퍼 목록에 나오지 않고 명함 상세도 404 다.
      */
     TARGET_NOT_ELIGIBLE,
 
