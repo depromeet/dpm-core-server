@@ -49,6 +49,7 @@ class CoffeeChatReviewRepository(
                     .insertInto(COFFEE_CHAT_REVIEWS)
                     .set(COFFEE_CHAT_REVIEWS.COFFEE_CHAT_REQUEST_ID, review.requestId.value)
                     .set(COFFEE_CHAT_REVIEWS.WRITER_MEMBER_ID, review.writerId.value)
+                    .set(COFFEE_CHAT_REVIEWS.WRITER_IS_TEST_ACCOUNT, review.writerIsTestAccount)
                     .set(COFFEE_CHAT_REVIEWS.REVIEW_TYPE, review.content.type.name)
                     .set(COFFEE_CHAT_REVIEWS.COMMENT_TEXT, review.content.comment)
                     .set(COFFEE_CHAT_REVIEWS.CREATED_AT, review.writtenAt.toUtc())
@@ -95,6 +96,7 @@ class CoffeeChatReviewRepository(
                 id = CoffeeChatReviewId(reviewId),
                 requestId = CoffeeChatRequestId(requireNotNull(row.coffeeChatRequestId)),
                 writerId = MemberId(requireNotNull(row.writerMemberId)),
+                writerIsTestAccount = requireNotNull(row.writerIsTestAccount),
                 content =
                     CoffeeChatReviewContent.restore(
                         type = CoffeeChatReviewType.valueOf(requireNotNull(row.reviewType)),

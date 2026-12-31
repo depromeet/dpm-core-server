@@ -23,6 +23,7 @@ interface MemberProfilePersistencePort {
     fun hasAppleAccount(memberId: Long): Boolean
 }
 
+/** [isTestAccount] 는 가입 이메일이 QA 계정 주소인지다. 표시용 이메일로는 판정하지 않는다. */
 data class MemberProfile(
     val memberId: Long,
     val name: String,
@@ -30,4 +31,5 @@ data class MemberProfile(
     val status: MemberStatus,
     val deletedAt: Instant?,
     val completedAt: Instant?,
+    val isTestAccount: Boolean = false,
 )

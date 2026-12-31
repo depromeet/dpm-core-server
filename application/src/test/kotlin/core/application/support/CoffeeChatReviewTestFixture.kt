@@ -40,6 +40,7 @@ class CoffeeChatReviewTestFixture {
         memberId: Long,
         status: MemberStatus = MemberStatus.ACTIVE,
         deletedAt: Instant? = null,
+        testAccount: Boolean = false,
     ): MemberId {
         members.profiles[memberId] =
             MemberProfile(
@@ -49,6 +50,7 @@ class CoffeeChatReviewTestFixture {
                 status = status,
                 deletedAt = deletedAt,
                 completedAt = Instant.parse("2026-01-01T00:00:00Z"),
+                isTestAccount = testAccount,
             )
         return MemberId(memberId)
     }

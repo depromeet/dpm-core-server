@@ -62,6 +62,24 @@ class CoffeeChatReviewCommandServiceTest {
     }
 
     @Test
+    fun `작성자가 QA 계정이면 후기에 남기고 상대가 QA 계정인 것은 남기지 않으며 다시 써도 바뀌지 않는다`() {
+        val request = appointment()
+        fixture.member(requester.value, testAccount = true)
+        service.write(requester, request.requireId(), met())
+        service.write(receiver, request.requireId(), met())
+        fixture.member(requester.value, testAccount = false)
+
+        assertThat(codeOf { service.write(requester, request.requireId(), met()) }).isEqualTo("COFFEE_CHAT_REVIEW-409-04")
+
+        val saved = fixture.reviews.all().associateBy { it.writerId }
+        assertThat(saved).hasSize(2)
+        assertThat(saved.getValue(requester).writerIsTestAccount).isTrue()
+        assertThat(saved.getValue(receiver).writerIsTestAccount).isFalse()
+        // 로그에 남을 수 있는 문자열에는 QA 여부가 없다.
+        assertThat(saved.getValue(requester).toString()).doesNotContainIgnoringCase("testAccount")
+    }
+
+    @Test
     fun `한 줄 후기 없이 키워드만으로 쓸 수 있다`() {
         val request = appointment()
 
@@ -407,6 +425,7 @@ class CoffeeChatReviewCommandServiceTest {
     ) = CoffeeChatReview.write(
         requestId = request.requireId(),
         writerId = writerId,
+        writerIsTestAccount = false,
         content = CoffeeChatReviewContent.of(CoffeeChatReviewType.MET, listOf(COMFORTABLE), comment),
         now = NOW,
     )

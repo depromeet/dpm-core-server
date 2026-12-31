@@ -32,6 +32,10 @@
 --         신청이 남아 있는 동안에는 신청의 외래키 때문에 두 당사자의 회원 행이 지워지지 않는다.
 --         후기를 넣는 트랜잭션은 두 당사자의 회원 행을 member_id 오름차순으로 먼저 잠그므로(FOR UPDATE)
 --         외래키 검사와 영구 삭제가 서로 엇갈리지 않는다.
+--       [QA 계정] writer_is_test_account 는 작성할 때 작성자의 가입 이메일이 QA 계정(@dpm.test)이었는지다.
+--         QA 계정의 후기를 작성자 수·키워드 통계에서 빼는 데 쓴다. 탈퇴하면 members.signup_email 이 익명 주소로 바뀌어
+--         나중에는 알 수 없으므로 작성할 때 남긴다. 이메일 원문은 저장하지 않는다.
+--         기본값을 두지 않아, 값을 정하지 않은 INSERT 는 일반 회원의 후기로 저장되지 않고 실패한다.
 --       [개인정보] review_type, comment_text, 키워드는 작성자만 다시 볼 수 있는 값이다. 상대에게 언제 공개할지는
 --         정해지지 않았고, 작성 여부와 작성 시각도 상대에게 알려 주지 않는다. 알림과 로그에는 남기지 않는다.
 --       [시각] 모든 DATETIME(6) 은 다른 테이블과 같이 UTC 기준이다. created_at 이 작성 시각이다.
@@ -66,6 +70,7 @@ CREATE TABLE IF NOT EXISTS coffee_chat_reviews (
     coffee_chat_review_id  BIGINT       NOT NULL AUTO_INCREMENT,
     coffee_chat_request_id BIGINT       NOT NULL COMMENT 'coffee_chat_requests.coffee_chat_request_id. 일정이 확정된 신청',
     writer_member_id       BIGINT       NOT NULL COMMENT '작성자. 그 신청의 두 당사자 중 한 명',
+    writer_is_test_account BIT(1)       NOT NULL COMMENT '작성할 때 작성자가 QA 계정이었는지. 통계 제외용',
     review_type            VARCHAR(20)  NOT NULL COMMENT 'MET, NO_SHOW',
     comment_text           VARCHAR(300) NULL     COMMENT '한 줄 후기. 만난 후기에서만 선택으로 받는다',
     created_at             DATETIME(6)  NOT NULL COMMENT '작성 시각',
@@ -115,7 +120,8 @@ WHERE TABLE_SCHEMA = DATABASE()
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 -- 기대값: coffee_chat_review_keywords 3개 컬럼(keyword varchar(30) NO, 모두 NO),
---         coffee_chat_reviews 6개 컬럼(review_type varchar(20) NO, comment_text varchar(300) YES 만 NULL 허용)
+--         coffee_chat_reviews 7개 컬럼(writer_is_test_account bit(1) NO, review_type varchar(20) NO,
+--         comment_text varchar(300) YES 만 NULL 허용)
 
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS index_columns
 FROM information_schema.STATISTICS

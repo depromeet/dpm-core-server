@@ -20,6 +20,7 @@ import core.domain.coffeeChat.review.port.outbound.CoffeeChatReviewPersistencePo
 import core.domain.coffeeChat.review.vo.CoffeeChatReviewContent
 import core.domain.coffeeChat.review.vo.CoffeeChatReviewPeriod
 import core.domain.member.enums.MemberStatus
+import core.domain.member.port.outbound.MemberProfile
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import org.springframework.stereotype.Service
@@ -73,7 +74,7 @@ class CoffeeChatReviewCommandService(
     ): CoffeeChatReviewStatusResponse {
         val content = contentOf(body)
 
-        val request = lockPartiesAndReload(findAsParty(writerId, requestId), writerId)
+        val (request, writer) = lockPartiesAndReload(findAsParty(writerId, requestId), writerId)
         val confirmedStartAt =
             request.confirmedStartAt?.takeIf { request.status == CoffeeChatRequestStatus.CONFIRMED }
                 ?: throw CoffeeChatReviewException(CoffeeChatReviewExceptionCode.REQUEST_NOT_CONFIRMED)
@@ -88,9 +89,16 @@ class CoffeeChatReviewCommandService(
         }
         if (period.hasClosedAt(now)) throw CoffeeChatReviewException(CoffeeChatReviewExceptionCode.PERIOD_ENDED)
 
-        val saved =
-            coffeeChatReviewPersistencePort.save(CoffeeChatReview.write(requestId, writerId, content, now))
-                ?: throw alreadyWritten()
+        val review =
+            CoffeeChatReview.write(
+                requestId = requestId,
+                writerId = writerId,
+                // 위에서 잠근 작성자 회원 행의 가입 이메일로 판정한 값이다.
+                writerIsTestAccount = writer.isTestAccount,
+                content = content,
+                now = now,
+            )
+        val saved = coffeeChatReviewPersistencePort.save(review) ?: throw alreadyWritten()
         val board =
             CoffeeChatReviewBoard(
                 viewerId = writerId,
@@ -120,6 +128,7 @@ class CoffeeChatReviewCommandService(
 
     /**
      * 두 당사자의 회원 행을 ID 오름차순으로 잠근 뒤 신청을 다시 읽는다. 판정은 반드시 이 반환값으로 한다.
+     * 다시 읽은 신청과 잠근 요청 회원의 행을 함께 돌려준다.
      * 요청한 회원([callerId])의 행이 없거나 삭제 시각이 있거나 탈퇴 상태이면 MEMBER-404-04 로 끝내고 아무것도 바꾸지 않는다.
      * 상대의 상태는 보지 않는다. 잠금을 기다리는 동안 상대가 영구 삭제됐으면 신청도 함께 지워져 보이지 않는다.
      * 이때는 없는 신청으로 답한다.
@@ -127,7 +136,7 @@ class CoffeeChatReviewCommandService(
     private fun lockPartiesAndReload(
         seen: CoffeeChatRequest,
         callerId: MemberId,
-    ): CoffeeChatRequest {
+    ): Pair<CoffeeChatRequest, MemberProfile> {
         val profiles =
             listOf(seen.requesterId.value, seen.receiverId.value)
                 .sorted()
@@ -136,7 +145,8 @@ class CoffeeChatReviewCommandService(
         if (caller == null || caller.deletedAt != null || caller.status == MemberStatus.WITHDRAWN) {
             throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
         }
-        return coffeeChatRequestPersistencePort.findById(seen.requireId()) ?: throw notFound()
+        val request = coffeeChatRequestPersistencePort.findById(seen.requireId()) ?: throw notFound()
+        return request to caller
     }
 
     private fun invalidInput(): BusinessException = BusinessException(GlobalExceptionCode.INVALID_INPUT)

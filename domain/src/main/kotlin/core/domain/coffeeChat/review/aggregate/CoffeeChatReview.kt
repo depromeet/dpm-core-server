@@ -13,6 +13,8 @@ import java.time.temporal.ChronoUnit
  * - 약속([requestId])과 작성자([writerId])마다 한 건뿐이다. 한 번 쓰면 고치거나 지우지 않는다.
  * - 후기의 대상은 그 약속의 상대다. 신청의 두 당사자는 바뀌지 않으므로 대상을 따로 들고 있지 않는다.
  * - 내용([content])을 누구에게 보여 줄지는 [core.domain.coffeeChat.review.service.CoffeeChatReviewVisibilityRule] 이 정한다.
+ * - [writerIsTestAccount] 는 작성할 때 작성자가 QA 계정이었는지다. 통계에서 QA 계정의 후기를 빼는 데만 쓰고 응답에는 넣지 않는다.
+ *   탈퇴하면 가입 이메일이 익명 주소로 바뀌어 나중에는 알 수 없으므로 작성할 때 남긴다.
  *
  * 로그에 내용이 남지 않도록 [toString] 은 식별에 필요한 값만 내보낸다.
  */
@@ -20,10 +22,12 @@ class CoffeeChatReview private constructor(
     val id: CoffeeChatReviewId?,
     val requestId: CoffeeChatRequestId,
     val writerId: MemberId,
+    val writerIsTestAccount: Boolean,
     val content: CoffeeChatReviewContent,
     val writtenAt: Instant,
 ) {
-    fun withId(id: CoffeeChatReviewId): CoffeeChatReview = CoffeeChatReview(id, requestId, writerId, content, writtenAt)
+    fun withId(id: CoffeeChatReviewId): CoffeeChatReview =
+        CoffeeChatReview(id, requestId, writerId, writerIsTestAccount, content, writtenAt)
 
     override fun toString(): String =
         "CoffeeChatReview(id=$id, requestId=$requestId, writerId=$writerId, writtenAt=$writtenAt)"
@@ -36,6 +40,7 @@ class CoffeeChatReview private constructor(
         fun write(
             requestId: CoffeeChatRequestId,
             writerId: MemberId,
+            writerIsTestAccount: Boolean,
             content: CoffeeChatReviewContent,
             now: Instant,
         ): CoffeeChatReview =
@@ -43,6 +48,7 @@ class CoffeeChatReview private constructor(
                 id = null,
                 requestId = requestId,
                 writerId = writerId,
+                writerIsTestAccount = writerIsTestAccount,
                 content = content,
                 writtenAt = now.truncatedTo(ChronoUnit.MICROS),
             )
@@ -52,8 +58,9 @@ class CoffeeChatReview private constructor(
             id: CoffeeChatReviewId,
             requestId: CoffeeChatRequestId,
             writerId: MemberId,
+            writerIsTestAccount: Boolean,
             content: CoffeeChatReviewContent,
             writtenAt: Instant,
-        ): CoffeeChatReview = CoffeeChatReview(id, requestId, writerId, content, writtenAt)
+        ): CoffeeChatReview = CoffeeChatReview(id, requestId, writerId, writerIsTestAccount, content, writtenAt)
     }
 }
