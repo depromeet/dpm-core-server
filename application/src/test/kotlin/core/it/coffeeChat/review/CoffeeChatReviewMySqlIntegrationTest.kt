@@ -175,6 +175,7 @@ class CoffeeChatReviewMySqlIntegrationTest {
                 Triple("coffee_chat_review_id", "bigint", "NO"),
                 Triple("coffee_chat_request_id", "bigint", "NO"),
                 Triple("writer_member_id", "bigint", "NO"),
+                Triple("writer_is_test_account", "bit(1)", "NO"),
                 Triple("review_type", "varchar(20)", "NO"),
                 Triple("comment_text", "varchar(300)", "YES"),
                 Triple("created_at", "datetime(6)", "NO"),
@@ -346,11 +347,12 @@ class CoffeeChatReviewMySqlIntegrationTest {
                 CoffeeChatReview.write(
                     CoffeeChatRequestId(requestId),
                     requester,
+                    true,
                     CoffeeChatReviewContent.of(CoffeeChatReviewType.MET, listOf(INDUSTRY_INSIGHT, NEW_PERSPECTIVE, COMFORTABLE), "좋았어요"),
                     writtenAt,
                 ),
             )
-            reviewPort.save(CoffeeChatReview.write(CoffeeChatRequestId(requestId), receiver, CoffeeChatReviewContent.of(CoffeeChatReviewType.NO_SHOW, null, null), writtenAt.plusSeconds(1)))
+            reviewPort.save(CoffeeChatReview.write(CoffeeChatRequestId(requestId), receiver, false, CoffeeChatReviewContent.of(CoffeeChatReviewType.NO_SHOW, null, null), writtenAt.plusSeconds(1)))
             reviewPort.save(review(other, requester, "다른 약속의 글"))
         }
 
@@ -360,6 +362,8 @@ class CoffeeChatReviewMySqlIntegrationTest {
         val mine = reviews.getValue(requester)
         assertThat(mine.id).isNotNull()
         assertThat(mine.requestId).isEqualTo(CoffeeChatRequestId(requestId))
+        assertThat(mine.writerIsTestAccount).isTrue()
+        assertThat(reviews.getValue(receiver).writerIsTestAccount).isFalse()
         assertThat(mine.content.type).isEqualTo(CoffeeChatReviewType.MET)
         // 저장 순서와 무관하게 정해진 키워드 순서로 읽힌다.
         assertThat(mine.content.keywords).containsExactly(NEW_PERSPECTIVE, COMFORTABLE, INDUSTRY_INSIGHT)
@@ -394,6 +398,25 @@ class CoffeeChatReviewMySqlIntegrationTest {
         assertThat(read.myReview).isEqualTo(response.myReview)
         // 알림은 만들지 않는다.
         assertThat(fixture.requests.notificationCount()).isZero()
+    }
+
+    @Test
+    fun `작성자의 QA 여부는 쓸 때의 가입 이메일로 저장되고 표시용 이메일과 상대의 QA 여부는 보지 않는다`() {
+        val requestId = fixture.appointment(1, 2)
+        // 1번은 가입 이메일만 QA 주소(대문자), 2번은 표시용 이메일만 QA 주소다.
+        jdbc.update("update members set signup_email = 'QA1@DPM.TEST', email = 'one@example.com' where member_id = 1")
+        jdbc.update("update members set signup_email = 'two@example.com', email = 'qa2@dpm.test' where member_id = 2")
+
+        write(requester, requestId, met())
+        write(receiver, requestId, met())
+
+        assertThat(fixture.reviewCount("writer_member_id = 1 and writer_is_test_account = true")).isEqualTo(1)
+        assertThat(fixture.reviewCount("writer_member_id = 2 and writer_is_test_account = false")).isEqualTo(1)
+
+        // 가입 이메일이 바뀐 뒤 다시 써도 처음 저장한 값이 남는다.
+        jdbc.update("update members set signup_email = 'one@example.com' where member_id = 1")
+        assertCode("COFFEE_CHAT_REVIEW-409-04") { write(requester, requestId, met()) }
+        assertThat(fixture.reviewCount("writer_member_id = 1 and writer_is_test_account = true")).isEqualTo(1)
     }
 
     @Test
@@ -735,6 +758,7 @@ class CoffeeChatReviewMySqlIntegrationTest {
         CoffeeChatReview.write(
             CoffeeChatRequestId(requestId),
             writerId,
+            false,
             CoffeeChatReviewContent.of(CoffeeChatReviewType.MET, listOf(COMFORTABLE), comment),
             NOW,
         )

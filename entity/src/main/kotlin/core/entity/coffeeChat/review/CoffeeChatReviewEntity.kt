@@ -38,6 +38,8 @@ class CoffeeChatReviewEntity(
     val requestId: Long,
     @Column(name = "writer_member_id", nullable = false, updatable = false)
     val writerMemberId: Long,
+    @Column(name = "writer_is_test_account", nullable = false, updatable = false)
+    val writerIsTestAccount: Boolean,
     @Column(name = "review_type", nullable = false, length = 20, updatable = false)
     val reviewType: String,
     @Column(name = "comment_text", nullable = true, length = 300, updatable = false)

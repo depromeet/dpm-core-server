@@ -60,7 +60,10 @@ internal class CoffeeChatReviewMySqlFixture(
             secondProposedAt = meetingAt.plusSeconds(3600),
         )
 
-    /** 서비스를 거치지 않고 후기 한 행을 넣는다. 제약은 그대로 걸린다. 생성된 후기 ID 를 돌려준다. */
+    /**
+     * 서비스를 거치지 않고 후기 한 행을 넣는다. 제약은 그대로 걸린다. 생성된 후기 ID 를 돌려준다.
+     * 작성자의 QA 여부는 서비스와 같이 넣는 시점의 가입 이메일로 정한다. 회원 행이 없으면 일반 회원으로 넣는다.
+     */
     fun review(
         requestId: Long,
         writerId: Long,
@@ -74,14 +77,16 @@ internal class CoffeeChatReviewMySqlFixture(
                 connection
                     .prepareStatement(
                         "insert into coffee_chat_reviews " +
-                            "(coffee_chat_request_id, writer_member_id, review_type, comment_text, created_at) " +
-                            "values (?, ?, ?, ?, '2027-01-05 03:00:00')",
+                            "(coffee_chat_request_id, writer_member_id, review_type, comment_text, created_at, " +
+                            "writer_is_test_account) values (?, ?, ?, ?, '2027-01-05 03:00:00', " +
+                            "coalesce((select lower(signup_email) like '%@dpm.test' from members where member_id = ?), false))",
                         Statement.RETURN_GENERATED_KEYS,
                     ).also { statement ->
                         statement.setLong(1, requestId)
                         statement.setLong(2, writerId)
                         statement.setString(3, type)
                         statement.setString(4, comment)
+                        statement.setLong(5, writerId)
                     }
             },
             keyHolder,

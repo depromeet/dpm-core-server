@@ -135,6 +135,7 @@ class CoffeeChatReviewBoardTest {
             CoffeeChatReview.write(
                 requestId = CoffeeChatRequestId(7),
                 writerId = me,
+                writerIsTestAccount = false,
                 content = CoffeeChatReviewContent.of(CoffeeChatReviewType.NO_SHOW, null, null),
                 now = Instant.parse("2027-01-05T03:00:00.123456789Z"),
             )
@@ -155,6 +156,7 @@ class CoffeeChatReviewBoardTest {
             id = CoffeeChatReviewId(++sequence),
             requestId = CoffeeChatRequestId(7),
             writerId = writerId,
+            writerIsTestAccount = false,
             content =
                 if (type == CoffeeChatReviewType.MET) {
                     CoffeeChatReviewContent.of(type, listOf(CoffeeChatReviewKeyword.COMFORTABLE), "한 줄 후기")
