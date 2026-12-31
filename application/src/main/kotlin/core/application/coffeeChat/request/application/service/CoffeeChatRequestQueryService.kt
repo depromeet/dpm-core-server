@@ -31,9 +31,10 @@ import java.time.Instant
  * - 상태·가능한 행동·오픈채팅 링크 노출은 도메인([CoffeeChatRequest])의 판정을 그대로 쓴다.
  *   응답 기한이 지난 대기 신청은 만료로 보이고, 링크는 확정된 상태에서만 나간다. 거절 사유는 읽지도 않는다.
  * - 상대의 이름·파트는 회원 행의 지금 값이다. 명함은 디퍼 명함 조회([BusinessCardQueryService.getBusinessCard])를
- *   그대로 쓰되, 그 조회가 거절하는 경우(상대가 지금은 현재 기수 활동 회원이 아님, 명함 미등록)에는 명함 없이 내려준다.
+ *   그대로 쓰되, 그 조회가 거절하는 경우(활성 기수가 없음, 조회하는 회원이나 상대가 지금은 현재 기수 활동 회원이 아님,
+ *   상대가 명함을 등록하지 않았거나 비공개로 둠)에는 명함 없이 내려준다.
  *   신청을 주고받은 뒤에 상대의 활동 상태가 바뀌어도 내 신청 내역은 볼 수 있어야 하기 때문이다.
- * - 조회하는 회원이 현재 기수 활동 회원인지는 따로 보지 않는다. 당사자이면 볼 수 있다.
+ * - 신청 자체는 조회하는 회원이 현재 기수 활동 회원이 아니어도 당사자이면 볼 수 있다. 그때 상대의 명함은 빠진다.
  *
  * 읽기 전용 트랜잭션 하나에서 실행한다. 기본 격리 수준(REPEATABLE READ)에서는 첫 조회의 스냅샷을 계속 쓰므로
  * 명함이 있는지 본 결과와 그 뒤의 명함 조회가 같은 시점의 값이다.
@@ -64,7 +65,7 @@ class CoffeeChatRequestQueryService(
             request = request,
             viewerId = viewerId,
             counterpart = counterpart,
-            counterpartBusinessCard = findBusinessCard(counterpartId),
+            counterpartBusinessCard = findBusinessCard(viewerId, counterpartId),
             reapplyAvailableAt = reapplyAvailableAt(request, viewerId, now),
             now = now,
         )
@@ -74,11 +75,15 @@ class CoffeeChatRequestQueryService(
      * 디퍼 명함 조회와 같은 내용의 명함. 그 조회가 404 로 거절할 조건이면 부르지 않고 null 을 돌려준다.
      * 예외를 받아 넘기지 않는 것은, 같은 트랜잭션에 참여한 조회가 예외를 던지면 트랜잭션이 롤백 전용으로 표시되기 때문이다.
      */
-    private fun findBusinessCard(memberId: MemberId): BusinessCardResponse? {
-        val cohortId = cohortQueryUseCase.getActiveCohortId()
-        memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, cohortId) ?: return null
-        businessCardPersistencePort.findByMemberId(memberId) ?: return null
-        return businessCardQueryService.getBusinessCard(memberId)
+    private fun findBusinessCard(
+        viewerId: MemberId,
+        counterpartId: MemberId,
+    ): BusinessCardResponse? {
+        val cohortId = cohortQueryUseCase.findActiveCohortId() ?: return null
+        memberProfileCardPersistencePort.findCurrentCohortProfile(viewerId, cohortId) ?: return null
+        memberProfileCardPersistencePort.findCurrentCohortProfile(counterpartId, cohortId) ?: return null
+        businessCardPersistencePort.findByMemberId(counterpartId)?.takeIf { it.isVisibleTo(viewerId) } ?: return null
+        return businessCardQueryService.getBusinessCard(viewerId, counterpartId)
     }
 
     /**

@@ -30,6 +30,11 @@ enum class CoffeeChatSettingExceptionCode(
         "COFFEE_CHAT_SETTING-409-02",
         "명함을 등록해야 커피챗을 열 수 있습니다",
     ),
+    CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD(
+        HttpStatus.CONFLICT,
+        "COFFEE_CHAT_SETTING-409-03",
+        "명함을 공개해야 커피챗을 열 수 있습니다",
+    ),
     ;
 
     override fun getStatus(): HttpStatus = status

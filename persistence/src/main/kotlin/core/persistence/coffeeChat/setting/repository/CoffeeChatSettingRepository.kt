@@ -98,6 +98,12 @@ class CoffeeChatSettingRepository(
     }
 
     @Transactional
+    override fun closeAll(memberId: MemberId) {
+        settingJpaRepository.findAllByMemberIdAndIsOpenTrue(memberId.value).forEach { it.isOpen = false }
+        settingJpaRepository.flush()
+    }
+
+    @Transactional
     override fun save(setting: CoffeeChatSetting) {
         val settingId = upsertSetting(setting.memberId, setting.cohortId, setting.isOpen).id
         // 기존 줄은 읽어 온 뒤 PK 로 하나씩 지운다. 설정 ID 조건으로 한 번에 지우면 보조 인덱스 범위에 잠금이 걸려

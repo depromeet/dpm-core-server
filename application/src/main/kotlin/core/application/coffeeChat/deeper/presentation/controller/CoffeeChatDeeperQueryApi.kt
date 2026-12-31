@@ -21,7 +21,7 @@ interface CoffeeChatDeeperQueryApi {
             "같은 기수에서 커피챗을 열어둔 디퍼를 본인을 빼고 반환한다. " +
                 "대상은 현재 기수 활동 회원이면서 이번 기수 커피챗을 열어 두었고 명함을 등록한 회원이다. " +
                 "커피챗을 닫으면 목록에서 빠지고 다시 열면 들어온다. 이전 기수에서 열어 둔 설정은 반영되지 않는다. " +
-                "QA(@dpm.test) 계정은 목록에 나오지 않는다. " +
+                "명함을 비공개로 둔 회원과 QA(@dpm.test) 계정은 목록과 전체 인원 수에 포함하지 않는다. " +
                 "part 를 생략하면 전체를 디자인 → iOS → Android → 웹 → 서버 순으로 한 명씩 번갈아 반환하고, " +
                 "인원이 소진된 파트는 건너뛴다. 파트가 없는(미배정) 회원은 다섯 파트의 순환이 모두 끝난 뒤에 회원 ID 순으로 이어진다. " +
                 "part 를 주면 그 파트만 반환한다. 파트 안에서는 회원 ID 오름차순이다. " +
@@ -76,14 +76,14 @@ interface CoffeeChatDeeperQueryApi {
             "디퍼 한 명의 명함, 커피챗 가능한 시간, 로그인한 회원이 지금 신청할 수 있는지를 한 번에 반환한다. " +
                 "businessCard 는 디퍼 명함 조회(GET /v1/members/{memberId}/profile/business-card)와 같은 내용이고 " +
                 "조회할 수 없는 경우의 응답도 같다. 대상이 현재 기수 활동 디퍼가 아니면 404(MEMBER-404-04), " +
-                "명함을 등록하지 않았으면 404(BUSINESS_CARD-404-01). " +
+                "명함을 등록하지 않았거나 비공개로 두었으면 404(BUSINESS_CARD-404-01). 본인 명함은 비공개여도 조회된다. " +
                 "availableTimes 는 대상이 등록한 주간 가능한 시간(KST, HH:mm)이며 하루의 끝은 24:00 이다. " +
                 "대상이 커피챗을 열어 두지 않았으면 빈 리스트다. " +
                 "requestEligibility.requestable 이 false 면 blockReason 에 이유가 담긴다. " +
                 "SELF(본인), REQUESTER_BUSINESS_CARD_NOT_REGISTERED(로그인한 회원이 명함을 등록하지 않음. " +
                 "명함과 가능한 시간은 그대로 보이고 신청만 막힌다), " +
                 "TARGET_CLOSED(상대가 열어 두지 않음), " +
-                "TARGET_NOT_ELIGIBLE(상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않음. " +
+                "TARGET_NOT_ELIGIBLE(상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않았거나 비공개로 둠. " +
                 "이 API 는 그런 대상을 404 로 응답하므로 신청 API 에서만 쓰인다). " +
                 "판정 순서는 SELF → REQUESTER_BUSINESS_CARD_NOT_REGISTERED → TARGET_NOT_ELIGIBLE → TARGET_CLOSED 이고 " +
                 "앞에서 걸리면 뒤는 보지 않는다. " +
@@ -119,7 +119,7 @@ interface CoffeeChatDeeperQueryApi {
                 responseCode = "404",
                 description =
                     "MEMBER-404-04 조회할 수 없는 디퍼이거나 호출자가 현재 기수 활동 회원이 아님 / " +
-                        "BUSINESS_CARD-404-01 대상이 명함을 등록하지 않음 / COHORT-404-1 활성 기수가 없음",
+                        "BUSINESS_CARD-404-01 대상이 명함을 등록하지 않았거나 비공개로 둠 / COHORT-404-1 활성 기수가 없음",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
