@@ -30,13 +30,16 @@ class BusinessCardQueryController(
     @GetMapping("/v1/members/me/profile/business-card/preview")
     override fun getMyBusinessCardPreview(
         @CurrentMemberId memberId: MemberId,
-    ): CustomResponse<BusinessCardResponse> = CustomResponse.ok(businessCardQueryService.getBusinessCard(memberId))
+    ): CustomResponse<BusinessCardResponse> =
+        CustomResponse.ok(businessCardQueryService.getBusinessCard(viewerId = memberId, targetId = memberId))
 
     @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/members/{memberId}/profile/business-card")
     override fun getBusinessCard(
+        @CurrentMemberId viewerId: MemberId,
         @PathVariable(name = "memberId") memberId: MemberId,
-    ): CustomResponse<BusinessCardResponse> = CustomResponse.ok(businessCardQueryService.getBusinessCard(memberId))
+    ): CustomResponse<BusinessCardResponse> =
+        CustomResponse.ok(businessCardQueryService.getBusinessCard(viewerId = viewerId, targetId = memberId))
 
     /** 경로의 memberId 가 숫자가 아니거나 Long 범위를 벗어나면 500 이 아니라 400 으로 응답한다. */
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)

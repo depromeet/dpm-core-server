@@ -30,10 +30,11 @@ class BusinessCardTestFixture(
     val members = FakeMemberProfilePersistencePort { calls += "lock:$it" }
     val profiles = FakeMemberProfileCardPersistencePort(activeCohort) { calls += "eligibility:${it.value}" }
 
-    val profileCardQueryService =
-        MemberProfileCardQueryService(profiles, FakeActiveCohortQueryUseCase(activeCohort))
+    val cohorts = FakeActiveCohortQueryUseCase(activeCohort)
 
-    val queryService = BusinessCardQueryService(cards, socialBadges, profileCardQueryService)
+    val profileCardQueryService = MemberProfileCardQueryService(profiles, cohorts)
+
+    val queryService = BusinessCardQueryService(cards, socialBadges, profileCardQueryService, profiles, cohorts)
     val commandService = BusinessCardCommandService(cards, socialBadges, members, profileCardQueryService)
 
     /** 현재 기수 활동 회원을 등록한다(회원 행 + 활동 자격). */
@@ -130,9 +131,13 @@ class FakeMemberProfileCardPersistencePort(
 class FakeActiveCohortQueryUseCase(
     private val active: Long,
 ) : CohortQueryUseCase {
+    /** false 면 활성 기수가 없는 상태다. 그때 [getActiveCohortId] 는 실제 구현처럼 번호가 가장 큰 기수로 넘어간다. */
+    @Volatile
+    var hasActiveCohort: Boolean = true
+
     override fun getActiveCohortId(): CohortId = CohortId(active)
 
     override fun getActiveCohortValue(): String = active.toString()
 
-    override fun findActiveCohortId(): CohortId = CohortId(active)
+    override fun findActiveCohortId(): CohortId? = CohortId(active).takeIf { hasActiveCohort }
 }

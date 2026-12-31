@@ -133,7 +133,7 @@ class BusinessCardMySqlIntegrationTest {
         assertThat(row.values).containsOnlyNulls()
         assertThat(count("business_card_interests")).isZero()
         assertThat(count("business_cards")).isOne()
-        val preview = queries.getBusinessCard(MemberId(DEEPER))
+        val preview = cardOf(DEEPER)
         assertThat(preview.affiliationType).isNull()
         assertThat(preview.introduction).isNull()
         assertThat(preview.interests).isEmpty()
@@ -149,14 +149,14 @@ class BusinessCardMySqlIntegrationTest {
 
         save(DEEPER, BusinessCardAffiliationType.EMPLOYED, affiliationName, introduction, interests)
 
-        val stored = queries.getBusinessCard(MemberId(DEEPER))
+        val stored = cardOf(DEEPER)
         assertThat(stored.introduction).isEqualTo(introduction)
         assertThat(stored.affiliationName).isEqualTo(affiliationName)
         assertThat(stored.interests).containsExactlyElementsOf(interests)
 
         // 한도를 넘는 값은 DB 에 닿기 전에 400 으로 막힌다.
         assertCode("BUSINESS_CARD-400-02") { save(DEEPER, null, null, introduction + "😀", emptyList()) }
-        assertThat(queries.getBusinessCard(MemberId(DEEPER)).introduction).isEqualTo(introduction)
+        assertThat(cardOf(DEEPER).introduction).isEqualTo(introduction)
     }
 
     @Test
@@ -200,7 +200,7 @@ class BusinessCardMySqlIntegrationTest {
         assertAllSucceeded(results)
         assertThat(count("business_cards")).isEqualTo(ids.size)
         ids.forEachIndexed { index, id ->
-            val card = queries.getBusinessCard(MemberId(id))
+            val card = cardOf(id)
             assertThat(card.memberId).isEqualTo(id)
             assertThat(card.introduction).isEqualTo("소개$index")
             assertThat(card.interests).containsExactlyElementsOf(interestsOf(index))
@@ -232,7 +232,7 @@ class BusinessCardMySqlIntegrationTest {
         }
 
         assertThat(count("business_cards")).isOne()
-        val card = queries.getBusinessCard(MemberId(DEEPER))
+        val card = cardOf(DEEPER)
         assertThat(card.affiliationName).isEqualTo("나중")
         assertThat(card.introduction).isEqualTo("나중 저장")
         assertThat(card.interests).containsExactly("나중1")
@@ -251,20 +251,20 @@ class BusinessCardMySqlIntegrationTest {
         listOf(GUEST_OLD, SUSPENDED, WITHDRAWN, DELETED).forEach { insertCardRow(it) }
 
         // 디퍼·운영진·코어의 명함은 조회된다(프로필 카드와 같은 기준).
-        val organizer = queries.getBusinessCard(MemberId(ORGANIZER))
+        val organizer = cardOf(ORGANIZER, viewerId = MULTI)
         assertThat(organizer.name).isEqualTo("나래")
         assertThat(organizer.teamNumber).isNull()
         assertThat(organizer.part).isEqualTo(MemberPart.DESIGN)
         assertThat(organizer.introduction).isEqualTo("소개$ORGANIZER")
-        assertThat(queries.getBusinessCard(MemberId(CORE)).name).isEqualTo("바다")
-        assertThat(queries.getBusinessCard(MemberId(DEEPER)).interests).containsExactly("관심$DEEPER")
+        assertThat(cardOf(CORE, viewerId = MULTI).name).isEqualTo("바다")
+        assertThat(cardOf(DEEPER, viewerId = MULTI).interests).containsExactly("관심$DEEPER")
 
         // 이전 기수만 소속·활동 정지·탈퇴·삭제·없는 회원은 MEMBER-404-04
         listOf(GUEST_OLD, SUSPENDED, WITHDRAWN, DELETED, 9_999_999L).forEach { id ->
-            assertCode("MEMBER-404-04") { queries.getBusinessCard(MemberId(id)) }
+            assertCode("MEMBER-404-04") { cardOf(id, viewerId = MULTI) }
         }
         // 대상이지만 명함 미등록이면 BUSINESS_CARD-404-01
-        assertCode("BUSINESS_CARD-404-01") { queries.getBusinessCard(MemberId(MULTI)) }
+        assertCode("BUSINESS_CARD-404-01") { cardOf(MULTI, viewerId = DEEPER) }
     }
 
     @Test
@@ -282,7 +282,7 @@ class BusinessCardMySqlIntegrationTest {
         save(MULTI, BusinessCardAffiliationType.ENROLLED, "디프만대학교", "두 기수째입니다", listOf("웹"))
 
         val mine = queries.getMyBusinessCard(MemberId(MULTI))
-        val seen = queries.getBusinessCard(MemberId(MULTI))
+        val seen = cardOf(MULTI)
 
         listOf(mine.cohort, seen.cohort).forEach { assertThat(it).isEqualTo("19") }
         // 이전 기수 팀(5)이 아니라 현재 기수 팀(2)
@@ -302,13 +302,13 @@ class BusinessCardMySqlIntegrationTest {
         save(ORGANIZER, BusinessCardAffiliationType.EMPLOYED, "디프만", "디자이너입니다", listOf("브랜딩"))
         save(CORE, null, null, null, emptyList())
 
-        assertThat(queries.getBusinessCard(MemberId(ORGANIZER)).socialBadges.map { it.type to it.url })
+        assertThat(cardOf(ORGANIZER).socialBadges.map { it.type to it.url })
             .containsExactly(
                 SocialBadgeType.BEHANCE to "https://behance.net/narae",
                 SocialBadgeType.GENERAL to "https://narae.example.com",
             )
         // 소셜 링크를 등록하지 않은 회원은 빈 리스트
-        assertThat(queries.getBusinessCard(MemberId(CORE)).socialBadges).isEmpty()
+        assertThat(cardOf(CORE).socialBadges).isEmpty()
         assertThat(jdbc.queryForList("select * from members order by member_id")).isEqualTo(membersBefore)
         assertThat(jdbc.queryForList("select * from social_badges order by social_badge_id")).isEqualTo(badgesBefore)
     }
@@ -326,6 +326,69 @@ class BusinessCardMySqlIntegrationTest {
             .containsEntry("affiliation_name", null)
     }
 
+    @Test
+    fun `처음 저장하면 공개이고 비공개로 바꾼 값은 내용을 다시 저장해도 유지된다`() {
+        save(DEEPER, null, null, "처음 소개", listOf("백엔드", "커피"))
+        assertThat(isPublicRow(DEEPER)).isTrue()
+        assertThat(cardOf(DEEPER, viewerId = ORGANIZER).introduction).isEqualTo("처음 소개")
+
+        val changed = commands.changeMyVisibility(MemberId(DEEPER), isPublic = false)
+
+        assertThat(changed.isPublic).isFalse()
+        assertThat(changed.interests).containsExactly("백엔드", "커피")
+        assertCode("BUSINESS_CARD-404-01") { cardOf(DEEPER, viewerId = ORGANIZER) }
+        assertThat(cardOf(DEEPER).introduction).isEqualTo("처음 소개")
+
+        save(DEEPER, null, null, "바꾼 소개", listOf("러닝"))
+        assertThat(isPublicRow(DEEPER)).isFalse()
+        assertCode("BUSINESS_CARD-404-01") { cardOf(DEEPER, viewerId = ORGANIZER) }
+
+        commands.changeMyVisibility(MemberId(DEEPER), isPublic = true)
+        assertThat(cardOf(DEEPER, viewerId = ORGANIZER).introduction).isEqualTo("바꾼 소개")
+        assertCode("BUSINESS_CARD-404-01") { commands.changeMyVisibility(MemberId(CORE), isPublic = false) }
+    }
+
+    @Test
+    fun `내용 저장과 비공개 전환이 동시에 와도 둘 다 반영된다`() {
+        save(DEEPER, BusinessCardAffiliationType.EMPLOYED, "처음 회사", "처음 소개", listOf("처음"))
+
+        val results =
+            concurrently(CONCURRENCY) { index ->
+                if (index == 0) {
+                    commands.changeMyVisibility(MemberId(DEEPER), isPublic = false)
+                } else {
+                    save(DEEPER, BusinessCardAffiliationType.ENROLLED, "회사$index", "소개$index", interestsOf(index))
+                }
+            }
+
+        assertAllSucceeded(results)
+        assertThat(isPublicRow(DEEPER)).isFalse()
+        assertSingleConsistentCard(DEEPER)
+    }
+
+    @Test
+    fun `조회하는 회원도 지금 활성인 기수의 활동 회원이어야 다른 디퍼의 명함을 본다`() {
+        save(DEEPER, null, null, "소개", emptyList())
+
+        listOf(GUEST_OLD, SUSPENDED).forEach { viewer ->
+            assertCode("MEMBER-404-04") { cardOf(DEEPER, viewerId = viewer) }
+        }
+        jdbc.update("update member_cohort_activities set status = 'ENDED' where member_id = ? and cohort_id = $CURRENT", MULTI)
+        assertCode("MEMBER-404-04") { cardOf(DEEPER, viewerId = MULTI) }
+        assertThat(cardOf(DEEPER, viewerId = ORGANIZER).introduction).isEqualTo("소개")
+    }
+
+    @Test
+    fun `활성 기수가 없으면 활동 행이 남은 회원끼리도 명함을 볼 수 없고 본인 명함만 보인다`() {
+        save(DEEPER, null, null, "소개", emptyList())
+        jdbc.update("update cohorts set is_active = false")
+
+        // 번호가 가장 큰 기수(19)로 넘어가면 두 회원 모두 활동 회원이라 보이게 된다.
+        assertCode("COHORT-404-1") { cardOf(DEEPER, viewerId = ORGANIZER) }
+        assertThat(cardOf(DEEPER).introduction).isEqualTo("소개")
+        assertThat(queries.getMyBusinessCard(MemberId(DEEPER)).registered).isTrue()
+    }
+
     private fun save(
         memberId: Long,
         affiliationType: BusinessCardAffiliationType?,
@@ -336,6 +399,14 @@ class BusinessCardMySqlIntegrationTest {
         MemberId(memberId),
         BusinessCardSaveRequest(affiliationType, affiliationName, introduction, interests),
     )
+
+    /** [viewerId] 가 보는 [memberId] 의 명함. 따로 주지 않으면 본인 미리보기다. */
+    private fun cardOf(
+        memberId: Long,
+        viewerId: Long = memberId,
+    ) = queries.getBusinessCard(MemberId(viewerId), MemberId(memberId))
+
+    private fun isPublicRow(memberId: Long): Boolean = jdbc.queryForObject("select is_public from business_cards where member_id = ?", Boolean::class.java, memberId)!!
 
     private fun interestsOf(index: Int): List<String> = (1..5).map { "요청$index-관심사$it" }
 
@@ -376,7 +447,7 @@ class BusinessCardMySqlIntegrationTest {
     /** 명함은 한 행이고, 소속·소개·관심사가 모두 같은 한 요청의 것이며 순서가 0부터 이어진다. */
     private fun assertSingleConsistentCard(memberId: Long) {
         assertThat(count("business_cards")).isOne()
-        val card = queries.getBusinessCard(MemberId(memberId))
+        val card = cardOf(memberId)
         val index = requireNotNull(card.introduction).removePrefix("소개").toInt()
         assertThat(card.affiliationName).isEqualTo("회사$index")
         assertThat(card.interests).containsExactlyElementsOf(interestsOf(index))
@@ -412,7 +483,7 @@ class BusinessCardMySqlIntegrationTest {
 
     private fun insertCardRow(memberId: Long) {
         jdbc.update(
-            "insert into business_cards (member_id, introduction, created_at, updated_at) values (?, '남아 있는 명함', now(6), now(6))",
+            "insert into business_cards (member_id, introduction, is_public, created_at, updated_at) values (?, '남아 있는 명함', true, now(6), now(6))",
             memberId,
         )
     }

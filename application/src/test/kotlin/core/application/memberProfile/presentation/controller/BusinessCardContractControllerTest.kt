@@ -6,8 +6,6 @@ import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
 import core.application.common.exception.GlobalExceptionHandler
-import core.application.member.application.service.MemberProfileCardQueryService
-import core.application.member.presentation.controller.MemberProfileCardController
 import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.security.oauth.token.JwtTokenProvider
@@ -68,7 +66,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 /**
  * 명함 API 계약 테스트. 컨트롤러와 실제 서비스를 Fake 포트 위에 올려 HTTP 계약을 확인한다.
  * - 경로·메서드·권한이 고정이고, 현재 기수 역할이 없는 사람(P-GUEST-OLD)은 403 이다.
- * - 익명은 로그인 회원 ID 를 쓰는 경로(/me)에서 401, 경로 변수만 쓰는 디퍼 명함 조회에서 403 이다.
+ * - 모든 경로가 로그인 회원 ID 를 쓰므로 익명은 401 이다.
  * - 저장은 토큰의 회원 본인 명함에만 반영되고, 요청에 넣은 이름·파트·기수·팀은 반영되지 않는다.
  * - OpenAPI 에 경로·응답·스키마가 의도대로 선언된다.
  */
@@ -109,6 +107,7 @@ class BusinessCardContractControllerTest {
                 "GET /v1/members/me/profile/business-card hasAuthority('read:member')",
                 "PUT /v1/members/me/profile/business-card hasAuthority('read:member')",
                 "GET /v1/members/me/profile/business-card/preview hasAuthority('read:member')",
+                "PATCH /v1/members/me/profile/business-card/visibility hasAuthority('read:member')",
                 "GET /v1/members/{memberId}/profile/business-card hasAuthority('read:member')",
             )
     }
@@ -120,18 +119,18 @@ class BusinessCardContractControllerTest {
     }
 
     @Test
-    fun `익명이 내 명함 경로를 부르면 401 이다`() {
+    fun `익명이 명함 경로를 부르면 401 이다`() {
         // @CurrentMemberId 해석이 권한 검사보다 먼저 실패한다.
-        listOf(get(MY_CARD), json(put(MY_CARD), FULL_BODY), get(MY_PREVIEW)).forEach {
+        allEndpoints().forEach {
             mvc.perform(it).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
         }
         assertThat(fixture.cards.all()).isEmpty()
     }
 
     @Test
-    fun `롤링페이퍼 외부인 토큰으로 내 명함 경로를 부르면 403 JWT-403-1 이다`() {
+    fun `롤링페이퍼 외부인 토큰으로 명함 경로를 부르면 403 JWT-403-1 이다`() {
         // 회원 전용 해석기(@CurrentMemberId)가 토큰의 주체 유형을 보고 막는다. read:member 권한이 있어도 같다.
-        listOf(get(MY_CARD), json(put(MY_CARD), FULL_BODY), get(MY_PREVIEW)).forEach {
+        allEndpoints().forEach {
             mvc.perform(authenticated(it, READ_MEMBER, credentials = EXTERNAL_TOKEN))
                 .andExpect(status().isForbidden)
                 .andExpect(jsonPath("$.code").value("JWT-403-1"))
@@ -140,10 +139,32 @@ class BusinessCardContractControllerTest {
     }
 
     @Test
-    fun `익명이 디퍼 명함 조회를 부르면 프로필 카드 조회와 같이 403 이다`() {
-        // 로그인 회원 ID 를 쓰지 않는 경로라 권한 검사(@PreAuthorize)에서 막힌다.
-        listOf(get("/v1/members/2/profile/business-card"), get("/v3/members/2/profile")).forEach {
-            mvc.perform(it).andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
+    fun `비공개로 바꾸면 다른 디퍼는 404 이고 본인은 내 명함과 미리보기를 볼 수 있다`() {
+        mvc.perform(authenticated(json(put(MY_CARD), FULL_BODY), READ_MEMBER))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isPublic").value(true))
+
+        mvc.perform(authenticated(json(patch(MY_VISIBILITY), PRIVATE_BODY), READ_MEMBER))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isPublic").value(false))
+            .andExpect(jsonPath("$.data.introduction").value("서버 개발자입니다"))
+
+        mvc.perform(authenticated(get("/v1/members/1/profile/business-card"), READ_MEMBER, actorMemberId = 2))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("BUSINESS_CARD-404-01"))
+        mvc.perform(authenticated(get(MY_CARD), READ_MEMBER))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.isPublic").value(false))
+        mvc.perform(authenticated(get(MY_PREVIEW), READ_MEMBER)).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `공개 여부 변경은 명함이 있어야 하고 isPublic 이 필수다`() {
+        mvc.perform(authenticated(json(patch(MY_VISIBILITY), PRIVATE_BODY), READ_MEMBER))
+            .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("BUSINESS_CARD-404-01"))
+        listOf("{}", """{"isPublic":null}""", """{"isPublic":"아니요"}""").forEach { body ->
+            mvc.perform(authenticated(json(patch(MY_VISIBILITY), body), READ_MEMBER))
+                .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("GLOBAL-400-01"))
         }
     }
 
@@ -306,6 +327,7 @@ class BusinessCardContractControllerTest {
                 Triple(MY_CARD, "get", listOf("200", "401", "403", "404")),
                 Triple(MY_CARD, "put", listOf("200", "400", "401", "403", "404")),
                 Triple(MY_PREVIEW, "get", listOf("200", "401", "403", "404")),
+                Triple(MY_VISIBILITY, "patch", listOf("200", "400", "401", "403", "404")),
                 Triple("/v1/members/{memberId}/profile/business-card", "get", listOf("200", "400", "401", "403", "404")),
             )
         operations.forEach { (path, method, statuses) ->
@@ -340,6 +362,9 @@ class BusinessCardContractControllerTest {
             .containsExactly("EMPLOYED", "ENROLLED")
         assertThat(schemas["BusinessCardSaveRequest"]["properties"]["interests"]["items"]["type"].asText()).isEqualTo("string")
         assertTrue(schemas["MyBusinessCardResponse"]["properties"].has("registered"), "registered 없음")
+        assertTrue(schemas["MyBusinessCardResponse"]["properties"].path("isPublic").path("nullable").asBoolean(false), "isPublic 없음")
+        assertThat(schemas["BusinessCardVisibilityRequest"]["properties"].fieldNames().asSequence().toList()).containsExactly("isPublic")
+        assertTrue(!schemas["BusinessCardResponse"]["properties"].has("isPublic"), "다른 디퍼용 응답에 isPublic 이 있다")
         assertTrue(!schemas["BusinessCardResponse"]["properties"].has("registered"), "다른 디퍼용 응답에 registered 가 있다")
         assertThat(schemas["BusinessCardResponse"]["properties"]["interests"]["items"]["type"].asText()).isEqualTo("string")
         // null 이 내려갈 수 있는 필드만 nullable 이고, 파트 열거값은 중복 없이 한 번씩만 나온다.
@@ -363,6 +388,7 @@ class BusinessCardContractControllerTest {
             get(MY_CARD),
             json(put(MY_CARD), FULL_BODY),
             get(MY_PREVIEW),
+            json(patch(MY_VISIBILITY), PRIVATE_BODY),
             get("/v1/members/2/profile/business-card"),
         )
 
@@ -412,8 +438,6 @@ class BusinessCardContractControllerTest {
     @Import(
         BusinessCardQueryController::class,
         BusinessCardCommandController::class,
-        // 익명 응답이 프로필 카드 조회와 같은지 비교하려고 함께 올린다.
-        MemberProfileCardController::class,
         GlobalExceptionHandler::class,
         SwaggerConfig::class,
         SwaggerConvertersConfig::class,
@@ -439,9 +463,6 @@ class BusinessCardContractControllerTest {
         @Bean
         fun businessCardCommandService(fixture: BusinessCardTestFixture): BusinessCardCommandService = fixture.commandService
 
-        @Bean
-        fun memberProfileCardQueryService(fixture: BusinessCardTestFixture): MemberProfileCardQueryService = fixture.profileCardQueryService
-
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
             resolvers.add(CurrentMemberIdArgumentResolver(jwtTokenProvider))
         }
@@ -457,6 +478,8 @@ class BusinessCardContractControllerTest {
     private companion object {
         const val MY_CARD = "/v1/members/me/profile/business-card"
         const val MY_PREVIEW = "/v1/members/me/profile/business-card/preview"
+        const val MY_VISIBILITY = "/v1/members/me/profile/business-card/visibility"
+        const val PRIVATE_BODY = """{"isPublic":false}"""
         const val READ_MEMBER = "read:member"
         const val EXTERNAL_TOKEN = "external-member-token"
         const val FULL_BODY =
