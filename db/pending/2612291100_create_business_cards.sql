@@ -3,6 +3,7 @@
 -- =============================================================================
 -- 목적: 회원이 직접 입력하는 명함(소속·소개)과 관심사 목록을 저장하는 테이블 추가
 --       이름·파트·기수·팀은 회원 활동 정보에서 조회하므로 저장하지 않는다
+--       is_public 은 명함 공개 여부다. 처음 등록할 때 앱이 공개(1)로 저장하고 회원이 바꾼다
 -- 선행: 없음
 -- 후행: 없음
 -- 검증: 파일 하단 VERIFY 섹션
@@ -25,6 +26,7 @@ CREATE TABLE IF NOT EXISTS business_cards (
     affiliation_type VARCHAR(32)  NULL,
     affiliation_name VARCHAR(100) NULL,
     introduction     VARCHAR(300) NULL,
+    is_public        BIT(1)       NOT NULL,
     created_at       DATETIME(6)  NOT NULL,
     updated_at       DATETIME(6)  NOT NULL,
     PRIMARY KEY (business_card_id),
@@ -60,6 +62,14 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('business_cards', 'business_card_interests');
 
 -- 기대값: 2
+
+SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME = 'business_cards'
+  AND COLUMN_NAME = 'is_public';
+
+-- 기대값: 1행, is_public / bit / NO / NULL (기본값 없음)
 
 SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_in_index
 FROM information_schema.STATISTICS

@@ -22,7 +22,8 @@ class FakeBusinessCardPersistencePort(
     @Synchronized
     override fun save(card: BusinessCard): BusinessCard {
         onSave(card.memberId)
-        val id = rows[card.memberId]?.id ?: BusinessCardId(sequence.incrementAndGet())
+        val existing = rows[card.memberId]
+        val id = existing?.id ?: BusinessCardId(sequence.incrementAndGet())
         val persisted =
             BusinessCard(
                 id = id,
@@ -31,9 +32,30 @@ class FakeBusinessCardPersistencePort(
                 affiliationName = card.affiliationName,
                 introduction = card.introduction,
                 interests = card.interests.toList(),
+                isPublic = existing?.isPublic ?: card.isPublic,
             )
         rows[card.memberId] = persisted
         return persisted
+    }
+
+    @Synchronized
+    override fun changeVisibility(
+        memberId: MemberId,
+        isPublic: Boolean,
+    ): BusinessCard? {
+        val card = rows[memberId] ?: return null
+        val changed =
+            BusinessCard(
+                id = card.id,
+                memberId = card.memberId,
+                affiliationType = card.affiliationType,
+                affiliationName = card.affiliationName,
+                introduction = card.introduction,
+                interests = card.interests,
+                isPublic = isPublic,
+            )
+        rows[memberId] = changed
+        return changed
     }
 
     @Synchronized

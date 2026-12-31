@@ -33,6 +33,12 @@ interface CoffeeChatSettingPersistencePort {
         isOpen: Boolean,
     )
 
+    /**
+     * 회원이 열어 둔 설정을 기수와 무관하게 모두 닫는다. 열어 둔 설정이 없으면 아무것도 바꾸지 않고, 설정 행을 새로 만들지도 않는다.
+     * 가능한 시간 줄은 건드리지 않는다. 회원 행을 잠근 트랜잭션 안에서만 쓴다.
+     */
+    fun closeAll(memberId: MemberId)
+
     /** 설정의 기수에 열림 여부를 저장하고 그 설정의 가능한 시간 줄을 전부 지운 뒤 주어진 순서대로 다시 넣는다. */
     fun save(setting: CoffeeChatSetting)
 

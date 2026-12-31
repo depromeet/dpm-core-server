@@ -1,5 +1,6 @@
 package core.application.memberProfile.application.service
 
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.member.application.exception.MemberExceptionCode
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
@@ -76,7 +77,7 @@ class BusinessCardQueryServiceTest {
         save(unassigned)
 
         assertThat(service.getMyBusinessCard(unassigned).teamNumber).isNull()
-        assertThat(service.getBusinessCard(unassigned).part).isNull()
+        assertThat(service.getBusinessCard(me, unassigned).part).isNull()
     }
 
     @Test
@@ -98,7 +99,7 @@ class BusinessCardQueryServiceTest {
         // 조회하는 사람(me)의 소셜 링크는 섞이지 않는다.
         fixture.socialBadges.replaceAll(me, listOf(SocialBadge.create(me, SocialBadgeType.GITHUB, "https://github.com/garam")))
 
-        val response = service.getBusinessCard(other)
+        val response = service.getBusinessCard(me, other)
 
         assertThat(response.memberId).isEqualTo(2)
         assertThat(response.name).isEqualTo("나래")
@@ -121,7 +122,7 @@ class BusinessCardQueryServiceTest {
         val other = fixture.deeper(2)
         save(other, affiliationType = null, affiliationName = null, introduction = null, interests = emptyList())
 
-        val response = service.getBusinessCard(other)
+        val response = service.getBusinessCard(me, other)
 
         assertThat(response.affiliationType).isNull()
         assertThat(response.affiliationName).isNull()
@@ -135,7 +136,7 @@ class BusinessCardQueryServiceTest {
         val other = fixture.deeper(2)
         fixture.socialBadges.replaceAll(other, listOf(SocialBadge.create(other, SocialBadgeType.GITHUB, "https://github.com/narae")))
 
-        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code) { service.getBusinessCard(other) }
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code) { service.getBusinessCard(me, other) }
     }
 
     @Test
@@ -145,12 +146,12 @@ class BusinessCardQueryServiceTest {
         // 탈퇴·활동 정지·기수 종료 등으로 현재 기수 활동 회원에서 빠진 경우
         fixture.profiles.remove(2)
 
-        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(other) }
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(me, other) }
     }
 
     @Test
     fun `없는 회원의 명함은 MEMBER-404-04 다`() {
-        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(MemberId(9_999_999)) }
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(me, MemberId(9_999_999)) }
     }
 
     @Test
@@ -159,7 +160,7 @@ class BusinessCardQueryServiceTest {
         fixture.socialBadges.replaceAll(me, listOf(SocialBadge.create(me, SocialBadgeType.GITHUB, "https://github.com/garam")))
 
         // 미리보기 API 는 본인 ID 로 같은 조회를 쓴다.
-        val preview = service.getBusinessCard(me)
+        val preview = service.getBusinessCard(me, me)
 
         assertThat(preview.name).isEqualTo("가람")
         assertThat(preview.introduction).isEqualTo("소개")
@@ -169,6 +170,53 @@ class BusinessCardQueryServiceTest {
 
     @Test
     fun `명함을 등록하지 않은 채 미리보기를 하면 BUSINESS_CARD-404-01 이다`() {
-        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code) { service.getBusinessCard(me) }
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code) { service.getBusinessCard(me, me) }
+    }
+
+    @Test
+    fun `비공개 명함은 다른 디퍼에게 미등록과 같은 오류이고 본인은 조회·미리보기를 할 수 있다`() {
+        val other = fixture.deeper(2)
+        save(me)
+        fixture.commandService.changeMyVisibility(me, isPublic = false)
+
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code) { service.getBusinessCard(other, me) }
+        assertThat(service.getBusinessCard(me, me).introduction).isEqualTo("소개")
+        assertThat(service.getMyBusinessCard(me).isPublic).isFalse()
+
+        fixture.commandService.changeMyVisibility(me, isPublic = true)
+
+        assertThat(service.getBusinessCard(other, me).introduction).isEqualTo("소개")
+    }
+
+    @Test
+    fun `등록 전의 공개 여부는 null 이고 처음 등록하면 공개다`() {
+        assertThat(service.getMyBusinessCard(me).isPublic).isNull()
+
+        save(me)
+
+        assertThat(service.getMyBusinessCard(me).isPublic).isTrue()
+    }
+
+    @Test
+    fun `조회하는 회원이 현재 기수 활동 회원이 아니면 대상과 무관하게 MEMBER-404-04 다`() {
+        val other = fixture.deeper(2)
+        save(other)
+        fixture.loseEligibility(me)
+
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(me, other) }
+        // 자격 없는 회원에게는 대상의 명함 등록 여부도 알려 주지 않는다.
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code) { service.getBusinessCard(me, fixture.deeper(3)) }
+    }
+
+    @Test
+    fun `활성 기수가 없으면 다른 디퍼의 명함은 COHORT-404-1 이고 본인 명함은 그대로 보인다`() {
+        val other = fixture.deeper(2)
+        save(me)
+        save(other)
+        fixture.cohorts.hasActiveCohort = false
+
+        assertThatThrownBy { service.getBusinessCard(me, other) }.isInstanceOf(CohortNotFoundException::class.java)
+        assertThat(service.getBusinessCard(me, me).introduction).isEqualTo("소개")
+        assertThat(service.getMyBusinessCard(me).registered).isTrue()
     }
 }
