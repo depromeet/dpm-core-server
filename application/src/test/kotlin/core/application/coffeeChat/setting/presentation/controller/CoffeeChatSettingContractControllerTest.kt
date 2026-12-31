@@ -428,6 +428,15 @@ class CoffeeChatSettingContractControllerTest {
         listOf("CoffeeChatOpenUpdateRequest", "CoffeeChatAvailableTimesReplaceRequest").forEach { name ->
             assertThat(schemas[name]["properties"]["isOpen"]["type"].asText()).isEqualTo("boolean")
         }
+        listOf(
+            "CoffeeChatSettingResponse",
+            "CoffeeChatAvailableTimesReplaceResponse",
+            "CoffeeChatOpenUpdateRequest",
+            "CoffeeChatAvailableTimesReplaceRequest",
+        ).forEach { name ->
+            assertThat(schemas[name]["properties"]["isOpen"].path("description").asText()).describedAs(name).isNotBlank()
+        }
+        assertThat(schemas["CoffeeChatAvailableTimesReplaceRequest"]["properties"]["isOpen"].path("nullable").asBoolean(false)).isTrue()
         assertThat(schemas["CoffeeChatAvailableTimesReplaceResponse"]["properties"]["autoClosed"]["description"].asText())
             .contains("생략", "null", "false")
     }
