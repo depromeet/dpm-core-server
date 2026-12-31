@@ -501,7 +501,10 @@ class FakeCoffeeChatRequestPersistencePort(
         return request
     }
 
-    /** 저장된 신청의 상태를 조건 없이 바꾼다. 만료 배치처럼 서비스로는 만들 수 없는 변경을 흉내 낼 때 쓴다. */
+    /**
+     * 저장된 신청의 상태를 조건 없이 바꾼다. 만료 배치처럼 서비스로는 만들 수 없는 변경을 흉내 낼 때 쓴다.
+     * 확정으로 바꾸면 첫 후보가 확정 일시가 된다(확정된 신청에는 확정 일시가 있어야 한다).
+     */
     @Synchronized
     fun changeStatus(
         id: CoffeeChatRequestId,
@@ -509,7 +512,14 @@ class FakeCoffeeChatRequestPersistencePort(
         changedAt: Instant,
     ) {
         val current = requireNotNull(rows[id.value])
-        rows[id.value] = current.restored(status = status, statusChangedAt = changedAt)
+        rows[id.value] =
+            current.restored(
+                status = status,
+                statusChangedAt = changedAt,
+                confirmedStartAt =
+                    (current.confirmedStartAt ?: current.currentRound.firstProposedAt)
+                        .takeIf { status == CoffeeChatRequestStatus.CONFIRMED },
+            )
     }
 
     /** 조건부 갱신의 공통 조건: 저장된 상태가 대기이고 응답 기한이 [now] 보다 뒤다. */

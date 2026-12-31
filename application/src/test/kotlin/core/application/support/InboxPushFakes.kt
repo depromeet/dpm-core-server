@@ -105,6 +105,9 @@ class FakeInboxPushDeliveryPersistencePort(
     /** [renewClaim] 이 불릴 때마다 먼저 실행한다. 묶음 사이에 벌어지는 일을 끼워 넣을 때 쓴다. */
     @Volatile var beforeRenewClaim: (() -> Unit)? = null
 
+    /** [markSending] 이 끝날 때마다 실행한다. 준비를 마친 뒤 보내기 직전에 벌어지는 일을 끼워 넣을 때 쓴다. */
+    @Volatile var afterMarkSending: (() -> Unit)? = null
+
     /** 이 작업은 선점할 때 예외를 던진다. */
     val brokenIds = mutableSetOf<InboxPushDeliveryId>()
 
@@ -302,6 +305,7 @@ class FakeInboxPushDeliveryPersistencePort(
                     )
             }
         }
+        afterMarkSending?.invoke()
     }
 
     @Synchronized

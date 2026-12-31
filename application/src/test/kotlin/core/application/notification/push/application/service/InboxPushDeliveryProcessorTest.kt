@@ -1,5 +1,8 @@
 package core.application.notification.push.application.service
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import core.application.support.FakeInboxPushDeliveryPersistencePort
 import core.application.support.FakeInboxPushNotificationStore
 import core.application.support.FakeInboxPushProvider
@@ -27,6 +30,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.slf4j.LoggerFactory
 import org.springframework.transaction.TransactionDefinition
 import java.time.Duration
 import java.time.Instant
@@ -949,6 +953,91 @@ class InboxPushDeliveryProcessorTest {
     }
 
     @Test
+    fun `저장 한도를 넘는 티켓 ID 는 그 기기만 접수 불명으로 남기고 원문을 로그에 쓰지 않는다`() {
+        val atLimit = "B".repeat(InboxPushPolicy.MAX_TICKET_ID_LENGTH)
+        val overLimit = "C".repeat(InboxPushPolicy.MAX_TICKET_ID_LENGTH + 1)
+        listOf("token-a", "token-b", "token-c").forEach { tokens.register(member, it) }
+        provider.tickets["token-b"] = InboxPushTicket.Accepted(atLimit)
+        provider.tickets["token-c"] = InboxPushTicket.Accepted(overLimit)
+        val id = delivery()
+
+        val logs = capturingLogs { assertThat(processor.process(id)).isEqualTo(InboxPushProcessResult.SENT) }
+
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.TICKETED)
+        assertThat(device("token-b").status).isEqualTo(InboxPushDeviceStatus.TICKETED)
+        assertThat(device("token-b").ticketId).isEqualTo(atLimit)
+        assertThat(device("token-c").status).isEqualTo(InboxPushDeviceStatus.UNCERTAIN)
+        assertThat(device("token-c").errorCode).isEqualTo("TICKET_ID_TOO_LONG")
+        assertThat(device("token-c").ticketId).isNull()
+        assertThat(device("token-c").receiptCheckAfter).isNull()
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.COMPLETED)
+        assertThat(provider.sendRequests).hasSize(1)
+        assertThat(logs).isNotEmpty().allSatisfy { event ->
+            assertThat(event.formattedMessage).doesNotContain("CCCC").doesNotContain("token-c")
+            assertThat(event.throwableProxy).isNull()
+        }
+    }
+
+    @Test
+    fun `준비를 마친 뒤 보내기 직전에 유효 시간이 끝나면 보내지 않고 만료로 닫으며 일시 실패는 다시 시도한다`() {
+        tokens.register(member, "token-a")
+        val id = delivery()
+        deliveries.afterMarkSending = { clock.now = validUntil }
+        deliveries.recordFailures = 2
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.CLOSED)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.EXPIRED)
+        assertThat(device("token-a").errorCode).isEqualTo("VALID_UNTIL_PASSED")
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.EXPIRED)
+    }
+
+    @Test
+    fun `보내기 직전에 만료된 묶음을 끝내 닫지 못해도 보내지는 않는다`() {
+        tokens.register(member, "token-a")
+        val id = delivery()
+        deliveries.afterMarkSending = { clock.now = validUntil }
+        deliveries.recordFailures = 3
+
+        assertThat(processor.process(id)).isEqualTo(InboxPushProcessResult.RECORD_FAILED)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.SENDING)
+
+        // 다음 선점에서는 요청이 나갔는지 구분할 수 없어 접수 불명으로 정리하고, 유효 시간이 지났으므로 보내지 않는다.
+        deliveries.afterMarkSending = null
+        clock.now = clock.now.plus(InboxPushPolicy.CLAIM_LEASE)
+        processor.process(id)
+        assertThat(provider.sendRequests).isEmpty()
+        assertThat(device("token-a").status).isEqualTo(InboxPushDeviceStatus.UNCERTAIN)
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.EXPIRED)
+    }
+
+    @Test
+    fun `둘째 묶음을 보내기 직전에 유효 시간이 끝나면 재시도 대기 기기까지 만료로 닫고 접수됐거나 접수 불명인 기기는 남긴다`() {
+        // 묶음은 토큰 해시 순서로 나뉜다. 앞의 두 기기는 첫 묶음에, 마지막 기기는 둘째 묶음에 들어간다.
+        val inOrder = registerOverOneBatch().sortedBy { InboxPushDeviceToken.hash(it) }
+        val (throttled, unknown) = inOrder
+        provider.tickets[throttled] = InboxPushTicket.Throttled("MessageRateExceeded")
+        provider.tickets[unknown] = InboxPushTicket.Unrecognized
+        val id = delivery()
+        var prepared = 0
+        deliveries.afterMarkSending = { if (++prepared == 2) clock.now = validUntil }
+
+        val result = processor.process(id)
+
+        assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
+        assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
+        assertThat(device(throttled).status).isEqualTo(InboxPushDeviceStatus.EXPIRED)
+        assertThat(device(inOrder.last()).status).isEqualTo(InboxPushDeviceStatus.EXPIRED)
+        assertThat(device(unknown).status).isEqualTo(InboxPushDeviceStatus.UNCERTAIN)
+        assertThat(deliveries.devices().count { it.status == InboxPushDeviceStatus.TICKETED })
+            .isEqualTo(InboxPushPolicy.SEND_BATCH_SIZE - 2)
+        assertThat(deliveries.delivery(id).status).isEqualTo(InboxPushDeliveryStatus.EXPIRED)
+    }
+
+    @Test
     fun `무효 응답이 온 기기는 요청할 때의 등록 행만 지우고 같은 회원의 다른 기기와 다른 회원의 등록은 남긴다`() {
         tokens.register(member, "token-a")
         val kept = tokens.register(member, "token-b")
@@ -993,6 +1082,19 @@ class InboxPushDeliveryProcessorTest {
         notifications.record(member, notification)
         deliveries.createIfAbsent(listOf(member), notification.area, notification.dedupKey, validUntil, now, now)
         return deliveries.deliveries().single().id
+    }
+
+    /** [action] 을 실행하는 동안 처리기가 남긴 로그를 모은다. */
+    private fun capturingLogs(action: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(InboxPushDeliveryProcessor::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            action()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.toList()
     }
 
     private fun device(token: String) = deliveries.device(InboxPushDeviceToken.hash(token))
