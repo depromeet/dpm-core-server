@@ -233,6 +233,32 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     }
 
     @Test
+    fun `회원 영구 삭제가 먼저 회원 행을 잠그면 명함 비공개 전환은 기다렸다가 MEMBER-404-04 로 끝난다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        val purge = holdOpen { purge(1) }
+        val hide = pool.submit(Callable { runCatching { businessCards.changeMyVisibility(memberId, isPublic = false) } })
+        assertWaitingForLock(hide, "비공개 전환")
+        purge.commit()
+
+        assertCode(hide.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND, "비공개 전환")
+        assertNothingLeftAfterPurge()
+    }
+
+    @Test
+    fun `명함 비공개 전환이 먼저 회원 행을 잠그면 회원 영구 삭제는 기다렸다가 명함과 닫힌 설정을 함께 지운다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        val hide = holdOpen { businessCards.changeMyVisibility(memberId, isPublic = false) }
+        val purge = pool.submit(Callable { runCatching { readCommitted().executeWithoutResult { purge(1) } } })
+        assertWaitingForLock(purge, "영구 삭제")
+
+        assertThat(hide.commit().isPublic).isFalse()
+        purge.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
+        assertNothingLeftAfterPurge()
+    }
+
+    @Test
     fun `READ_COMMITTED 트랜잭션에서 회원 행을 잠근 뒤 읽은 isOpen 은 잠금을 기다리는 동안 커밋된 닫힘을 반영한다`() {
         commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
 
@@ -522,6 +548,13 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     private fun purge(memberId: Long) {
         check(members.lockApprovalTargets(listOf(memberId)).isNotEmpty())
         members.hardDeleteById(MemberId(memberId))
+    }
+
+    private fun assertNothingLeftAfterPurge() {
+        assertThat(fixture.count("select count(*) from members where member_id = 1")).isZero()
+        assertThat(fixture.count("select count(*) from business_cards where member_id = 1")).isZero()
+        assertThat(fixture.settingCount(1)).isZero()
+        assertThat(fixture.orphanRows()).isZero()
     }
 
     private fun assertFinallyClosedWithoutTimes() {
