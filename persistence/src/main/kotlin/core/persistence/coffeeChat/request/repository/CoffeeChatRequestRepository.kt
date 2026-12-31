@@ -53,6 +53,7 @@ class CoffeeChatRequestRepository(
                     .insertInto(COFFEE_CHAT_REQUESTS)
                     .set(COFFEE_CHAT_REQUESTS.COHORT_ID, request.cohortId.value)
                     .set(COFFEE_CHAT_REQUESTS.REQUESTER_MEMBER_ID, request.requesterId.value)
+                    .set(COFFEE_CHAT_REQUESTS.REQUESTER_IS_TEST_ACCOUNT, request.requesterIsTestAccount)
                     .set(COFFEE_CHAT_REQUESTS.RECEIVER_MEMBER_ID, request.receiverId.value)
                     .set(COFFEE_CHAT_REQUESTS.STATUS, request.status.name)
                     .set(COFFEE_CHAT_REQUESTS.STATUS_CHANGED_AT, request.statusChangedAt.toUtc())
@@ -273,6 +274,7 @@ class CoffeeChatRequestRepository(
             id = CoffeeChatRequestId(requireNotNull(request.coffeeChatRequestId)),
             cohortId = CohortId(requireNotNull(request.cohortId)),
             requesterId = MemberId(requireNotNull(request.requesterMemberId)),
+            requesterIsTestAccount = requireNotNull(request.requesterIsTestAccount),
             receiverId = MemberId(requireNotNull(request.receiverMemberId)),
             status = CoffeeChatRequestStatus.valueOf(requireNotNull(request.status)),
             statusChangedAt = requireNotNull(request.statusChangedAt).toInstant(),

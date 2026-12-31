@@ -33,6 +33,10 @@
 --         응답 기한이 지난 PENDING 신청은 상태를 바꾸는 배치가 돌기 전이라도 애플리케이션이 만료로 다룬다.
 --       [요청 키] request_key 는 같은 신청을 다시 보냈을 때 한 건만 만들기 위한 값(UUID 소문자 표기)이다.
 --         신청자 한 명 안에서만 유일하다. 키 없이 만든 신청은 NULL 이며 유니크 제약에 걸리지 않는다.
+--       [QA 계정] requester_is_test_account 는 신청할 때 신청자의 가입 이메일이 QA 계정(@dpm.test)이었는지다.
+--         QA 계정의 신청을 응답률·평균 응답 시간에서 빼는 데 쓴다. 탈퇴하면 members.signup_email 이 익명 주소로 바뀌어
+--         나중에는 알 수 없으므로 신청할 때 남기고 바꾸지 않는다. 이메일 원문은 저장하지 않는다.
+--         기본값을 두지 않아, 값을 정하지 않은 INSERT 는 일반 회원의 신청으로 저장되지 않고 실패한다.
 --       [개인정보] story(이야기)와 open_chat_url(오픈채팅 링크)은 두 당사자만 봐야 하는 값이다.
 --         open_chat_url 은 일정이 확정된 뒤에만 응답에 내보낸다.
 --       [시각] 모든 DATETIME(6) 은 다른 테이블과 같이 UTC 기준이다.
@@ -63,6 +67,7 @@ CREATE TABLE IF NOT EXISTS coffee_chat_requests (
     coffee_chat_request_id BIGINT       NOT NULL AUTO_INCREMENT,
     cohort_id              BIGINT       NOT NULL COMMENT 'cohorts.cohort_id (논리 참조). 신청이 만들어진 기수',
     requester_member_id    BIGINT       NOT NULL COMMENT '신청자. members.member_id',
+    requester_is_test_account BIT(1)    NOT NULL COMMENT '신청할 때 신청자가 QA 계정이었는지. 통계 제외용',
     receiver_member_id     BIGINT       NOT NULL COMMENT '신청을 받은 회원. members.member_id',
     status                 VARCHAR(30)  NOT NULL COMMENT 'PENDING, CONFIRMED, REJECTED, EXPIRED',
     status_changed_at      DATETIME(6)  NOT NULL COMMENT '지금 상태가 된 시각',
@@ -137,7 +142,8 @@ WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME IN ('coffee_chat_requests', 'coffee_chat_request_rounds')
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
--- 기대값: coffee_chat_requests 17개 컬럼(request_key varchar(36) YES 만 NULL 허용, story varchar(300) NO,
+-- 기대값: coffee_chat_requests 18개 컬럼(request_key varchar(36) YES 만 NULL 허용,
+--         requester_is_test_account bit(1) NO, story varchar(300) NO,
 --         open_chat_url varchar(255) NO, place_map_url varchar(1000) NO),
 --         coffee_chat_request_rounds 9개 컬럼(모두 NO)
 
