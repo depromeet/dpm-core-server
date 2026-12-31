@@ -4,6 +4,7 @@ import core.application.coffeeChat.banner.application.dto.CoffeeChatBannerSaveCo
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.coffeeChat.banner.application.service.CoffeeChatVisibleBannerReader
 import core.application.cohort.application.service.CohortQueryService
 import core.application.image.FakeImagePersistencePort
 import core.application.image.FakeImageStoragePort
@@ -232,7 +233,7 @@ class CoffeeChatBannerTestFixture(
         CoffeeChatBannerQueryService(
             banners,
             cohortQueryService,
-            members.profileCards,
+            CoffeeChatVisibleBannerReader(banners, cohortQueryService, members.profileCards),
             imageQueryService,
             members.managerVerifier,
             clock,

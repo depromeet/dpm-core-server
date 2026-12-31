@@ -7,6 +7,7 @@ import core.application.coffeeChat.banner.FakeCoffeeChatBannerPersistencePort
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.coffeeChat.banner.application.service.CoffeeChatVisibleBannerReader
 import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
@@ -506,6 +507,7 @@ class CoffeeChatBannerContractControllerTest {
         CoffeeChatBannerQueryController::class,
         CoffeeChatBannerCommandController::class,
         CoffeeChatBannerQueryService::class,
+        CoffeeChatVisibleBannerReader::class,
         CoffeeChatBannerCommandService::class,
         ImageQueryService::class,
         GlobalExceptionHandler::class,

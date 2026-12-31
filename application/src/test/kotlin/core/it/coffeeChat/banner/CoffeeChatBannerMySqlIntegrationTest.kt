@@ -68,6 +68,8 @@ class CoffeeChatBannerMySqlIntegrationTest {
 
     @Autowired lateinit var probedClock: ProbedClock
 
+    @Autowired lateinit var probedProfileCards: ProbedMemberProfileCards
+
     @Autowired lateinit var banners: CoffeeChatBannerPersistencePort
 
     @Autowired lateinit var commandService: CoffeeChatBannerCommandService
@@ -88,6 +90,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
     fun fixture() {
         clock.now = now
         probedClock.onInstant = null
+        probedProfileCards.afterRead = null
         storage.calls.clear()
         // DDL 은 암묵적으로 커밋되므로 트랜잭션 밖인 여기서 실행한다
         DeploymentSqlSchema.recreate(jdbc, "2612291300_coffee_chat_banners.sql", listOf("coffee_chat_banners"))
@@ -356,6 +359,57 @@ class CoffeeChatBannerMySqlIntegrationTest {
     }
 
     @Test
+    fun `자격을 확인한 직후 활동 정지와 새 배너 등록이 커밋돼도 정지된 회원에게 새 배너와 이미지 읽기 URL 을 주지 않는다`() {
+        val existing = insertBanner(19, displayOrder = 1)
+        var later = 0L
+
+        val visible =
+            visibleIdsWithCommitAfterEligibilityCheck {
+                jdbc.update("update member_cohort_activities set status = 'SUSPENDED' where member_id = ? and cohort_id = 19", DEEPER.value)
+                later = insertBanner(19, displayOrder = 0)
+            }
+
+        // 자격을 확인한 시점의 배너만 준다. 정지 뒤에 등록된 배너는 이 회원이 활동 회원이던 시점에 없던 배너다.
+        assertThat(visible).containsExactly(existing).doesNotContain(later)
+        assertThat(storage.calls).hasSize(1)
+
+        // 정지가 커밋된 뒤에 시작한 조회는 아무것도 받지 못하고 읽기 URL 도 더 만들지 않는다
+        assertThat(visibleIds(DEEPER)).isEmpty()
+        assertThat(storage.calls).hasSize(1)
+        assertThat(visibleIds(ORGANIZER)).containsExactly(later, existing)
+    }
+
+    @Test
+    fun `자격을 확인한 직후 활성 기수가 바뀌고 이전 기수 배너가 등록돼도 그 배너를 주지 않는다`() {
+        val existing = insertBanner(19, displayOrder = 1)
+        var later = 0L
+
+        val visible =
+            visibleIdsWithCommitAfterEligibilityCheck {
+                activate(18)
+                later = insertBanner(19, displayOrder = 0)
+            }
+
+        assertThat(visible).containsExactly(existing).doesNotContain(later)
+        assertThat(storage.calls).hasSize(1)
+        assertThat(visibleIds(DEEPER)).isEmpty()
+    }
+
+    @Test
+    fun `배너 조회의 자격 확인은 읽기 전용 REPEATABLE READ 트랜잭션 안이고 이미지 읽기 URL 은 트랜잭션 밖에서 만든다`() {
+        insertBanner(19, displayOrder = 0)
+        val readOnlyAtEligibilityCheck = mutableListOf<Boolean>()
+        probedProfileCards.afterRead = { readOnlyAtEligibilityCheck += TransactionSynchronizationManager.isCurrentTransactionReadOnly() }
+
+        // 시각은 두 번 읽는다. 자격을 확인한 뒤 노출 기간을 판정할 때와, 이미지 읽기 URL 의 만료 시각을 정할 때다.
+        val states = connectionStateInService { assertThat(visibleIds(DEEPER)).hasSize(1) }
+
+        assertThat(readOnlyAtEligibilityCheck).containsExactly(true)
+        assertThat(states).containsExactly("트랜잭션 안 REPEATABLE-READ", "트랜잭션 밖 REPEATABLE-READ")
+        assertThat(storage.calls).hasSize(1)
+    }
+
+    @Test
     fun `현재 활성 기수의 운영진이 아니면 등록·수정·관리 조회가 거절되고 아무것도 바뀌지 않는다`() {
         val existing = insertBanner(19, displayOrder = 0)
 
@@ -507,6 +561,20 @@ class CoffeeChatBannerMySqlIntegrationTest {
         assertThat(onUpdate).isNotEmpty().containsOnly("트랜잭션 안 READ-COMMITTED")
         // 트랜잭션이 끝난 연결은 기본 수준으로 돌아간다
         assertThat(isolationLevel()).isEqualTo("REPEATABLE-READ")
+    }
+
+    /** 회원 자격을 확인한 직후 [commit] 을 다른 연결의 트랜잭션에서 커밋하고, 그 조회가 돌려준 배너를 본다. */
+    private fun visibleIdsWithCommitAfterEligibilityCheck(commit: () -> Unit): List<Long> {
+        val otherTransaction =
+            TransactionTemplate(transactionManager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
+        var committed = 0
+        probedProfileCards.afterRead = {
+            // 아래 커밋 뒤의 확인 조회가 다시 끼어들지 않게 한 번만 실행한다
+            probedProfileCards.afterRead = null
+            otherTransaction.executeWithoutResult { commit() }
+            committed++
+        }
+        return visibleIds(DEEPER).also { assertThat(committed).isEqualTo(1) }
     }
 
     /** [action] 을 실행하는 동안 서비스가 시각을 읽는 시점마다, 그 스레드의 트랜잭션 여부와 연결의 격리 수준을 모은다. */

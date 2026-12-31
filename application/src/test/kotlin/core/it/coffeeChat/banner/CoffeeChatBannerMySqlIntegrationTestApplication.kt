@@ -3,6 +3,7 @@ package core.it.coffeeChat.banner
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.coffeeChat.banner.application.service.CoffeeChatVisibleBannerReader
 import core.application.cohort.application.service.CohortCommandService
 import core.application.cohort.application.service.CohortQueryService
 import core.application.cohort.application.service.CohortRoleService
@@ -13,6 +14,10 @@ import core.application.image.application.service.ImageQueryService
 import core.application.member.application.service.MemberActivityService
 import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.MutableClock
+import core.domain.cohort.vo.CohortId
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
+import core.domain.member.port.outbound.query.MemberProfileCard
+import core.domain.member.vo.MemberId
 import core.persistence.authorization.repository.RoleRepository
 import core.persistence.coffeeChat.banner.repository.CoffeeChatBannerRepository
 import core.persistence.cohort.repository.CohortRepository
@@ -61,6 +66,7 @@ import java.time.ZoneId
     CoffeeChatBannerManagerVerifier::class,
     CoffeeChatBannerCommandService::class,
     CoffeeChatBannerQueryService::class,
+    CoffeeChatVisibleBannerReader::class,
 )
 class CoffeeChatBannerMySqlIntegrationTestApplication {
     @Bean
@@ -71,11 +77,28 @@ class CoffeeChatBannerMySqlIntegrationTestApplication {
     @Primary
     fun probedClock(clock: MutableClock): ProbedClock = ProbedClock(clock)
 
+    /** 배너 조회에는 이 포트가 주입된다. 자격은 실제 저장소([MemberProfileCardRepository])가 판정한다. */
+    @Bean
+    @Primary
+    fun probedMemberProfileCards(repository: MemberProfileCardRepository): ProbedMemberProfileCards = ProbedMemberProfileCards(repository)
+
     @Bean
     fun imageStoragePort(): FakeImageStoragePort = FakeImageStoragePort()
 
     @Bean
     fun imageStorageProperties(): ImageStorageProperties = ImageStorageProperties()
+}
+
+/** 회원 자격을 확인한 직후에 테스트가 끼어들 수 있게 한 포트. 자격 확인과 배너 조회 사이에 다른 트랜잭션이 커밋되는 순서를 만든다. */
+class ProbedMemberProfileCards(
+    private val delegate: MemberProfileCardPersistencePort,
+) : MemberProfileCardPersistencePort {
+    @Volatile var afterRead: (() -> Unit)? = null
+
+    override fun findCurrentCohortProfile(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): MemberProfileCard? = delegate.findCurrentCohortProfile(memberId, cohortId).also { afterRead?.invoke() }
 }
 
 /**
