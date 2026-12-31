@@ -130,6 +130,7 @@ class CoffeeChatHomeTestFixture(
                     id = CoffeeChatRequestId(Long.MAX_VALUE),
                     cohortId = CoffeeChatRequestTestFixture.COHORT,
                     requesterId = MemberId(requesterId),
+                    requesterIsTestAccount = false,
                     receiverId = MemberId(receiverId),
                     status = CoffeeChatRequestStatus.PENDING,
                     statusChangedAt = requestedAt,
