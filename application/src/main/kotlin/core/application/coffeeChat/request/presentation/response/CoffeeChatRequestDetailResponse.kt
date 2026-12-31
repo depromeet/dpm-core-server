@@ -148,7 +148,8 @@ data class CoffeeChatRequestCounterpartResponse(
     @field:Schema(
         description =
             "상대의 명함. 디퍼 명함 조회(GET /v1/members/{memberId}/profile/business-card)와 같은 내용이다. " +
-                "상대가 명함을 등록하지 않았거나 지금은 현재 기수 활동 회원이 아니면 null",
+                "그 조회로 볼 수 없는 명함이면 null 이다" +
+                "(상대가 명함을 등록하지 않았거나 비공개로 둠, 조회하는 회원이나 상대가 지금은 현재 기수 활동 회원이 아님, 활성 기수가 없음)",
         nullable = true,
     )
     val businessCard: BusinessCardResponse?,

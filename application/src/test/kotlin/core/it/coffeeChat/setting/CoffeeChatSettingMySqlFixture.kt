@@ -46,15 +46,19 @@ internal class CoffeeChatSettingMySqlFixture(
         if (card) card(memberId)
     }
 
-    /** 회원의 명함을 등록한다. 커피챗 설정은 명함이 있는지만 보므로 관심사는 넣지 않는다. */
-    fun card(memberId: Long) {
+    /** 회원의 명함을 등록한다. 커피챗 설정은 명함이 있고 공개인지만 보므로 관심사는 넣지 않는다. */
+    fun card(
+        memberId: Long,
+        isPublic: Boolean = true,
+    ) {
         jdbc.update(
             "insert into business_cards " +
-                "(member_id, affiliation_type, affiliation_name, introduction, created_at, updated_at) " +
-                "values (?, 'EMPLOYED', ?, ?, now(6), now(6))",
+                "(member_id, affiliation_type, affiliation_name, introduction, is_public, created_at, updated_at) " +
+                "values (?, 'EMPLOYED', ?, ?, ?, now(6), now(6))",
             memberId,
             "회사$memberId",
             "소개$memberId",
+            isPublic,
         )
     }
 
@@ -192,6 +196,13 @@ internal class CoffeeChatSettingMySqlFixture(
             "select count(*) from coffee_chat_settings s where s.is_open = true and not exists " +
                 "(select 1 from coffee_chat_available_times t " +
                 "where t.coffee_chat_setting_id = s.coffee_chat_setting_id)",
+        )
+
+    /** 불변식 위반: 명함이 비공개인데 열려 있는 설정 수. */
+    fun openWithPrivateCard(): Int =
+        count(
+            "select count(*) from coffee_chat_settings s join business_cards c on c.member_id = s.member_id " +
+                "where s.is_open = true and c.is_public = false",
         )
 
     /** 설정 행 없이 남은 가능한 시간 줄, 회원 행 없이 남은 설정 행의 합. 외래키가 살아 있으면 항상 0 이다. */

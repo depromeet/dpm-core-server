@@ -53,7 +53,13 @@ class CoffeeChatDeeperTestFixture(
 
     val settingQueryService = CoffeeChatSettingQueryService(settings, cohorts)
     val businessCardQueryService =
-        BusinessCardQueryService(cards, socialBadges, MemberProfileCardQueryService(profiles, cohorts))
+        BusinessCardQueryService(
+            cards,
+            socialBadges,
+            MemberProfileCardQueryService(profiles, cohorts),
+            profiles,
+            cohorts,
+        )
     val eligibilityChecker =
         CoffeeChatRequestEligibilityChecker(settingQueryService, profiles, cards, cohorts, requestHistory)
     val queryService =
@@ -101,6 +107,11 @@ class CoffeeChatDeeperTestFixture(
                 interests = listOf("커피"),
             ),
         )
+    }
+
+    /** 등록된 명함을 비공개로 바꾼다. 커피챗 설정은 그대로 두어, 열린 설정이 남은 상태에서도 막히는지 볼 수 있게 한다. */
+    fun hideCard(memberId: MemberId) {
+        checkNotNull(cards.changeVisibility(memberId, isPublic = false))
     }
 
     /** 회원의 [cohort] 기수 설정을 그대로 넣는다. 이전 기수에 남은 설정을 만들 때도 쓴다. */

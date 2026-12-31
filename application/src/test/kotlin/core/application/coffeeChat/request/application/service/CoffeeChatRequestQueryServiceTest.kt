@@ -45,7 +45,7 @@ class CoffeeChatRequestQueryServiceTest {
         assertThat(detail.counterpart.memberId).isEqualTo(2L)
         assertThat(detail.counterpart.name).isEqualTo("디퍼2")
         assertThat(detail.counterpart.part).isEqualTo(MemberPart.DESIGN)
-        assertThat(detail.counterpart.businessCard).isEqualTo(fixture.deepers.businessCardQueryService.getBusinessCard(receiver))
+        assertThat(detail.counterpart.businessCard).isEqualTo(fixture.deepers.businessCardQueryService.getBusinessCard(requester, receiver))
         assertThat(detail.currentRound.roundNo).isEqualTo(1)
         assertThat(detail.currentRound.firstProposedAt).isEqualTo(FIRST_PROPOSED_AT)
         assertThat(detail.currentRound.secondProposedAt).isEqualTo(SECOND_PROPOSED_AT)
@@ -228,14 +228,42 @@ class CoffeeChatRequestQueryServiceTest {
     }
 
     @Test
-    fun `조회하는 회원이 현재 기수 활동 회원이 아니어도 자기 신청은 볼 수 있다`() {
+    fun `조회하는 회원이 현재 기수 활동 회원이 아니어도 자기 신청은 보이고 상대의 명함만 빠진다`() {
         val request = pending()
         fixture.deepers.loseEligibility(requester)
 
         val detail = service.getDetail(requester, request.requireId())
 
         assertThat(detail.direction).isEqualTo(CoffeeChatRequestDirection.SENT)
-        assertThat(detail.counterpart.businessCard).isNotNull()
+        assertThat(detail.counterpart.name).isEqualTo("디퍼2")
+        assertThat(detail.counterpart.businessCard).isNull()
+    }
+
+    @Test
+    fun `상대가 명함을 비공개로 바꿔도 신청은 그대로 보이고 응답할 수 있으며 명함만 빠진다`() {
+        val request = pending()
+        fixture.deepers.hideCard(requester)
+
+        val received = service.getDetail(receiver, request.requireId())
+        assertThat(received.counterpart.name).isEqualTo("디퍼1")
+        assertThat(received.counterpart.businessCard).isNull()
+        assertThat(received.availableActions).containsExactly(CoffeeChatRequestAction.ACCEPT, CoffeeChatRequestAction.REJECT)
+        // 비공개로 바꾼 본인이 보는 상대의 명함은 그대로다.
+        assertThat(service.getDetail(requester, request.requireId()).counterpart.businessCard?.memberId).isEqualTo(2L)
+
+        fixture.responseService.accept(receiver, request.requireId(), CoffeeChatRequestAcceptRequest(MONDAY_20))
+        assertThat(service.getDetail(receiver, request.requireId()).status).isEqualTo(CoffeeChatRequestStatus.CONFIRMED)
+    }
+
+    @Test
+    fun `활성 기수가 없어도 신청은 보이고 명함만 빠진다`() {
+        val request = pending()
+        fixture.deepers.deactivateAllCohorts()
+
+        val detail = service.getDetail(requester, request.requireId())
+
+        assertThat(detail.counterpart.memberId).isEqualTo(2L)
+        assertThat(detail.counterpart.businessCard).isNull()
     }
 
     @Test

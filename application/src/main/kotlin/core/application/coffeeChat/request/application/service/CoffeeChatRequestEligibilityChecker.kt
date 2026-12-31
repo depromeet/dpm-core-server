@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional
  * 1. 신청자가 현재 기수 활동 회원이 아니면 판정하지 않고 MEMBER-404-04 로 끝낸다(커피챗 설정 API 의 호출자 자격과 같다).
  * 2. 본인에게 신청 → [CoffeeChatRequestBlockReason.SELF]
  * 3. 신청자가 명함을 등록하지 않음 → [CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED]
- * 4. 상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않음 → [CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE]
+ * 4. 상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않았거나 비공개로 둠 → [CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE]
  * 5. 상대가 이번 기수에 커피챗을 열어 두지 않음 → [CoffeeChatRequestBlockReason.TARGET_CLOSED]
  * 6. 신청 이력에 따른 제한(같은 상대 대기 중, 거절·만료 후 7일 이내와 재신청 가능 시각, 보낸 대기 3건).
  *    [CoffeeChatRequestHistoryQueryUseCase] 구현(CoffeeChatRequestHistoryQueryService)이 맡는다.
@@ -36,9 +36,10 @@ import org.springframework.transaction.annotation.Transactional
  *   그 사유 뒤에 가려진다. 본인(2번)을 먼저 보는 것은 내 명함 미리보기가 언제나 SELF 로 나오게 하려는 것이다.
  * - 상대의 명함은 4번에서 상대 자격과 함께 본다. 명함이 없는 활동 회원은 디퍼 목록에 나오지 않고 명함 상세도
  *   BUSINESS_CARD-404-01 이므로, 회원 ID 로 직접 신청해도 "신청할 수 없는 상대"로 같은 취급을 한다.
+ *   명함을 비공개로 둔 상대도 목록과 상세가 같으므로 여기서도 같다. 신청자 본인의 공개 여부는 보지 않는다.
  *   열어 둔 설정 행이 남아 있어도(명함 없이 열 수 없게 되기 전에 만들어진 행) 마찬가지다.
  * - 명함 존재는 명함 저장소([BusinessCardPersistencePort.findByMemberId])로 확인한다. 명함은 한 번 만들면
- *   회원 영구 삭제 말고는 지워지지 않고, 명함 저장과 회원 영구 삭제는 모두 그 회원 행을 먼저 잠근다.
+ *   회원 영구 삭제 말고는 지워지지 않고, 명함 저장·공개 여부 변경과 회원 영구 삭제는 모두 그 회원 행을 먼저 잠근다.
  *
  * 신청자가 자기 커피챗을 열어 두었는지는 보지 않는다. 본인이 닫아 두어도 다른 사람에게 신청할 수 있다.
  *
@@ -98,21 +99,20 @@ class CoffeeChatRequestEligibilityChecker(
         memberProfileCardPersistencePort.findCurrentCohortProfile(requesterId, cohortId)
             ?: throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
         if (requesterId == targetId) return blocked(CoffeeChatRequestBlockReason.SELF)
-        if (!hasBusinessCard(requesterId)) {
+        if (businessCardPersistencePort.findByMemberId(requesterId) == null) {
             return blocked(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
         }
         memberProfileCardPersistencePort.findCurrentCohortProfile(targetId, cohortId)
             ?: return blocked(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
-        if (!hasBusinessCard(targetId)) return blocked(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        if (businessCardPersistencePort.findByMemberId(targetId)?.isVisibleTo(requesterId) != true) {
+            return blocked(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        }
         if (!coffeeChatSettingQueryUseCase.isOpen(targetId, cohortId)) {
             return blocked(CoffeeChatRequestBlockReason.TARGET_CLOSED)
         }
         return requestHistoryQueryUseCase?.judgeByHistory(requesterId, targetId)
             ?: CoffeeChatRequestEligibility.requestable()
     }
-
-    private fun hasBusinessCard(memberId: MemberId): Boolean =
-        businessCardPersistencePort.findByMemberId(memberId) != null
 
     private fun blocked(reason: CoffeeChatRequestBlockReason): CoffeeChatRequestEligibility =
         CoffeeChatRequestEligibility.blocked(reason)
