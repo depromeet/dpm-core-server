@@ -80,7 +80,8 @@ class CoffeeChatBannerMySqlIntegrationTestApplication {
     /** 배너 조회에는 이 포트가 주입된다. 자격은 실제 저장소([MemberProfileCardRepository])가 판정한다. */
     @Bean
     @Primary
-    fun probedMemberProfileCards(repository: MemberProfileCardRepository): ProbedMemberProfileCards = ProbedMemberProfileCards(repository)
+    fun probedMemberProfileCards(repository: MemberProfileCardRepository): ProbedMemberProfileCards =
+        ProbedMemberProfileCards(repository)
 
     @Bean
     fun imageStoragePort(): FakeImageStoragePort = FakeImageStoragePort()
