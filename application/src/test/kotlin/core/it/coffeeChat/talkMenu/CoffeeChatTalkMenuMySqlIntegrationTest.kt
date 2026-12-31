@@ -1,6 +1,8 @@
 package core.it.coffeeChat.talkMenu
 
+import core.application.authorization.application.service.RoleQueryService
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuCommandService
+import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuManagerVerifier.Companion.MANAGE_PERMISSION
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuQueryService
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuSelectionService
 import core.application.coffeeChat.talkMenu.presentation.response.CoffeeChatTalkMenuBoardResponse
@@ -72,6 +74,8 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
     @Autowired lateinit var queryService: CoffeeChatTalkMenuQueryService
 
     @Autowired lateinit var selectionService: CoffeeChatTalkMenuSelectionService
+
+    @Autowired lateinit var roleQueryService: RoleQueryService
 
     @Autowired lateinit var purgeService: MemberPurgeService
 
@@ -481,6 +485,25 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
             assertCode("GLOBAL-403-01") { queryService.getManagementMenus(MemberId(memberId)) }
         }
         assertThat(fixture.menuCount()).isZero()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 번호가 가장 큰 기수의 운영진은 권한 검사를 통과해 404 를 받고 이전 기수 운영진은 권한이 없다`() {
+        val deepers = fixture.requests.deepers
+        deepers.member(8, "SERVER")
+        deepers.join(8, PREVIOUS_COHORT, roleId = ORGANIZER_ROLE)
+        commandService.replaceMenus(organizer, CONTENTS)
+        val before = fixture.menuRows()
+        jdbc.update("update cohorts set is_active = false")
+
+        // 토큰의 권한은 활성 기수가 없으면 번호가 가장 큰 기수로 계산한다. 관리 API 의 권한 검사가 보는 값이다.
+        assertThat(roleQueryService.getPermissionsByMemberId(organizer)).contains(MANAGE_PERMISSION)
+        assertThat(roleQueryService.getPermissionsByMemberId(MemberId(8))).doesNotContain(MANAGE_PERMISSION)
+
+        // 권한 검사를 통과해도 활성 기수를 대신할 기수를 고르지 않는다. 조회도 교체도 되지 않는다.
+        assertCode("COHORT-404-1") { queryService.getManagementMenus(organizer) }
+        assertCode("COHORT-404-1") { commandService.replaceMenus(organizer, CONTENTS.reversed()) }
+        assertThat(fixture.menuRows()).isEqualTo(before)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package core.it.coffeeChat.talkMenu
 
+import core.application.authorization.application.service.RoleQueryService
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuCommandService
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuManagerVerifier
 import core.application.coffeeChat.talkMenu.application.service.CoffeeChatTalkMenuQueryService
@@ -56,6 +57,7 @@ import java.time.Instant
     RoleRepository::class,
     MemberActivityService::class,
     CurrentCohortRoleResolver::class,
+    RoleQueryService::class,
     CoffeeChatRequestRepository::class,
     CoffeeChatTalkMenuRepository::class,
     CoffeeChatTalkMenuSelectionRepository::class,

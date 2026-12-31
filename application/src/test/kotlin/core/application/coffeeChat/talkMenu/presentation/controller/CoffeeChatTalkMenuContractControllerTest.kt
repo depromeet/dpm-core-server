@@ -371,11 +371,13 @@ class CoffeeChatTalkMenuContractControllerTest {
     }
 
     @Test
-    fun `활성 기수가 없으면 관리 API 는 404 다`() {
+    fun `활성 기수가 없으면 권한 검사를 통과한 운영진에게 관리 API 는 404 이고 권한이 없으면 403 이다`() {
+        // 활성 기수가 없을 때 누가 권한 검사를 통과하는지는 실제 권한 계산을 쓰는 MySQL 통합 테스트가 본다.
         fixture.cohorts.active = null
 
         managementCalls().forEach { (label, call) ->
             expect(authenticated(call(), ORGANIZER, MANAGER), 404, "COHORT-404-1", label)
+            expect(authenticated(call(), ORGANIZER), 403, "GLOBAL-403-01", label)
         }
     }
 
