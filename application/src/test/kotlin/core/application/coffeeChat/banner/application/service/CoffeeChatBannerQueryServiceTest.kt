@@ -111,6 +111,20 @@ class CoffeeChatBannerQueryServiceTest {
     }
 
     @Test
+    fun `현재 기수 소속이 남아 있어도 활동 자격이 없으면 배너를 받지 않고 이미지 읽기 URL 도 만들지 않는다`() {
+        val inactiveMember = MemberId(8L)
+        fixture.stubMember(inactiveMember, listOf(cohortId), active = false)
+        fixture.saveBanner(cohortId, imageId)
+
+        assertThat(fixture.queryService.getHomeBanners(inactiveMember).banners).isEmpty()
+        assertThat(fixture.storage.calls).isEmpty()
+        assertThat(fixture.banners.visibleQueries).isEmpty()
+
+        assertThat(fixture.queryService.getHomeBanners(deeper).banners).hasSize(1)
+        assertThat(fixture.storage.calls).containsExactly("par-read")
+    }
+
+    @Test
     fun `이전 기수와 현재 기수에 모두 속한 회원은 현재 기수 배너만 받는다`() {
         // 기수 ID 가 큰 쪽이 최신 소속이다. 이전 기수를 먼저 만들어 현재 기수 ID 가 더 크게 한다.
         val fixture = CoffeeChatBannerTestFixture(now)

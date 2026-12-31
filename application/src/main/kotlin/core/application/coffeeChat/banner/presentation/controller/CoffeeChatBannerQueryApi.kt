@@ -21,7 +21,9 @@ interface CoffeeChatBannerQueryApi {
                 "노출 기간은 시작 시각을 포함하고 종료 시각을 포함하지 않는다. " +
                 "표시 순서가 작은 배너부터, 같으면 먼저 등록한 배너부터 준다. " +
                 "링크가 https 가 아니거나 이미지를 읽을 수 없는 배너는 건너뛰고 다음 순서의 배너로 채운다. " +
-                "노출 중인 배너가 없거나 회원이 현재 기수 소속이 아니면 빈 배열을 반환한다. " +
+                "이때 노출 중인 배너 중 앞 순서 12개까지만 확인한다. 그 안에서 3개를 채우지 못하면 모인 만큼만 반환하고, " +
+                "13번째부터는 노출할 수 있는 배너가 있어도 포함하지 않는다. " +
+                "노출 중인 배너가 없거나, 활성 기수가 없거나, 현재 기수 활동 회원이 아니면 빈 배열을 반환한다. " +
                 "imageUrl 은 만료 시각이 있는 읽기 URL 이라 응답을 캐시하지 않는다.",
     )
     @ApiResponses(
@@ -34,7 +36,9 @@ interface CoffeeChatBannerQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "회원이 아닌 외부인 토큰(JWT-403-1)",
+                description =
+                    "회원 조회 권한(read:member) 없음(GLOBAL-403-01, 현재 기수 역할이 없거나 활동이 정지·종료됨), " +
+                        "회원이 아닌 외부인 토큰(JWT-403-1)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

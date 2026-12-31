@@ -28,11 +28,13 @@ import core.domain.member.port.outbound.MemberActivityPersistencePort
 import core.domain.member.port.outbound.MemberCohortActivity
 import core.domain.member.port.outbound.MemberCohortPersistencePort
 import core.domain.member.port.outbound.MemberPersistencePort
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.MemberRolePersistencePort
+import core.domain.member.port.outbound.query.MemberProfileCard
 import core.domain.member.vo.MemberId
 import core.domain.member.vo.MemberRoleAssignment
-import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import org.mockito.Mockito.mock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
@@ -119,6 +121,7 @@ class CoffeeChatBannerMemberStubs {
     val memberRoles: MemberRolePersistencePort = mock(MemberRolePersistencePort::class.java)
     val memberActivities: MemberActivityPersistencePort = mock(MemberActivityPersistencePort::class.java)
     val roles: RolePersistencePort = mock(RolePersistencePort::class.java)
+    val profileCards = FakeEligibleMemberPort()
 
     private val roleResolver =
         CurrentCohortRoleResolver(mock(CohortQueryService::class.java), memberCohorts, memberRoles, memberActivities)
@@ -132,11 +135,16 @@ class CoffeeChatBannerMemberStubs {
             roles,
         )
 
-    /** 회원의 기수 소속을 정한다. 여러 기수를 주면 다기수 회원이다. */
+    /**
+     * 회원의 기수 소속을 정한다. 여러 기수를 주면 다기수 회원이다. 기본은 소속된 기수마다 활동 중인 회원이고,
+     * [active] 가 false 면 소속 행만 남고 활동 자격은 없는 회원이다(활동 정지·종료, 역할 없음).
+     */
     fun stubMember(
         memberId: MemberId,
         cohortIds: List<CohortId>,
+        active: Boolean = true,
     ) {
+        profileCards.set(memberId, if (active) cohortIds else emptyList())
         `when`(memberCohorts.findCohortIdsByMemberId(memberId.value)).thenReturn(cohortIds.map { it.value })
         cohortIds.forEach { cohortId ->
             `when`(memberCohorts.existsByMemberIdAndCohortId(memberId.value, cohortId.value)).thenReturn(true)
@@ -151,7 +159,7 @@ class CoffeeChatBannerMemberStubs {
         previousCohortIds: List<CohortId> = emptyList(),
         status: MemberActivityStatus = MemberActivityStatus.ACTIVE,
     ) {
-        stubMember(memberId, previousCohortIds + cohortId)
+        stubMember(memberId, previousCohortIds + cohortId, active = status == MemberActivityStatus.ACTIVE)
         `when`(memberRoles.findActiveRoleAssignmentsByMemberId(memberId.value))
             .thenReturn(listOf(MemberRoleAssignment(role.code, cohortId)))
         `when`(memberActivities.find(memberId.value, cohortId.value))
@@ -172,6 +180,31 @@ class CoffeeChatBannerMemberStubs {
                 RoleType.Core to listOf("read:member", "update:member", "update:attendance"),
                 RoleType.Deeper to listOf("read:member", "read:session"),
             )
+    }
+}
+
+/** 기수별 활동 회원 자격만 흉내 낸다. 자격 조건 자체는 MySQL 통합 테스트에서 본다. */
+class FakeEligibleMemberPort : MemberProfileCardPersistencePort {
+    private val cohortsByMember = mutableMapOf<MemberId, List<CohortId>>()
+
+    fun set(
+        memberId: MemberId,
+        cohortIds: List<CohortId>,
+    ) {
+        cohortsByMember[memberId] = cohortIds
+    }
+
+    override fun findCurrentCohortProfile(
+        memberId: MemberId,
+        cohortId: CohortId,
+    ): MemberProfileCard? {
+        if (cohortId !in cohortsByMember[memberId].orEmpty()) return null
+        return MemberProfileCard(
+            memberId = memberId.value,
+            name = "회원${memberId.value}",
+            teamNumber = null,
+            part = null,
+        )
     }
 }
 
@@ -199,7 +232,7 @@ class CoffeeChatBannerTestFixture(
         CoffeeChatBannerQueryService(
             banners,
             cohortQueryService,
-            members.memberCohorts,
+            members.profileCards,
             imageQueryService,
             members.managerVerifier,
             clock,
@@ -218,7 +251,8 @@ class CoffeeChatBannerTestFixture(
     fun stubMember(
         memberId: MemberId,
         cohortIds: List<CohortId>,
-    ) = members.stubMember(memberId, cohortIds)
+        active: Boolean = true,
+    ) = members.stubMember(memberId, cohortIds, active)
 
     fun stubOrganizer(
         memberId: MemberId,

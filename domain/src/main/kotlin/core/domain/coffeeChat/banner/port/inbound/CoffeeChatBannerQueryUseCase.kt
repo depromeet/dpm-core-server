@@ -7,7 +7,7 @@ import java.time.Instant
 interface CoffeeChatBannerQueryUseCase {
     /**
      * 회원의 현재 기수에서 지금 노출 중인 배너를 표시 순서대로 최대 [MAX_VISIBLE_BANNERS] 개 반환한다.
-     * 회원이 현재 활성 기수 소속이 아니거나 노출 중인 배너가 없으면 빈 목록이다.
+     * 회원이 현재 활성 기수의 활동 회원이 아니거나 노출 중인 배너가 없으면 빈 목록이다.
      */
     fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner>
 

@@ -27,16 +27,16 @@ import core.domain.cohort.vo.CohortId
 import core.domain.image.aggregate.Image
 import core.domain.image.enums.ImageContentType
 import core.domain.image.vo.ImageId
-import core.domain.member.port.outbound.MemberCohortPersistencePort
 import core.domain.member.port.outbound.MemberPersistencePort
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.vo.MemberId
 import jakarta.servlet.Filter
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.reset
-import org.mockito.Mockito.`when`
 import org.springdoc.core.configuration.SpringDocConfiguration
 import org.springdoc.core.properties.SpringDocConfigProperties
 import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration
@@ -134,7 +134,7 @@ class CoffeeChatBannerContractControllerTest {
     fun `배너 API 경로와 권한은 고정이다`() {
         assertThat(endpoints(CoffeeChatBannerQueryController::class.java, CoffeeChatBannerCommandController::class.java))
             .containsExactlyInAnyOrder(
-                "GET /v1/coffee-chats/banners isAuthenticated()",
+                "GET /v1/coffee-chats/banners hasAuthority('read:member')",
                 "GET /v1/coffee-chats/banners/management hasAuthority('update:member')",
                 "POST /v1/coffee-chats/banners hasAuthority('update:member')",
                 "PUT /v1/coffee-chats/banners/{bannerId} hasAuthority('update:member')",
@@ -179,6 +179,16 @@ class CoffeeChatBannerContractControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.banners").isArray)
             .andExpect(jsonPath("$.data.banners.length()").value(0))
+    }
+
+    @Test
+    fun `회원 조회 권한이 없는 회원은 홈 배너를 받지 못하고 이미지 읽기 URL 도 만들지 않는다`() {
+        saveBanner(ACTIVE_COHORT)
+
+        mvc.perform(authenticated(get(BANNERS), DEEPER))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
+        assertThat(storage.calls).isEmpty()
     }
 
     @Test
@@ -376,6 +386,7 @@ class CoffeeChatBannerContractControllerTest {
         assertThat(ref(paths[MANAGEMENT]["get"], "200")).endsWith("/CustomResponseCoffeeChatBannerManagementListResponse")
         assertThat(ref(paths[BANNERS]["post"], "201")).endsWith("/CustomResponseCoffeeChatBannerManagementResponse")
         assertThat(ref(paths[BANNERS]["post"], "400")).endsWith("/CustomResponseVoid")
+        assertThat(paths[BANNERS]["get"]["description"].asText()).contains("12개까지만 확인")
         // 외부인 토큰의 403 은 네 API 모두에 적혀 있다
         listOf(paths[BANNERS]["get"], paths[MANAGEMENT]["get"], paths[BANNERS]["post"], paths["$BANNERS/{bannerId}"]["put"]).forEach {
             assertThat(it["responses"]["403"]["description"].asText()).contains("JWT-403-1")
@@ -519,7 +530,7 @@ class CoffeeChatBannerContractControllerTest {
 
         @Bean fun members(): CoffeeChatBannerMemberStubs = CoffeeChatBannerMemberStubs()
 
-        @Bean fun memberCohorts(members: CoffeeChatBannerMemberStubs): MemberCohortPersistencePort = members.memberCohorts
+        @Bean fun profileCards(members: CoffeeChatBannerMemberStubs): MemberProfileCardPersistencePort = members.profileCards
 
         @Bean fun managerVerifier(members: CoffeeChatBannerMemberStubs): CoffeeChatBannerManagerVerifier = members.managerVerifier
 

@@ -18,6 +18,7 @@ import core.persistence.coffeeChat.banner.repository.CoffeeChatBannerRepository
 import core.persistence.cohort.repository.CohortRepository
 import core.persistence.image.repository.ImageRepository
 import core.persistence.member.repository.MemberActivityRepository
+import core.persistence.member.repository.MemberProfileCardRepository
 import core.persistence.member.repository.MemberRepository
 import core.persistence.member.repository.cohort.MemberCohortRepository
 import core.persistence.member.repository.role.MemberRoleRepository
@@ -49,6 +50,7 @@ import java.time.ZoneId
     MemberRoleRepository::class,
     MemberActivityRepository::class,
     MemberRepository::class,
+    MemberProfileCardRepository::class,
     RoleRepository::class,
     CohortQueryService::class,
     CohortRoleService::class,
