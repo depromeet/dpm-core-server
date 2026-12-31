@@ -386,7 +386,8 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
     }
 
     @Test
-    fun `상대의 비공개 전환과 신청이 동시에 와도 비공개로 바뀐 뒤에 만들어진 신청은 없다`() {
+    fun `상대의 비공개 전환과 신청이 동시에 와도 교착이나 일부만 저장된 신청 없이 끝나고 커피챗은 닫힌다`() {
+        // 어느 쪽이 먼저였는지에 따른 결과는 위의 순서를 고정한 두 테스트가 본다.
         var requestedFirst = 0
         var hiddenFirst = 0
 
@@ -404,7 +405,6 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
             assertThat(settingQueries.isOpen(target)).describedAs("round $round 최종 닫힘").isFalse()
             val failure = results[1].exceptionOrNull()
             if (failure == null) {
-                // 신청이 먼저 회원 행을 잠갔다.
                 assertThat(fixture.requestCount()).describedAs("round $round 신청 수").isEqualTo(1)
                 assertThat(fixture.notificationCount()).isEqualTo(2)
                 requestedFirst++
@@ -416,8 +416,7 @@ class CoffeeChatRequestConcurrencyMySqlIntegrationTest {
             }
         }
 
-        println("[coffee-chat-request] 비공개 전환 대 신청 ${RACE_ROUNDS}회: 신청 먼저 $requestedFirst, 비공개 먼저 $hiddenFirst")
-        assertThat(requestedFirst + hiddenFirst).isEqualTo(RACE_ROUNDS)
+        println("[coffee-chat-request] 비공개 전환 대 신청 ${RACE_ROUNDS}회: 신청 성공 $requestedFirst, 거절 $hiddenFirst")
     }
 
     @Test
