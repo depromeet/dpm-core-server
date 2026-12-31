@@ -167,8 +167,6 @@ class CoffeeChatReviewContractControllerTest {
         assertThat(mine["keywords"].map { it.asText() }).containsExactly("NEW_PERSPECTIVE", "INDUSTRY_INSIGHT")
         assertThat(mine["comment"].asText()).isEqualTo("유익했어요")
         assertThat(mine["writtenAt"].asText()).isEqualTo("2027-01-05T03:00:00Z")
-        assertThat(data["counterpartReview"]["status"].asText()).isEqualTo("NOT_WRITTEN")
-        assertThat(data["counterpartReview"]["writtenAt"].isNull).isTrue()
     }
 
     @Test
@@ -318,7 +316,7 @@ class CoffeeChatReviewContractControllerTest {
     }
 
     @Test
-    fun `작성 상태 조회는 작성 전 작성 완료 기한 지남을 나와 상대에 대해 따로 준다`() {
+    fun `작성 상태 조회는 내 후기의 작성 전 작성 완료 기한 지남을 준다`() {
         val id = appointment()
 
         // 작성 기간 전
@@ -335,8 +333,6 @@ class CoffeeChatReviewContractControllerTest {
         assertThat(before["myReview"]["keywords"]).isEmpty()
         assertThat(before["myReview"]["comment"].isNull).isTrue()
         assertThat(before["myReview"]["writtenAt"].isNull).isTrue()
-        assertThat(before["counterpartReview"]["status"].asText()).isEqualTo("NOT_WRITTEN")
-        assertThat(before["counterpartReview"]["writtenAt"].isNull).isTrue()
 
         // 작성 기간 안: 신청한 회원만 쓴다.
         fixture.clock.now = OPENS_AT
@@ -347,11 +343,8 @@ class CoffeeChatReviewContractControllerTest {
         assertThat(asRequester["writable"].asBoolean()).isFalse()
         assertThat(asRequester["myReview"]["status"].asText()).isEqualTo("WRITTEN")
         assertThat(asRequester["myReview"]["writtenAt"].asText()).isEqualTo("2027-01-04T15:00:00Z")
-        assertThat(asRequester["counterpartReview"]["status"].asText()).isEqualTo("NOT_WRITTEN")
         assertThat(asReceiver["writable"].asBoolean()).isTrue()
         assertThat(asReceiver["myReview"]["status"].asText()).isEqualTo("NOT_WRITTEN")
-        assertThat(asReceiver["counterpartReview"]["status"].asText()).isEqualTo("WRITTEN")
-        assertThat(asReceiver["counterpartReview"]["writtenAt"].asText()).isEqualTo("2027-01-04T15:00:00Z")
 
         // 기한이 지남: 쓰지 않은 쪽만 기한 지남이다.
         fixture.clock.now = CLOSES_AT
@@ -359,53 +352,34 @@ class CoffeeChatReviewContractControllerTest {
         assertShape(expiredForReceiver)
         assertThat(expiredForReceiver["writable"].asBoolean()).isFalse()
         assertThat(expiredForReceiver["myReview"]["status"].asText()).isEqualTo("EXPIRED")
-        assertThat(expiredForReceiver["counterpartReview"]["status"].asText()).isEqualTo("WRITTEN")
         val expiredForRequester = data(authenticated(get(reviews(id)), REQUESTER), 200)
         assertThat(expiredForRequester["myReview"]["status"].asText()).isEqualTo("WRITTEN")
-        assertThat(expiredForRequester["counterpartReview"]["status"].asText()).isEqualTo("EXPIRED")
     }
 
     @Test
-    fun `상대가 쓴 후기의 내용은 어떤 응답에도 없다`() {
-        val met = appointment()
-        val noShow = appointment()
-        write(met, REQUESTER, metBody(listOf("CLEAR_EXPLANATION", "INDUSTRY_INSIGHT"), SECRET))
-        write(noShow, REQUESTER, NO_SHOW_BODY)
+    fun `상대가 후기를 쓰거나 노쇼를 접수해도 조회 응답 본문이 한 글자도 바뀌지 않는다`() {
+        listOf(metBody(listOf("CLEAR_EXPLANATION", "INDUSTRY_INSIGHT"), SECRET), NO_SHOW_BODY).forEach { theirs ->
+            val id = appointment()
+            fixture.clock.now = OPENS_AT
+            val beforeTheyWrite = bodiesSeenBy(RECEIVER, id)
+            fixture.clock.now = OPENS_AT
+            write(id, REQUESTER, theirs)
 
-        // 받은 회원이 아직 쓰지 않았을 때: 응답 원문에 상대의 종류·키워드·한 줄 후기가 전혀 없다.
-        listOf(met, noShow).forEach { id ->
-            val response = mvc.perform(authenticated(get(reviews(id)), RECEIVER)).andReturn().response
-            assertThat(response.status).isEqualTo(200)
-            val data = mapper.readTree(response.contentAsByteArray)["data"]
+            assertThat(bodiesSeenBy(RECEIVER, id)).isEqualTo(beforeTheyWrite)
+            beforeTheyWrite.forEach { assertShape(mapper.readTree(it)["data"]) }
 
-            assertShape(data)
-            assertThat(data["counterpartReview"]["status"].asText()).isEqualTo("WRITTEN")
-            assertThat(data["counterpartReview"]["writtenAt"].asText()).isEqualTo("2027-01-05T03:00:00Z")
-            assertThat(data["myReview"]["status"].asText()).isEqualTo("NOT_WRITTEN")
-            assertThat(data["myReview"]["type"].isNull).isTrue()
-            assertThat(data["myReview"]["keywords"]).isEmpty()
-            assertThat(data["myReview"]["comment"].isNull).isTrue()
-            assertThat(response.contentAsString).doesNotContain(SECRET, "CLEAR_EXPLANATION", "INDUSTRY_INSIGHT", "\"MET\"", "NO_SHOW")
+            // 내가 쓴 뒤에도 내 것만 있다. 신청한 회원이 다시 봐도 내가 썼는지 알 수 없다.
+            fixture.clock.now = OPENS_AT
+            val requesterBefore = bodiesSeenBy(REQUESTER, id)
+            fixture.clock.now = OPENS_AT.plusSeconds(60)
+            val written = body(authenticated(json(post(reviews(id)), metBody(listOf("COMFORTABLE"), "받은 회원의 글")), RECEIVER), 201)
+            assertShape(mapper.readTree(written)["data"])
+            assertThat(mapper.readTree(written)["data"]["myReview"]["comment"].asText()).isEqualTo("받은 회원의 글")
+            (bodiesSeenBy(RECEIVER, id) + written).forEach {
+                assertThat(it).doesNotContain(SECRET, "CLEAR_EXPLANATION", "INDUSTRY_INSIGHT", "NO_SHOW", "counterpart")
+            }
+            assertThat(bodiesSeenBy(REQUESTER, id)).isEqualTo(requesterBefore)
         }
-
-        // 받은 회원이 쓴 뒤에도(작성 응답과 그 뒤의 조회, 기한이 지난 뒤의 조회) 자기 내용만 있다.
-        val written = mvc.perform(authenticated(json(post(reviews(met)), metBody(listOf("COMFORTABLE"), "받은 회원의 글")), RECEIVER)).andReturn().response
-        assertThat(written.status).isEqualTo(201)
-        val afterWriting = mvc.perform(authenticated(get(reviews(met)), RECEIVER)).andReturn().response
-        fixture.clock.now = CLOSES_AT.plusSeconds(86_400 * 30)
-        val afterDeadline = mvc.perform(authenticated(get(reviews(met)), RECEIVER)).andReturn().response
-        listOf(written, afterWriting, afterDeadline).forEach { response ->
-            val data = mapper.readTree(response.contentAsByteArray)["data"]
-
-            assertShape(data)
-            assertThat(data["myReview"]["comment"].asText()).isEqualTo("받은 회원의 글")
-            assertThat(data["myReview"]["keywords"].map { it.asText() }).containsExactly("COMFORTABLE")
-            assertThat(data["counterpartReview"]["status"].asText()).isEqualTo("WRITTEN")
-            assertThat(response.contentAsString).doesNotContain(SECRET, "CLEAR_EXPLANATION", "INDUSTRY_INSIGHT")
-        }
-        // 신청한 회원에게도 받은 회원의 글은 없다.
-        val asRequester = mvc.perform(authenticated(get(reviews(met)), REQUESTER)).andReturn().response
-        assertThat(asRequester.contentAsString).contains(SECRET).doesNotContain("받은 회원의 글", "COMFORTABLE")
     }
 
     @Test
@@ -460,7 +434,6 @@ class CoffeeChatReviewContractControllerTest {
         }
         assertThat(status["writable"]["type"].asText()).isEqualTo("boolean")
         assertThat(status["myReview"]["\$ref"].asText()).endsWith("/CoffeeChatMyReviewResponse")
-        assertThat(status["counterpartReview"]["\$ref"].asText()).endsWith("/CoffeeChatCounterpartReviewResponse")
         val mine = schemas["CoffeeChatMyReviewResponse"]["properties"]
         assertThat(mine.fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*MY_REVIEW_FIELDS.toTypedArray())
         assertThat(mine["status"]["enum"].map { it.asText() }).containsExactly("NOT_WRITTEN", "WRITTEN", "EXPIRED")
@@ -471,12 +444,8 @@ class CoffeeChatReviewContractControllerTest {
         listOf("type", "comment", "writtenAt").forEach {
             assertThat(mine[it]["nullable"].asBoolean()).describedAs(it).isTrue()
         }
-        // 상대 후기 스키마에는 상태와 작성 시각뿐이다. 내용을 담을 필드가 없다.
-        val counterpart = schemas["CoffeeChatCounterpartReviewResponse"]["properties"]
-        assertThat(counterpart.fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*COUNTERPART_REVIEW_FIELDS.toTypedArray())
-        assertThat(counterpart["status"]["enum"].map { it.asText() }).containsExactly("NOT_WRITTEN", "WRITTEN", "EXPIRED")
-        assertThat(counterpart["writtenAt"]["format"].asText()).isEqualTo("date-time")
-        assertThat(counterpart["writtenAt"]["nullable"].asBoolean()).isTrue()
+        // 상대의 작성 여부나 노쇼 접수를 담을 필드와 스키마가 없다.
+        assertThat(schemas.fieldNames().asSequence().filter { it.contains("Counterpart") }.toList()).isEmpty()
     }
 
     private fun appointment(): Long = fixture.appointment(REQUESTER, RECEIVER).requireId().value
@@ -489,12 +458,29 @@ class CoffeeChatReviewContractControllerTest {
         data(authenticated(json(post(reviews(id)), body), writer), 201)
     }
 
-    /** 응답 필드 이름이 정해진 그대로다. 상대 후기에는 상태와 작성 시각만 있다. */
+    /** 작성 기간 안, 기한 정각, 기한이 한참 지난 뒤에 [memberId] 가 받는 조회 응답 본문. */
+    private fun bodiesSeenBy(
+        memberId: Long,
+        id: Long,
+    ): List<String> =
+        listOf(OPENS_AT, CLOSES_AT, CLOSES_AT.plusSeconds(86_400 * 30)).map { now ->
+            fixture.clock.now = now
+            body(authenticated(get(reviews(id)), memberId), 200)
+        }
+
+    private fun body(
+        call: MockHttpServletRequestBuilder,
+        status: Int,
+    ): String {
+        val response = mvc.perform(call).andReturn().response
+        assertThat(response.status).isEqualTo(status)
+        return response.getContentAsString(Charsets.UTF_8)
+    }
+
+    /** 응답 필드 이름이 정해진 그대로다. 상대에 대한 필드는 없다. */
     private fun assertShape(data: JsonNode) {
         assertThat(data.fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*STATUS_FIELDS.toTypedArray())
         assertThat(data["myReview"].fieldNames().asSequence().toList()).containsExactlyInAnyOrder(*MY_REVIEW_FIELDS.toTypedArray())
-        assertThat(data["counterpartReview"].fieldNames().asSequence().toList())
-            .containsExactlyInAnyOrder(*COUNTERPART_REVIEW_FIELDS.toTypedArray())
     }
 
     /** 두 API 를 인증 정보 없이 만든다. */
@@ -631,9 +617,8 @@ class CoffeeChatReviewContractControllerTest {
         const val NO_SHOW_BODY = """{"type":"NO_SHOW"}"""
 
         val KEYWORDS = listOf("NEW_PERSPECTIVE", "WELL_PREPARED", "COMFORTABLE", "CLEAR_EXPLANATION", "INDUSTRY_INSIGHT")
-        val STATUS_FIELDS = listOf("requestId", "writableFrom", "writableUntil", "writable", "myReview", "counterpartReview")
+        val STATUS_FIELDS = listOf("requestId", "writableFrom", "writableUntil", "writable", "myReview")
         val MY_REVIEW_FIELDS = listOf("status", "type", "keywords", "comment", "writtenAt")
-        val COUNTERPART_REVIEW_FIELDS = listOf("status", "writtenAt")
 
         fun reviews(requestId: Any): String = "/v1/coffee-chats/requests/$requestId/reviews"
 

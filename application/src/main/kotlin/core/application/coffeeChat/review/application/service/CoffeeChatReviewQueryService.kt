@@ -21,10 +21,9 @@ import java.time.Clock
  *
  * - 신청한 회원과 받은 회원만 볼 수 있다. 그 밖의 회원에게는 없는 신청과 같은 COFFEE_CHAT_REQUEST-404-02 로 답한다.
  * - 일정이 확정된 신청만 대상이다. 확정이 아니면 COFFEE_CHAT_REVIEW-409-01 이다.
- * - 내 후기와 상대 후기의 상태(작성 전·작성 완료·기한 지남)를 따로 판정한다([CoffeeChatReviewBoard]).
+ * - 내 후기의 상태(작성 전·작성 완료·기한 지남)와 내가 쓴 내용만 준다([CoffeeChatReviewBoard]).
  *   작성 기간과 상태 판정은 작성 요청과 같은 도메인 규칙([CoffeeChatReviewPeriod])을 쓴다.
- * - 내 후기는 내가 쓴 내용까지, 상대 후기는 상태와 작성 시각까지만 준다. 상대가 쓴 내용은 응답에 넣지 않는다
- *   ([core.domain.coffeeChat.review.service.CoffeeChatReviewVisibilityRule]).
+ * - 상대가 썼는지, 언제 썼는지, 노쇼를 접수했는지는 주지 않는다. 상대가 무엇을 했든 응답이 같다.
  *
  * 읽기 전용 트랜잭션 하나에서 실행한다. 기본 격리 수준(REPEATABLE READ)의 한 스냅샷에서 신청과 후기를 읽는다.
  */
@@ -48,7 +47,6 @@ class CoffeeChatReviewQueryService(
         val board =
             CoffeeChatReviewBoard(
                 viewerId = viewerId,
-                counterpartId = request.counterpartOf(viewerId),
                 period = CoffeeChatReviewPeriod.of(confirmedStartAt),
                 reviews = coffeeChatReviewPersistencePort.findAllByRequestId(requestId),
             )

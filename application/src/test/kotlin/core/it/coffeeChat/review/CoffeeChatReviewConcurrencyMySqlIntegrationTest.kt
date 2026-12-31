@@ -153,11 +153,10 @@ class CoffeeChatReviewConcurrencyMySqlIntegrationTest {
 
         theirs.commit()
 
-        // 기다린 뒤의 내 응답은 방금 커밋된 상대의 작성 여부를 본다. 상대의 내용은 없다.
+        // 기다렸다가 쓴 내 응답에는 내 것만 있다. 방금 커밋된 상대의 접수는 드러나지 않는다.
         val response = mine.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow()
         assertThat(response.myReview.comment).isEqualTo("내 글")
         assertThat(response.myReview.type).isEqualTo(CoffeeChatReviewType.MET)
-        assertThat(response.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
         assertThat(fixture.reviewRows()).containsExactly("$requestId 1 MET [COMFORTABLE] 내 글", "$requestId 2 NO_SHOW [] null")
     }
 

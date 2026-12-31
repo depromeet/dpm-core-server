@@ -14,17 +14,17 @@ import io.swagger.v3.oas.annotations.tags.Tag
 @Tag(name = "Coffee Chat Review Query", description = "커피챗 후기 조회 API")
 interface CoffeeChatReviewQueryApi {
     @Operation(
-        summary = "약속 한 건의 후기 작성 상태 조회",
+        summary = "약속 한 건의 내 후기 작성 상태 조회",
         description =
-            "일정이 확정된 커피챗 한 건에서 나와 상대의 후기 작성 상태를 조회한다. 신청한 회원과 받은 회원만 볼 수 있고, " +
+            "일정이 확정된 커피챗 한 건에서 내 후기의 작성 상태를 조회한다. 신청한 회원과 받은 회원만 볼 수 있고, " +
                 "그 밖의 회원에게는 없는 신청과 같은 404 로 응답한다. " +
                 "작성 기간은 약속 일시의 KST 날짜 다음 날 00:00 KST(writableFrom)부터 KST 달력으로 이틀 뒤 00:00 KST" +
                 "(writableUntil) 직전까지다. " +
-                "myReview 와 counterpartReview 의 status 는 서로 독립이다. NOT_WRITTEN 은 아직 쓰지 않음(작성 기간 전 포함), " +
+                "myReview 의 status 에서 NOT_WRITTEN 은 아직 쓰지 않음(작성 기간 전 포함), " +
                 "WRITTEN 은 작성 완료(노쇼 접수 포함), EXPIRED 는 쓰지 않은 채 기한이 지남이다. " +
                 "myReview 에는 내가 쓴 내용(종류·키워드·한 줄 후기)과 작성 시각이 함께 내려간다. " +
-                "counterpartReview 에는 상태와 작성 시각만 내려간다. 상대가 쓴 내용(만남 여부·키워드·한 줄 후기)은 " +
-                "어떤 경우에도 내려가지 않는다. " +
+                "상대에 대한 값은 없다. 상대가 후기를 썼는지, 언제 썼는지, 노쇼를 접수했는지는 내려가지 않고 " +
+                "상대가 무엇을 했든 응답이 같다. " +
                 "writable 은 지금 내가 쓸 수 있는지다. 작성 요청에서 서버가 작성 여부와 기한을 다시 판정한다.",
     )
     @ApiResponses(
