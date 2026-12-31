@@ -2,7 +2,7 @@ package core.application.memberProfile.presentation.request
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
-import core.application.coffeeChat.setting.presentation.request.StrictBooleanDeserializer
+import core.application.common.converter.StrictBooleanDeserializer
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 
