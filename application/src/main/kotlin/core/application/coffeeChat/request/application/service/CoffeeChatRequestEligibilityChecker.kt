@@ -26,9 +26,9 @@ import org.springframework.transaction.annotation.Transactional
  * 3. 신청자가 명함을 등록하지 않음 → [CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED]
  * 4. 상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않았거나 비공개로 둠 → [CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE]
  * 5. 상대가 이번 기수에 커피챗을 열어 두지 않음 → [CoffeeChatRequestBlockReason.TARGET_CLOSED]
- * 6. 신청 이력에 따른 제한(보낸 대기 3건, 같은 상대 대기 중, 거절·만료 후 7일 이내와 재신청 가능 시각).
- *    [CoffeeChatRequestHistoryQueryUseCase] 구현이 있을 때만 본다. 구현은 신청 생성(#858)에서 추가하며,
- *    그 전에는 이 단계를 건너뛰므로 1 ~ 5 를 통과하면 신청 가능으로 판정한다.
+ * 6. 신청 이력에 따른 제한(같은 상대 대기 중, 거절·만료 후 7일 이내와 재신청 가능 시각, 보낸 대기 3건).
+ *    [CoffeeChatRequestHistoryQueryUseCase] 구현(CoffeeChatRequestHistoryQueryService)이 맡는다.
+ *    그 빈을 올리지 않은 컨텍스트에서는 이 단계를 건너뛰어 1 ~ 5 를 통과하면 신청 가능으로 판정한다.
  *
  * 명함
  * - 신청자 본인의 명함을 3번에서 본다. 신청자 쪽 조건은 상대가 누구인지와 무관하므로 상대를 보기 전에 판정한다.
@@ -74,7 +74,7 @@ class CoffeeChatRequestEligibilityChecker(
     private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
     private val businessCardPersistencePort: BusinessCardPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
-    /** 신청 이력 제한 판정. 구현 빈이 없으면(#858 전) null 로 주입된다. */
+    /** 신청 이력 제한 판정. 구현 빈을 올리지 않은 컨텍스트에서는 null 로 주입된다. */
     private val requestHistoryQueryUseCase: CoffeeChatRequestHistoryQueryUseCase?,
 ) {
     /**

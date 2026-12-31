@@ -399,9 +399,17 @@ class CoffeeChatDeeperContractControllerTest {
         assertThat(eligibility.fieldNames().asSequence().toList())
             .containsExactlyInAnyOrder("requestable", "blockReason", "reapplyAvailableAt")
         assertThat(eligibility["requestable"]["type"].asText()).isEqualTo("boolean")
-        // 지금 서버가 판정하는 사유만 스펙에 있다. 신청 기능이 생기면 값이 늘어난다.
+        // 지금 서버가 판정하는 사유만 스펙에 있다. 신청 이력에 따른 세 사유는 신청 생성(#858)에서 더해졌다.
         assertThat(eligibility["blockReason"]["enum"].map { it.asText() })
-            .containsExactly("SELF", "REQUESTER_BUSINESS_CARD_NOT_REGISTERED", "TARGET_NOT_ELIGIBLE", "TARGET_CLOSED")
+            .containsExactly(
+                "SELF",
+                "REQUESTER_BUSINESS_CARD_NOT_REGISTERED",
+                "TARGET_NOT_ELIGIBLE",
+                "TARGET_CLOSED",
+                "ALREADY_PENDING_TO_TARGET",
+                "REAPPLY_COOLDOWN",
+                "SENT_PENDING_LIMIT_REACHED",
+            )
         assertThat(eligibility["blockReason"]["description"].asText())
             .contains("REQUESTER_BUSINESS_CARD_NOT_REGISTERED", "TARGET_NOT_ELIGIBLE", "명함")
         assertThat(eligibility["reapplyAvailableAt"]["format"].asText()).isEqualTo("date-time")

@@ -4,13 +4,14 @@ import core.domain.coffeeChat.request.vo.CoffeeChatRequestEligibility
 import core.domain.member.vo.MemberId
 
 /**
- * 신청 이력 때문에 생기는 신청 제한을 묻는 확장 지점. 아직 구현이 없다. 신청 데이터가 생기는 신청 생성(#858)에서 구현한다.
+ * 신청 이력 때문에 생기는 신청 제한을 묻는 창구. 구현은 application 의 CoffeeChatRequestHistoryQueryService 이고
+ * 판정 규칙은 [core.domain.coffeeChat.request.service.CoffeeChatRequestHistoryPolicy] 에 있다.
  *
- * 구현이 맡을 판정(기획 확정)
- * - 신청자가 보낸 대기 중 신청이 3건이면 더 보낼 수 없다.
+ * 구현이 맡는 판정(기획 확정). 기수로 나누지 않고 신청자가 보낸 신청 전체를 따진다. 이전 기수에 보낸 신청도 들어간다.
  * - 같은 상대에게 보낸 신청이 대기 중이면 다시 보낼 수 없다.
  * - 같은 상대에게 보낸 신청이 거절되거나 만료된 뒤 7일 안에는 다시 보낼 수 없다. 이때 재신청 가능 시각을 함께 준다.
- * 구현하면서 [core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason] 에 위 사유를 더한다.
+ * - 신청자가 보낸 대기 중 신청이 3건이면 더 보낼 수 없다.
+ * 사유는 [core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason] 에 있다.
  *
  * 기획 답변을 기다리는 항목이라 여기서 정하지 않은 것: 서로 동시에 신청하는 교차 신청 허용 여부,
  * 확정된 약속을 취소한 뒤의 재신청 제한.

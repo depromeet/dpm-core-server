@@ -17,6 +17,7 @@ import core.domain.member.port.outbound.query.MemberOverviewQueryModel
 import core.domain.member.vo.MemberId
 import core.domain.team.vo.TeamNumber
 import core.entity.member.MemberEntity
+import core.persistence.coffeeChat.request.repository.deleteCoffeeChatRequestsOfMember
 import core.persistence.rollingPaper.repository.deleteRollingPaperParticipant
 import org.jooq.DSLContext
 import org.jooq.dsl.tables.references.ABSENCE_REASONS
@@ -931,6 +932,8 @@ class MemberRepository(
             .where(field(name("member_id"), Long::class.java).eq(value))
             .execute()
         dsl.deleteRollingPaperParticipant(field(name("member_id"), Long::class.java).eq(value))
+        // 커피챗 신청·회차 외래키는 CASCADE 가 아니다. 이 회원이 보냈거나 받은 신청을 회원 행보다 먼저 지운다.
+        dsl.deleteCoffeeChatRequestsOfMember(value)
         dsl.deleteFrom(MEMBERS)
             .where(MEMBERS.MEMBER_ID.eq(value))
             .execute()

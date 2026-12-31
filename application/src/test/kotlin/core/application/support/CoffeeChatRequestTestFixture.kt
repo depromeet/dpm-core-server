@@ -1,0 +1,309 @@
+package core.application.support
+
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestHistoryQueryService
+import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestCreateRequest
+import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestPlaceRequest
+import core.application.notification.inbox.application.service.InboxNotificationCommandService
+import core.domain.coffeeChat.request.aggregate.CoffeeChatProposalRound
+import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
+import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
+import core.domain.coffeeChat.request.port.outbound.CoffeeChatRequestPersistencePort
+import core.domain.coffeeChat.request.port.outbound.query.CoffeeChatSentRequest
+import core.domain.coffeeChat.request.vo.CoffeeChatOpenChatUrl
+import core.domain.coffeeChat.request.vo.CoffeeChatPlace
+import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.coffeeChat.request.vo.CoffeeChatRequestKey
+import core.domain.coffeeChat.setting.vo.CoffeeChatAvailableTime
+import core.domain.cohort.vo.CohortId
+import core.domain.member.enums.MemberPart
+import core.domain.member.enums.MemberStatus
+import core.domain.member.port.outbound.MemberProfile
+import core.domain.member.vo.MemberId
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * 커피챗 신청 생성을 Fake 포트 위에 조립한다. 신청 서비스·이력 판정·신청 가능 여부 판정·알림 기록은 실제 구현이다.
+ * 명함 화면(디퍼 명함 상세)도 같은 이력 판정을 쓰도록 [deepers] 에 함께 연결해, 신청 뒤 화면의 신청 가능 여부가
+ * 어떻게 바뀌는지 볼 수 있다.
+ *
+ * 기준 시각 [NOW] 는 2026-12-29(화) 12:00 KST 다. 기본 가능한 시간은 월요일 19:00 ~ 21:00 이므로
+ * 다음 월요일(2027-01-04)의 19:00, 20:00 을 기본 후보 일시로 쓴다.
+ * 실제 행 잠금·트랜잭션·유니크 제약·외래키는 MySQL 통합 테스트에서 검증한다.
+ */
+class CoffeeChatRequestTestFixture {
+    val clock = MutableClock(NOW)
+
+    /** 회원 행 잠금과 신청 저장소 호출을 순서대로 남긴다. */
+    val events = mutableListOf<String>()
+    val members = FakeMemberProfileLockPort(events)
+    val requests = FakeCoffeeChatRequestPersistencePort(events)
+    val inbox = FakeInboxNotificationPersistencePort()
+    val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
+    val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
+    val commandService =
+        CoffeeChatRequestCommandService(
+            coffeeChatRequestPersistencePort = requests,
+            memberProfilePersistencePort = members,
+            coffeeChatRequestEligibilityChecker = deepers.eligibilityChecker,
+            coffeeChatSettingQueryUseCase = deepers.settingQueryService,
+            // 신청 생성과 자격 판정·설정 조회가 같은 활성 기수 대역을 본다([CoffeeChatDeeperTestFixture.cohortQueries] 에 조회가 남는다).
+            cohortQueryUseCase = deepers.cohorts,
+            inboxNotificationCommandUseCase = InboxNotificationCommandService(inbox, clock),
+            clock = clock,
+        )
+
+    /**
+     * 현재 기수 활동 회원을 만든다. 기본은 명함을 등록하고 커피챗을 열어 둔 상태(월요일 19:00 ~ 21:00)다.
+     * [open] 이 null 이면 이번 기수에 설정을 저장한 적이 없다.
+     */
+    fun deeper(
+        memberId: Long,
+        open: Boolean? = true,
+        availableTimes: List<CoffeeChatAvailableTime> = listOf(CoffeeChatDeeperTestFixture.MONDAY_EVENING),
+        part: MemberPart? = MemberPart.SERVER,
+        card: Boolean = true,
+    ): MemberId {
+        memberRow(memberId, part = part)
+        return deepers.deeper(memberId, part = part, card = card, open = open, availableTimes = availableTimes)
+    }
+
+    /** 회원 행만 만든다. 현재 기수 활동 자격은 주지 않는다. */
+    fun memberRow(
+        memberId: Long,
+        status: MemberStatus = MemberStatus.ACTIVE,
+        deletedAt: Instant? = null,
+        part: MemberPart? = MemberPart.SERVER,
+        testAccount: Boolean = false,
+    ): MemberId {
+        members.profiles[memberId] =
+            MemberProfile(
+                memberId = memberId,
+                name = "디퍼$memberId",
+                part = part,
+                status = status,
+                deletedAt = deletedAt,
+                completedAt = Instant.parse("2026-01-01T00:00:00Z"),
+                isTestAccount = testAccount,
+            )
+        return MemberId(memberId)
+    }
+
+    /** 서비스를 거치지 않고 이미 있는 신청을 넣는다. 거절·만료처럼 아직 만드는 API 가 없는 상태를 만들 때 쓴다. */
+    fun existingRequest(
+        requesterId: Long,
+        receiverId: Long,
+        status: CoffeeChatRequestStatus = CoffeeChatRequestStatus.PENDING,
+        requestedAt: Instant = NOW.minusSeconds(60),
+        statusChangedAt: Instant = requestedAt,
+        responseDueAt: Instant = requestedAt.plus(CoffeeChatRequest.RESPONSE_PERIOD),
+        cohortId: CohortId = COHORT,
+        requestKey: String? = null,
+    ): CoffeeChatRequest =
+        requests.put(
+            cohortId = cohortId,
+            requesterId = MemberId(requesterId),
+            receiverId = MemberId(receiverId),
+            status = status,
+            requestedAt = requestedAt,
+            statusChangedAt = statusChangedAt,
+            responseDueAt = responseDueAt,
+            requestKey = requestKey,
+        )
+
+    companion object {
+        val COHORT = CohortId(19L)
+        val PREVIOUS_COHORT = CohortId(18L)
+
+        /** 2026-12-29(화) 12:00 KST */
+        val NOW: Instant = Instant.parse("2026-12-29T03:00:00Z")
+        const val MONDAY_19 = "2027-01-04T19:00:00+09:00"
+        const val MONDAY_20 = "2027-01-04T20:00:00+09:00"
+        const val STORY = "서버 개발 커리어에 대해 이야기 나누고 싶어요."
+        const val OPEN_CHAT_URL = "https://open.kakao.com/o/sAbCdEfg"
+        const val PLACE_NAME = "커피빈 강남역점"
+        const val PLACE_ADDRESS = "서울 강남구 강남대로 396"
+        const val PLACE_MAP_URL = "https://map.naver.com/p/search/%EC%BB%A4%ED%94%BC%EB%B9%88"
+        const val REQUEST_KEY = "3f2a7c1e-9b4d-4e8a-a1c2-5d6e7f8091ab"
+
+        fun body(
+            receiverMemberId: Long? = 2L,
+            story: String? = STORY,
+            firstProposedAt: String? = MONDAY_19,
+            secondProposedAt: String? = MONDAY_20,
+            placeName: String? = PLACE_NAME,
+            placeAddress: String? = PLACE_ADDRESS,
+            placeMapUrl: String? = PLACE_MAP_URL,
+            openChatUrl: String? = OPEN_CHAT_URL,
+            requestKey: String? = null,
+        ): CoffeeChatRequestCreateRequest =
+            CoffeeChatRequestCreateRequest(
+                receiverMemberId = receiverMemberId,
+                story = story,
+                firstProposedAt = firstProposedAt,
+                secondProposedAt = secondProposedAt,
+                place =
+                    CoffeeChatRequestPlaceRequest(
+                        name = placeName,
+                        address = placeAddress,
+                        naverMapUrl = placeMapUrl,
+                    ),
+                openChatUrl = openChatUrl,
+                requestKey = requestKey,
+            )
+    }
+}
+
+/**
+ * 인메모리 커피챗 신청 저장소. 이력 조회의 대상 조건(보낸 신청, 기수 무관, 기한이 남은 대기 전부 + 그 상대의
+ * 최근 거절·만료)을 운영 쿼리와 같은 규칙으로 흉내 낸다. [events] 에 호출을 남겨 회원 행 잠금보다 먼저 읽지 않는지,
+ * [historyQueries] 에 이력 조회 인자와 결과를 남겨 판정 시각이 하나인지 확인할 수 있게 한다.
+ */
+class FakeCoffeeChatRequestPersistencePort(
+    private val events: MutableList<String> = mutableListOf(),
+) : CoffeeChatRequestPersistencePort {
+    data class HistoryQuery(
+        val now: Instant,
+        val reapplyWait: Duration,
+        val result: List<CoffeeChatSentRequest>,
+    )
+
+    val historyQueries = mutableListOf<HistoryQuery>()
+    private var sequence = 0L
+    private val rows = linkedMapOf<Long, CoffeeChatRequest>()
+
+    @Synchronized
+    override fun save(request: CoffeeChatRequest): CoffeeChatRequest {
+        events += "save:${request.requesterId}->${request.receiverId}"
+        val key = request.requestKey
+        check(key == null || rows.values.none { it.requesterId == request.requesterId && it.requestKey == key }) {
+            "같은 신청자의 같은 요청 키가 이미 있다(유니크 제약 위반)"
+        }
+        val saved = request.withId(CoffeeChatRequestId(++sequence))
+        rows[sequence] = saved
+        return saved
+    }
+
+    @Synchronized
+    override fun findByRequesterIdAndRequestKey(
+        requesterId: MemberId,
+        requestKey: CoffeeChatRequestKey,
+    ): CoffeeChatRequest? {
+        events += "findByKey:$requesterId"
+        return rows.values.firstOrNull { it.requesterId == requesterId && it.requestKey == requestKey }
+    }
+
+    @Synchronized
+    override fun findSentHistory(
+        requesterId: MemberId,
+        targetId: MemberId,
+        now: Instant,
+        reapplyWait: Duration,
+    ): List<CoffeeChatSentRequest> {
+        events += "history:$requesterId->$targetId"
+        val closedAfter = now.minus(reapplyWait)
+        val result =
+            rows.values
+                .filter { it.requesterId == requesterId }
+                .filter {
+                    val pending = it.status == CoffeeChatRequestStatus.PENDING
+                    val closedAt =
+                        when (it.status) {
+                            CoffeeChatRequestStatus.REJECTED -> it.statusChangedAt
+                            CoffeeChatRequestStatus.PENDING, CoffeeChatRequestStatus.EXPIRED -> it.responseDueAt
+                            CoffeeChatRequestStatus.CONFIRMED -> null
+                        }
+                    (pending && it.responseDueAt.isAfter(now)) ||
+                        (it.receiverId == targetId && closedAt != null && closedAt.isAfter(closedAfter))
+                }
+                .map {
+                    CoffeeChatSentRequest(
+                        receiverId = it.receiverId,
+                        status = it.status,
+                        statusChangedAt = it.statusChangedAt,
+                        responseDueAt = it.responseDueAt,
+                    )
+                }
+        historyQueries += HistoryQuery(now, reapplyWait, result)
+        return result
+    }
+
+    @Synchronized
+    fun all(): List<CoffeeChatRequest> = rows.values.toList()
+
+    @Synchronized
+    fun put(
+        cohortId: CohortId,
+        requesterId: MemberId,
+        receiverId: MemberId,
+        status: CoffeeChatRequestStatus,
+        requestedAt: Instant,
+        statusChangedAt: Instant,
+        responseDueAt: Instant,
+        requestKey: String?,
+    ): CoffeeChatRequest {
+        val id = ++sequence
+        val request =
+            CoffeeChatRequest.restore(
+                id = CoffeeChatRequestId(id),
+                cohortId = cohortId,
+                requesterId = requesterId,
+                requesterIsTestAccount = false,
+                receiverId = receiverId,
+                status = status,
+                statusChangedAt = statusChangedAt,
+                story = CoffeeChatRequestTestFixture.STORY,
+                place =
+                    CoffeeChatPlace.restore(
+                        name = CoffeeChatRequestTestFixture.PLACE_NAME,
+                        address = CoffeeChatRequestTestFixture.PLACE_ADDRESS,
+                        mapUrl = CoffeeChatRequestTestFixture.PLACE_MAP_URL,
+                    ),
+                openChatUrl = CoffeeChatOpenChatUrl.restore(CoffeeChatRequestTestFixture.OPEN_CHAT_URL),
+                requestKey = requestKey?.let(CoffeeChatRequestKey::of),
+                requestedAt = requestedAt,
+                currentRoundNo = CoffeeChatProposalRound.FIRST_ROUND_NO,
+                responseDueAt = responseDueAt,
+                firstRound =
+                    CoffeeChatProposalRound(
+                        roundNo = CoffeeChatProposalRound.FIRST_ROUND_NO,
+                        proposerId = requesterId,
+                        responderId = receiverId,
+                        firstProposedAt = Instant.parse("2027-01-04T10:00:00Z"),
+                        secondProposedAt = Instant.parse("2027-01-04T11:00:00Z"),
+                        responseDueAt = responseDueAt,
+                    ),
+            )
+        rows[id] = request
+        return request
+    }
+
+    /** 저장된 신청의 상태를 바꾼다. 응답 기능(#859)이 생기기 전이라 테스트가 직접 바꾼다. */
+    @Synchronized
+    fun changeStatus(
+        id: CoffeeChatRequestId,
+        status: CoffeeChatRequestStatus,
+        changedAt: Instant,
+    ) {
+        val current = requireNotNull(rows[id.value])
+        rows[id.value] =
+            CoffeeChatRequest.restore(
+                id = id,
+                cohortId = current.cohortId,
+                requesterId = current.requesterId,
+                requesterIsTestAccount = current.requesterIsTestAccount,
+                receiverId = current.receiverId,
+                status = status,
+                statusChangedAt = changedAt,
+                story = current.story,
+                place = current.place,
+                openChatUrl = current.openChatUrl,
+                requestKey = current.requestKey,
+                requestedAt = current.requestedAt,
+                currentRoundNo = current.currentRoundNo,
+                responseDueAt = current.responseDueAt,
+                firstRound = current.firstRound,
+            )
+    }
+}

@@ -1,0 +1,208 @@
+package core.it.coffeeChat.request
+
+import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture
+import core.it.support.DeploymentSqlSchema
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.support.GeneratedKeyHolder
+import java.sql.Statement
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+/**
+ * 커피챗 신청 MySQL 통합 테스트의 스키마와 기초 데이터.
+ *
+ * 통합 테스트 스키마는 Hibernate 가 만들어 외래키와 CHECK 가 없다. 신청·회차 테이블을 배포 SQL 의 DDL 로 다시 만들어
+ * 운영과 같은 구조(유니크·외래키 RESTRICT·CHECK)에서 신청 생성과 회원 영구 삭제를 검증한다.
+ * 회원·명함·커피챗 설정은 [CoffeeChatDeeperMySqlFixture] 를 그대로 쓴다(명함·설정 테이블도 배포 DDL).
+ */
+internal class CoffeeChatRequestMySqlFixture(
+    private val jdbc: JdbcTemplate,
+) {
+    val deepers = CoffeeChatDeeperMySqlFixture(jdbc)
+
+    /** 배포 DDL 로 만드는 테이블을 다시 만든다. 클래스마다 한 번이면 된다. */
+    fun recreateDeploymentTables() {
+        deepers.recreateDeploymentTables()
+        DeploymentSqlSchema.recreate(jdbc, REQUEST_SQL, REQUEST_TABLES)
+    }
+
+    /** 배포 SQL 의 CREATE TABLE 문을 지우지 않고 한 번 더 실행한다(운영에서 같은 파일을 다시 적용한 상황). */
+    fun reapplyDeploymentSql() {
+        DeploymentSqlSchema.recreate(jdbc, REQUEST_SQL, emptyList())
+    }
+
+    /** 모든 행을 지우고 기수·역할·팀을 넣는다. 신청은 회원을 참조하므로 회원보다 먼저 지운다. */
+    fun reset() {
+        (REQUEST_TABLES + "inbox_notifications").forEach { jdbc.execute("delete from $it") }
+        deepers.reset()
+    }
+
+    /** 현재 기수 활동 회원. 기본은 명함을 등록하고 커피챗을 열어 둔 상태(월요일 19:00 ~ 21:00)다. */
+    fun deeper(
+        memberId: Long,
+        open: Boolean? = true,
+        card: Boolean = true,
+        part: String? = "SERVER",
+    ) = deepers.deeper(memberId, part = part, open = open, card = card)
+
+    /**
+     * 서비스를 거치지 않고 신청과 1회차를 직접 넣는다. 과거의 거절·만료, 이전 기수의 신청, 기한이 지난 대기 신청처럼
+     * 서비스로는 만들 수 없는 이력을 만들 때 쓴다.
+     * 신청자의 QA 여부는 서비스와 같이 넣는 시점의 가입 이메일로 정한다.
+     */
+    fun request(
+        requesterId: Long,
+        receiverId: Long,
+        status: String = "PENDING",
+        requestedAt: Instant,
+        statusChangedAt: Instant = requestedAt,
+        responseDueAt: Instant = requestedAt.plus(Duration.ofDays(7)),
+        cohortId: Long = CoffeeChatDeeperMySqlFixture.CURRENT_COHORT,
+        requestKey: String? = null,
+    ): Long {
+        val sql =
+            "insert into coffee_chat_requests (cohort_id, requester_member_id, receiver_member_id, status, " +
+                "status_changed_at, story, place_name, place_address, place_map_url, open_chat_url, " +
+                "current_round_no, response_due_at, request_key, requested_at, created_at, updated_at, " +
+                "requester_is_test_account) " +
+                "values (?, ?, ?, ?, ?, '직접 넣은 이야기', '카페', '서울', 'https://naver.me/seed', " +
+                "'https://open.kakao.com/o/seed', 1, ?, ?, ?, ?, ?, " +
+                "(select lower(signup_email) like '%@dpm.test' from members where member_id = ?))"
+        val arguments =
+            listOf(
+                cohortId,
+                requesterId,
+                receiverId,
+                status,
+                utc(statusChangedAt),
+                utc(responseDueAt),
+                requestKey,
+                utc(requestedAt),
+                utc(requestedAt),
+                utc(statusChangedAt),
+                requesterId,
+            )
+        // 풀에서 받는 연결이 호출마다 다를 수 있어 last_insert_id() 대신 생성 키를 같은 문에서 받는다.
+        val keyHolder = GeneratedKeyHolder()
+        jdbc.update(
+            { connection ->
+                connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS).also { statement ->
+                    arguments.forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                }
+            },
+            keyHolder,
+        )
+        val requestId = requireNotNull(keyHolder.key).toLong()
+        jdbc.update(
+            "insert into coffee_chat_request_rounds (coffee_chat_request_id, round_no, proposer_member_id, " +
+                "responder_member_id, first_proposed_at, second_proposed_at, response_due_at, created_at) " +
+                "values (?, 1, ?, ?, '2027-01-04 10:00:00', '2027-01-04 11:00:00', ?, ?)",
+            requestId,
+            requesterId,
+            receiverId,
+            utc(responseDueAt),
+            utc(requestedAt),
+        )
+        return requestId
+    }
+
+    /** 상대의 응답(#859)이 할 상태 변경을 대신한다. */
+    fun changeStatus(
+        requestId: Long,
+        status: String,
+        changedAt: Instant,
+    ) {
+        jdbc.update(
+            "update coffee_chat_requests set status = ?, status_changed_at = ?, updated_at = ? " +
+                "where coffee_chat_request_id = ?",
+            status,
+            utc(changedAt),
+            utc(changedAt),
+            requestId,
+        )
+    }
+
+    fun requestCount(where: String = "1 = 1"): Int = count("select count(*) from coffee_chat_requests where $where")
+
+    fun roundCount(where: String = "1 = 1"): Int = count("select count(*) from coffee_chat_request_rounds where $where")
+
+    fun notificationCount(where: String = "1 = 1"): Int = count("select count(*) from inbox_notifications where $where")
+
+    /** 응답을 기다리는 보낸 신청 수(저장된 상태 기준). */
+    fun sentPendingCount(requesterId: Long): Int =
+        count(
+            "select count(*) from coffee_chat_requests where requester_member_id = ? and status = 'PENDING'",
+            requesterId,
+        )
+
+    /** 부모가 없는 행 수: 신청 없는 회차, 회원 없는 신청·알림·명함·커피챗 설정, 설정 없는 가능한 시간, 명함 없는 관심사. */
+    fun orphanRows(): Int =
+        count(
+            "select " +
+                "(select count(*) from coffee_chat_request_rounds r where not exists " +
+                "(select 1 from coffee_chat_requests q where q.coffee_chat_request_id = r.coffee_chat_request_id)) + " +
+                "(select count(*) from coffee_chat_requests q where not exists " +
+                "(select 1 from members m where m.member_id = q.requester_member_id) or not exists " +
+                "(select 1 from members m where m.member_id = q.receiver_member_id)) + " +
+                "(select count(*) from inbox_notifications n where not exists " +
+                "(select 1 from members m where m.member_id = n.recipient_member_id)) + " +
+                "(select count(*) from business_cards c where not exists " +
+                "(select 1 from members m where m.member_id = c.member_id)) + " +
+                "(select count(*) from business_card_interests i where not exists " +
+                "(select 1 from business_cards c where c.business_card_id = i.business_card_id)) + " +
+                "(select count(*) from coffee_chat_settings s where not exists " +
+                "(select 1 from members m where m.member_id = s.member_id)) + " +
+                "(select count(*) from coffee_chat_available_times t where not exists " +
+                "(select 1 from coffee_chat_settings s where s.coffee_chat_setting_id = t.coffee_chat_setting_id))",
+        )
+
+    fun count(
+        sql: String,
+        vararg args: Any,
+    ): Int = requireNotNull(jdbc.queryForObject(sql, Int::class.java, *args))
+
+    /** 운영 저장소와 같이 UTC 벽시계 값을 넣는다. 드라이버의 시간대 변환을 타지 않게 문자열로 넘긴다. */
+    private fun utc(instant: Instant): String = UTC_DATETIME.format(LocalDateTime.ofInstant(instant, ZoneOffset.UTC))
+
+    companion object {
+        const val REQUEST_SQL = "2612291500_create_coffee_chat_requests.sql"
+
+        private val UTC_DATETIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS")
+
+        /** 자식 테이블부터 지운다. */
+        val REQUEST_TABLES = listOf("coffee_chat_request_rounds", "coffee_chat_requests")
+
+        /**
+         * 이 테스트가 만든 외래키와 행을 치운다.
+         *
+         * 신청·회차 테이블은 지우지 않고 외래키만 없앤다. 회원 영구 삭제(MemberRepository.hardDeleteById)가 신청 테이블을 직접
+         * 읽으므로, 테이블을 지우면 이미 떠 있는 다른 통합 테스트 컨텍스트(스키마를 다시 만들지 않는다)의 영구 삭제가 실패한다.
+         * 외래키가 남아 있으면 뒤에 뜨는 컨텍스트의 Hibernate 스키마 재생성이 members 와 신청 테이블을 지우지 못한다.
+         * 테이블이 일부만 만들어진 상태(재생성 도중 실패)에서도 끝까지 돈다.
+         */
+        fun cleanUp(jdbc: JdbcTemplate) {
+            REQUEST_TABLES.forEach { table ->
+                val exists =
+                    jdbc.queryForObject(
+                        "select count(*) from information_schema.TABLES " +
+                            "where TABLE_SCHEMA = database() and TABLE_NAME = ?",
+                        Int::class.java,
+                        table,
+                    ) == 1
+                if (!exists) return@forEach
+                jdbc.execute("delete from $table")
+                jdbc.queryForList(
+                    "select CONSTRAINT_NAME from information_schema.REFERENTIAL_CONSTRAINTS " +
+                        "where CONSTRAINT_SCHEMA = database() and TABLE_NAME = ?",
+                    String::class.java,
+                    table,
+                ).forEach { foreignKey -> jdbc.execute("alter table `$table` drop foreign key `$foreignKey`") }
+            }
+            jdbc.execute("delete from inbox_notifications")
+            CoffeeChatDeeperMySqlFixture.cleanUp(jdbc)
+        }
+    }
+}

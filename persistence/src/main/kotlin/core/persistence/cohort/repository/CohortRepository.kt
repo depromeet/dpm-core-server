@@ -142,6 +142,7 @@ class CohortRepository(
             "sessions",
             "after_party_invite_tags",
             "coffee_chat_settings",
+            "coffee_chat_requests",
         ).any {
                 tableName ->
             dsl.fetchExists(
