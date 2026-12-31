@@ -10,7 +10,6 @@ import core.domain.coffeeChat.banner.port.inbound.CoffeeChatBannerQueryUseCase
 import core.domain.coffeeChat.banner.port.inbound.model.VisibleCoffeeChatBanner
 import core.domain.coffeeChat.banner.port.outbound.CoffeeChatBannerPersistencePort
 import core.domain.cohort.port.inbound.CohortQueryUseCase
-import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.vo.MemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
@@ -18,13 +17,14 @@ import java.time.Clock
 import java.time.Instant
 
 /**
- * 배너 조회. 읽기 URL 발급은 저장소를 호출할 수 있어 DB 트랜잭션으로 묶지 않는다(조회는 어댑터의 읽기 트랜잭션).
+ * 배너 조회. 읽기 URL 발급은 저장소를 호출할 수 있어 이 서비스에는 DB 트랜잭션을 걸지 않는다.
+ * 홈 노출 배너의 자격 확인과 후보 조회는 [CoffeeChatVisibleBannerReader] 가 한 트랜잭션에서 한다.
  */
 @Service
 class CoffeeChatBannerQueryService(
     private val coffeeChatBannerPersistencePort: CoffeeChatBannerPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
-    private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
+    private val coffeeChatVisibleBannerReader: CoffeeChatVisibleBannerReader,
     private val imageQueryService: ImageQueryService,
     private val managerVerifier: CoffeeChatBannerManagerVerifier,
     private val clock: Clock,
@@ -56,21 +56,16 @@ class CoffeeChatBannerQueryService(
         now: Instant,
     ): List<VisibleCoffeeChatBanner> = visibleBanners(memberId) { now }
 
-    /** [now] 는 활성 기수와 활동 자격을 확인한 뒤에 읽는다. 판정 시각을 받지 않는 조회의 시각 읽는 시점을 그대로 둔다. */
     private fun visibleBanners(
         memberId: MemberId,
         now: () -> Instant,
-    ): List<VisibleCoffeeChatBanner> {
-        val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: return emptyList()
-        memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, activeCohortId) ?: return emptyList()
-
-        return coffeeChatBannerPersistencePort
-            .findVisible(activeCohortId, CoffeeChatBanner.toStoredPrecision(now()), MAX_VISIBLE_BANNER_CANDIDATES)
+    ): List<VisibleCoffeeChatBanner> =
+        coffeeChatVisibleBannerReader
+            .readCandidates(memberId, MAX_VISIBLE_BANNER_CANDIDATES, now)
             .asSequence()
             .mapNotNull { banner -> toVisibleBanner(memberId, banner) }
             .take(CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS)
             .toList()
-    }
 
     fun getHomeBanners(memberId: MemberId): CoffeeChatBannersResponse =
         CoffeeChatBannersResponse.from(getVisibleBanners(memberId))

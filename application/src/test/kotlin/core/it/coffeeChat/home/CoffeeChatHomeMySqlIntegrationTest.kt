@@ -38,6 +38,7 @@ import core.domain.member.vo.MemberId
 import core.domain.notification.inbox.aggregate.InboxNotification
 import core.domain.notification.inbox.port.outbound.InboxNotificationPersistencePort
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
+import core.it.coffeeChat.banner.ProbedMemberProfileCards
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_TEAM_2
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_TEAM_3
@@ -68,6 +69,7 @@ import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
@@ -113,6 +115,8 @@ class CoffeeChatHomeMySqlIntegrationTest {
 
     @Autowired lateinit var recorder: SqlRecorder
 
+    @Autowired lateinit var probedProfileCards: ProbedMemberProfileCards
+
     @Autowired lateinit var clock: MutableClock
 
     @Autowired lateinit var dsl: DSLContext
@@ -133,6 +137,7 @@ class CoffeeChatHomeMySqlIntegrationTest {
         BANNER_TABLES.forEach { jdbc.execute("delete from $it") }
         fixture.reset()
         clock.now = NOW
+        probedProfileCards.afterRead = null
         fixture.deeper(1)
         fixture.deepers.deeper(2, part = "DESIGN", teamId = CURRENT_TEAM_3)
         fixture.deepers.deeper(3, part = "WEB", teamId = CURRENT_TEAM_2)
@@ -480,6 +485,42 @@ class CoffeeChatHomeMySqlIntegrationTest {
         fixture.deepers.join(9, PREVIOUS_COHORT)
         assertThat(home(MemberId(9)).banners).isEmpty()
         assertThat(home(MemberId(9)).cardType).isEqualTo(OPEN_GUIDE)
+    }
+
+    @Test
+    fun `배너 자격을 확인한 직후 활동 정지와 새 배너 등록이 커밋돼도 홈에 새 배너를 싣지 않는다`() {
+        val existing = banner(displayOrder = 1)
+        // 홈은 열어두기 등 다른 조회에서도 같은 자격을 확인할 수 있다. 배너 조회의 확인은 그중 마지막이다.
+        var checks = 0
+        probedProfileCards.afterRead = { checks++ }
+        assertThat(home().banners.map { it.bannerId }).containsExactly(existing)
+        val bannerCheck = checks
+
+        val otherTransaction =
+            TransactionTemplate(transactionManager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
+        checks = 0
+        var later = 0L
+        probedProfileCards.afterRead = {
+            checks++
+            if (checks == bannerCheck) {
+                otherTransaction.executeWithoutResult {
+                    jdbc.update(
+                        "update member_cohort_activities set status = 'SUSPENDED' where member_id = ? and cohort_id = ?",
+                        me.value,
+                        CURRENT_COHORT,
+                    )
+                    later = banner(displayOrder = 0)
+                }
+            }
+        }
+        val home = home()
+        probedProfileCards.afterRead = null
+
+        assertThat(later).isPositive()
+        assertThat(home.banners.map { it.bannerId }).containsExactly(existing).doesNotContain(later)
+        // 정지가 커밋된 뒤의 홈에는 배너가 없다. 활동 중인 다른 회원은 새 배너까지 본다.
+        assertThat(home().banners).isEmpty()
+        assertThat(home(MemberId(2)).banners.map { it.bannerId }).containsExactly(later, existing)
     }
 
     // ---------- 활성 기수가 없을 때 ----------

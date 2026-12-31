@@ -7,6 +7,7 @@ import core.application.coffeeChat.banner.FakeCoffeeChatBannerPersistencePort
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerCommandService
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.coffeeChat.banner.application.service.CoffeeChatVisibleBannerReader
 import core.application.common.configuration.OperationIdCustomizer
 import core.application.common.configuration.SwaggerConfig
 import core.application.common.configuration.SwaggerConvertersConfig
@@ -320,7 +321,7 @@ class CoffeeChatBannerContractControllerTest {
         mvc.perform(organizer(json(put("$BANNERS/${existing.id}"), body(text = "변경", displayOrder = "7"))))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
-            .andExpect(jsonPath("$.data.bannerId").value(existing.id!!.value))
+            .andExpect(jsonPath("$.data.bannerId").value(requireNotNull(existing.id).value))
             .andExpect(jsonPath("$.data.text").value("변경"))
             .andExpect(jsonPath("$.data.displayOrder").value(7))
 
@@ -506,6 +507,7 @@ class CoffeeChatBannerContractControllerTest {
         CoffeeChatBannerQueryController::class,
         CoffeeChatBannerCommandController::class,
         CoffeeChatBannerQueryService::class,
+        CoffeeChatVisibleBannerReader::class,
         CoffeeChatBannerCommandService::class,
         ImageQueryService::class,
         GlobalExceptionHandler::class,

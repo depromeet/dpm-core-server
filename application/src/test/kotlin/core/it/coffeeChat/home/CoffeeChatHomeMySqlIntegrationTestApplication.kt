@@ -2,23 +2,27 @@ package core.it.coffeeChat.home
 
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerManagerVerifier
 import core.application.coffeeChat.banner.application.service.CoffeeChatBannerQueryService
+import core.application.coffeeChat.banner.application.service.CoffeeChatVisibleBannerReader
 import core.application.coffeeChat.home.application.service.CoffeeChatHomeQueryService
 import core.application.coffeeChat.home.application.service.CoffeeChatHomeSnapshotReader
 import core.application.image.FakeImageStoragePort
 import core.application.image.application.properties.ImageStorageProperties
 import core.application.image.application.service.ImageQueryService
 import core.application.member.application.service.role.CurrentCohortRoleResolver
+import core.it.coffeeChat.banner.ProbedMemberProfileCards
 import core.it.coffeeChat.request.CoffeeChatMyRequestMySqlIntegrationTestApplication
 import core.persistence.authorization.repository.RoleRepository
 import core.persistence.coffeeChat.banner.repository.CoffeeChatBannerRepository
 import core.persistence.image.repository.ImageRepository
 import core.persistence.member.repository.MemberActivityRepository
+import core.persistence.member.repository.MemberProfileCardRepository
 import core.persistence.member.repository.cohort.MemberCohortRepository
 import core.persistence.member.repository.role.MemberRoleRepository
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.datasource.DelegatingDataSource
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -50,10 +54,17 @@ import javax.sql.DataSource
     CurrentCohortRoleResolver::class,
     CoffeeChatBannerManagerVerifier::class,
     CoffeeChatBannerQueryService::class,
+    CoffeeChatVisibleBannerReader::class,
     CoffeeChatHomeSnapshotReader::class,
     CoffeeChatHomeQueryService::class,
 )
 class CoffeeChatHomeMySqlIntegrationTestApplication {
+    /** 회원 자격은 실제 저장소가 판정하고, 확인한 직후에 테스트가 끼어들 수 있다. */
+    @Bean
+    @Primary
+    fun probedMemberProfileCards(repository: MemberProfileCardRepository): ProbedMemberProfileCards =
+        ProbedMemberProfileCards(repository)
+
     @Bean
     fun imageStoragePort(): FakeImageStoragePort = FakeImageStoragePort()
 
