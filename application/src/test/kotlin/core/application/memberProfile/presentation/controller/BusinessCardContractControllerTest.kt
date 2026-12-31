@@ -363,6 +363,7 @@ class BusinessCardContractControllerTest {
         assertThat(schemas["BusinessCardSaveRequest"]["properties"]["interests"]["items"]["type"].asText()).isEqualTo("string")
         assertTrue(schemas["MyBusinessCardResponse"]["properties"].has("registered"), "registered 없음")
         assertTrue(schemas["MyBusinessCardResponse"]["properties"].path("isPublic").path("nullable").asBoolean(false), "isPublic 없음")
+        assertThat(schemas["BusinessCardVisibilityRequest"]["properties"]["isPublic"].path("description").asText()).isNotBlank()
         assertThat(schemas["BusinessCardVisibilityRequest"]["properties"].fieldNames().asSequence().toList()).containsExactly("isPublic")
         assertTrue(!schemas["BusinessCardResponse"]["properties"].has("isPublic"), "다른 디퍼용 응답에 isPublic 이 있다")
         assertTrue(!schemas["BusinessCardResponse"]["properties"].has("registered"), "다른 디퍼용 응답에 registered 가 있다")

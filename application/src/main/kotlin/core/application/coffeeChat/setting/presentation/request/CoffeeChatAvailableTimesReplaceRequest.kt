@@ -12,7 +12,8 @@ data class CoffeeChatAvailableTimesReplaceRequest(
     @field:Schema(description = "저장할 가능한 시간 줄 목록. 같은 요일에서 시간이 겹치면 안 된다")
     val availableTimes: List<CoffeeChatAvailableTimeRequest?>?,
     @param:JsonDeserialize(using = StrictBooleanDeserializer::class)
-    @field:Schema(
+    // is 로 시작하는 Boolean 은 필드에 붙인 문서 설명이 OpenAPI 스키마에 실리지 않아 getter 에 붙인다.
+    @get:Schema(
         description =
             "함께 저장할 열어두기 값. 생략하거나 null 이면 지금 값을 유지한다. " +
                 "true 를 보내면 가능한 시간 저장과 열기를 한 번에 처리한다. JSON boolean 만 받는다(1, \"true\" 는 400)",
