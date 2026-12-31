@@ -18,7 +18,7 @@ class CoffeeChatBannerQueryController(
     private val coffeeChatBannerQueryService: CoffeeChatBannerQueryService,
 ) : CoffeeChatBannerQueryApi {
     // 읽기 URL 이 담긴 응답은 캐시되지 않게 no-store 를 붙인다.
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/coffee-chats/banners")
     override fun getHomeBanners(
         @CurrentMemberId memberId: MemberId,

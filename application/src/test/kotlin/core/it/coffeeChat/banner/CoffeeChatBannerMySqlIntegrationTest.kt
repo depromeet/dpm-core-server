@@ -328,8 +328,31 @@ class CoffeeChatBannerMySqlIntegrationTest {
         assertThat(visibleIds(DEEPER)).containsExactly(current)
 
         activate(20)
+        // 소속만으로는 받지 못한다. 20기의 역할과 활동 상태까지 있어야 한다.
+        assertThat(visibleIds(DEEPER)).isEmpty()
+        role(DEEPER, roleId = 1, cohortId = 20)
+        jdbc.update(
+            "insert into member_cohort_activities (member_id, cohort_id, status, created_at, updated_at) values (?, 20, 'ACTIVE', now(6), now(6))",
+            DEEPER.value,
+        )
         assertThat(visibleIds(DEEPER)).containsExactly(later)
         assertThat(visibleIds(MULTI_COHORT)).isEmpty()
+    }
+
+    @Test
+    fun `활동이 정지되거나 종료됐거나 역할이 없는 현재 기수 회원은 배너와 이미지 읽기 URL 을 받지 못한다`() {
+        insertBanner(19, displayOrder = 0)
+
+        listOf("SUSPENDED", "ENDED").forEach { status ->
+            jdbc.update("update member_cohort_activities set status = ? where member_id = ? and cohort_id = 19", status, DEEPER.value)
+            assertThat(visibleIds(DEEPER)).describedAs(status).isEmpty()
+        }
+        jdbc.update("delete from member_roles where member_id = ?", MULTI_COHORT.value)
+        assertThat(visibleIds(MULTI_COHORT)).describedAs("역할 없음").isEmpty()
+        assertThat(storage.calls).isEmpty()
+
+        assertThat(visibleIds(ORGANIZER)).hasSize(1)
+        assertThat(storage.calls).hasSize(1)
     }
 
     @Test

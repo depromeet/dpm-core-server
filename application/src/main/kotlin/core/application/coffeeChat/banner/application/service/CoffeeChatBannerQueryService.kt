@@ -10,7 +10,7 @@ import core.domain.coffeeChat.banner.port.inbound.CoffeeChatBannerQueryUseCase
 import core.domain.coffeeChat.banner.port.inbound.model.VisibleCoffeeChatBanner
 import core.domain.coffeeChat.banner.port.outbound.CoffeeChatBannerPersistencePort
 import core.domain.cohort.port.inbound.CohortQueryUseCase
-import core.domain.member.port.outbound.MemberCohortPersistencePort
+import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.vo.MemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
@@ -23,7 +23,7 @@ import java.time.Clock
 class CoffeeChatBannerQueryService(
     private val coffeeChatBannerPersistencePort: CoffeeChatBannerPersistencePort,
     private val cohortQueryUseCase: CohortQueryUseCase,
-    private val memberCohortPersistencePort: MemberCohortPersistencePort,
+    private val memberProfileCardPersistencePort: MemberProfileCardPersistencePort,
     private val imageQueryService: ImageQueryService,
     private val managerVerifier: CoffeeChatBannerManagerVerifier,
     private val clock: Clock,
@@ -31,8 +31,10 @@ class CoffeeChatBannerQueryService(
     private val logger = KotlinLogging.logger { }
 
     /**
-     * 홈 노출 배너. 회원이 현재 활성 기수에 소속돼 있을 때만 그 기수의 배너를 준다.
-     * 다른 기수 소속이 더 있어도(기수 생성 순서와 활성화 순서가 달라도) 활성 기수 소속이면 받는다.
+     * 홈 노출 배너. 회원이 현재 활성 기수의 활동 회원일 때만 그 기수의 배너를 준다.
+     * 자격은 디퍼 프로필 카드와 같은 기준이다. 소속 행이 남아 있어도 활동이 정지·종료됐거나 역할이 없으면 빈 목록이고,
+     * 이미지 읽기 URL 도 만들지 않는다.
+     * 다른 기수 소속이 더 있어도(기수 생성 순서와 활성화 순서가 달라도) 활성 기수의 활동 회원이면 받는다.
      *
      * 노출 기간 안의 배너를 표시 순서가 작은 것부터, 같으면 먼저 등록한(ID 가 작은) 것부터
      * 최대 [CoffeeChatBannerQueryUseCase.MAX_VISIBLE_BANNERS] 개 고른다.
@@ -47,9 +49,7 @@ class CoffeeChatBannerQueryService(
      */
     override fun getVisibleBanners(memberId: MemberId): List<VisibleCoffeeChatBanner> {
         val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: return emptyList()
-        if (!memberCohortPersistencePort.existsByMemberIdAndCohortId(memberId.value, activeCohortId.value)) {
-            return emptyList()
-        }
+        memberProfileCardPersistencePort.findCurrentCohortProfile(memberId, activeCohortId) ?: return emptyList()
 
         val now = CoffeeChatBanner.toStoredPrecision(clock.instant())
         return coffeeChatBannerPersistencePort
