@@ -127,7 +127,7 @@ class CoffeeChatRequestCommandServiceTest {
             val receiver = fixture.deeper(10L + index)
             fixture.clock.now = NOW.plusSeconds(index.toLong())
             fixture.requests.all().forEach {
-                fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+                fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.WITHDRAWN, NOW)
             }
             service.create(requester, body(receiverMemberId = receiver.value, story = story))
             assertThat(fixture.requests.all().last().story).isEqualTo(story)
@@ -342,6 +342,12 @@ class CoffeeChatRequestCommandServiceTest {
             "https://map.naver.com/p/search/ca\u3000fe",
             "https://map.naver.com/p/search/cafe\u200B",
             "https://map.naver.com/p/search/\u202Eefac",
+            // UTF-16 두 칸으로 적히는 서식 문자(U+1BCA0, U+E0001)
+            "https://map.naver.com/p/search/cafe\uD82F\uDCA0",
+            "https://map.naver.com/p/search/cafe\uDB40\uDC01",
+            // 호스트에는 브라우저가 없는 것으로 읽는 글자(이형 선택자 U+FE0F, U+E0100)를 받지 않는다
+            "https://map\uFE0F.naver.com/p/search/cafe",
+            "https://map\uDB40\uDD00.naver.com/p/search/cafe",
             // 짝이 없는 서로게이트
             "https://map.naver.com/p/search/cafe\uD83D",
             "https://map.naver.com/p/search/\uDE00cafe",
@@ -368,6 +374,8 @@ class CoffeeChatRequestCommandServiceTest {
             // 한글 같은 비 ASCII 문자는 경로에도 호스트에도 받는다.
             "https://map.naver.com/p/search/커피빈 강남역점".replace(" ", "%20"),
             "https://커피빈.한국/매장",
+            // 이형 선택자는 호스트에서만 막는다. 경로의 이모지(U+2615 U+FE0F)는 받는다.
+            "https://map.naver.com/p/search/\u2615\uFE0F",
             // 호스트만 본다. 경로에 오픈채팅 주소와 같은 글자가 있어도 다른 호스트면 받는다.
             "https://example.com/open.kakao.com",
             "https://not-open.kakao.com/cafe",
@@ -376,7 +384,7 @@ class CoffeeChatRequestCommandServiceTest {
             "https://map.naver.com/" + "😀".repeat(978),
         ).forEachIndexed { index, url ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
             assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
         }
@@ -423,7 +431,7 @@ class CoffeeChatRequestCommandServiceTest {
             "https://[2001:db8::1]:65535/cafe",
         ).forEachIndexed { index, url ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
             assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
         }
@@ -448,6 +456,13 @@ class CoffeeChatRequestCommandServiceTest {
             "https://ｏｐｅｎ.kakao.com/o/sAbCdEfg",
             "https://open。kakao。com/o/sAbCdEfg",
             "https://\u1D52pen.kakao.com/o/sAbCdEfg",
+            // 서버의 유니코드 표에는 없고 새 표를 쓰는 브라우저는 o 로 읽는 글자(U+1CCE4)
+            "https://\uD833\uDCE4pen.kakao.com/o/sAbCdEfg",
+            // 브라우저가 없는 것으로 읽는 글자를 끼운 호스트(U+E0100, U+180F, U+034F, U+1BCA0)
+            "https://open\uDB40\uDD00.kakao.com/o/sAbCdEfg",
+            "https://open\u180F.kakao.com/o/sAbCdEfg",
+            "https://op\u034Fen.kakao.com/o/sAbCdEfg",
+            "https://open\uD82F\uDCA0.kakao.com/o/sAbCdEfg",
         ).forEach { url ->
             assertThat(codeOf { service.create(requester, body(placeMapUrl = url)) })
                 .describedAs(url)
@@ -473,7 +488,7 @@ class CoffeeChatRequestCommandServiceTest {
         // 주소가 없는 장소는 빈 문자열로 온다.
         listOf("가".repeat(100) to "나".repeat(255), "😀".repeat(100) to "", "카페" to " ").forEachIndexed { index, (name, address) ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeName = name, placeAddress = address))
             assertThat(fixture.requests.all().last().place.name).isEqualTo(name)
             assertThat(fixture.requests.all().last().place.address).isEqualTo(address)
@@ -753,7 +768,8 @@ class CoffeeChatRequestCommandServiceTest {
 
         assertThat(codeOf { service.create(requester, body(receiverMemberId = closed.value)) })
             .isEqualTo("COFFEE_CHAT_REQUEST-409-01")
-        assertThat(codeOf { service.create(requester, body(firstProposedAt = "2027-01-05T19:00:00+09:00")) })
+        // 첫 후보(월요일 19:00)는 확정된 약속과 겹치고 둘째 후보(화요일)는 상대의 가능한 시간 밖이다.
+        assertThat(codeOf { service.create(requester, body(secondProposedAt = "2027-01-05T19:00:00+09:00")) })
             .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
         // 같은 요청 키의 재전송은 그 뒤에 충돌하는 약속이 생겨도 처음 신청을 돌려준다.
         fixture.requests.all().forEach { fixture.requests.delete(it.requireId()) }
@@ -780,9 +796,11 @@ class CoffeeChatRequestCommandServiceTest {
         // 한 건이 대기에서 벗어나면 다시 보낼 수 있다.
         val first = fixture.requests.all().first()
         fixture.requests.changeStatus(first.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
-        assertThat(service.create(requester, body()).created).isTrue()
-        // 다른 회원의 한도에는 영향을 주지 않는다.
-        assertThat(service.create(target, body(receiverMemberId = 3)).created).isTrue()
+        // 그 신청은 첫 후보(19:00)로 확정됐으므로 겹치지 않는 일시로 보낸다.
+        val apart = body(firstProposedAt = "2027-01-04T19:30:00+09:00", secondProposedAt = "2027-01-04T20:30:00+09:00")
+        assertThat(service.create(requester, apart).created).isTrue()
+        // 다른 회원의 한도에는 영향을 주지 않는다. 회원 3 은 19:00 약속이 있어 약속이 없는 회원에게 보낸다.
+        assertThat(service.create(target, body(receiverMemberId = 4)).created).isTrue()
     }
 
     @Test
@@ -1246,10 +1264,10 @@ class CoffeeChatRequestCommandServiceTest {
         assertThat(fixture.deepers.queryService.getDeeperCard(target, requester).requestEligibility.requestable).isTrue()
     }
 
-    /** 지금까지 만든 신청을 모두 확정으로 바꿔 대기 한도와 같은 상대 제한에서 빼 둔다. */
-    private fun confirmAll() {
+    /** 지금까지 만든 신청을 모두 철회로 바꿔 대기 한도와 같은 상대 제한에서 빼 둔다. 확정과 달리 시각을 차지하지 않는다. */
+    private fun withdrawAll() {
         fixture.requests.all().forEach {
-            fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+            fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.WITHDRAWN, NOW)
         }
     }
 

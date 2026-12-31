@@ -55,8 +55,25 @@ codegen → (jOOQ 클래스 생성, build 의존만)
 - 타입: `feat` / `fix` / `refactor` / `docs` / `test` / `chore` / `ci`
 - PR 베이스 브랜치: `develop`
 - PR 본문 필수 섹션: Summary(Closes #번호) / Tasks / API(변경 시) / ETC
-- Assignee: `@me`, Reviewer: `hwistlezz`, `cowboysj`
+- PR 본문·제목 금지 규칙은 `.claude/skills/pr-body.md` 를 따른다 (분할 메타·이전 PR 참조·Figma ID 금지, 상세 API 섹션 요구사항).
+- Assignee: `@me`
+- Reviewer: 공동 작업자 `hwistlezz` / `cowboysj` / `5eoyng` 중 **작성자를 제외한 나머지 전원**. GitHub login 기준으로 결정하며, `git config user.name` (사람 이름) 이 아니라 `gh api user --jq .login` 결과를 사용한다.
 - 상세: `.agents/skills/git-workflow/SKILL.md`
+
+## 알림
+
+커피챗·모임 등 영역별 알림은 **공통 알림함**을 사용한다. 도메인별 `*PushService` 신설 금지. `AbsenceReasonPushService` 는 결석 사유서 전용 레거시이므로 다른 도메인에서 재사용하지 않는다.
+
+- 알림함만 기록: `InboxNotificationCommandUseCase.record` / `recordAll` — 반드시 호출자의 트랜잭션 안에서 호출. 트랜잭션 롤백 시 알림도 남지 않음.
+- 알림함 + OS 푸시: `InboxNotificationPushCommandUseCase.recordWithPush` / `recordAllWithPush` — `validUntil` · `sendAt` 지정. 즉시·예약 발송 같은 경로.
+- 영역(`InboxNotificationArea`): `COFFEE_CHAT` / `GATHERING`
+- 분류(`InboxNotificationCategory`): `RECEIVED` / `SENT` / `REMINDER`
+- 중복 방지 키: `(수신자, 영역, 키)` 유니크. 호출자가 고유 키를 결정 (예: `meetupId:firstJoin`).
+- 영역별로 반드시 구현해야 하는 outbound port:
+  - `InboxNotificationActionResolver` — 알림 → 원본의 현재 상태·지금 가능한 행동(일괄 조회)
+  - `InboxPushSendGuard` — 발송 직전에 원본·수신자 상태 재검사
+- `NotificationMessageType` enum 에 템플릿 추가 후 `AbsenceReasonPushService` 로 직접 Expo 호출하는 패턴은 금지. 알림함의 `type` · `title` · `body` · `payload` 로 표현한다.
+- 상세: `.claude/skills/notifications.md` · 공통 모듈 레퍼런스 PR: #867 (알림함), #872 (푸시·실패 복구)
 
 ## 도메인 핵심 상태값
 
@@ -102,6 +119,8 @@ codegen → (jOOQ 클래스 생성, build 의존만)
 | `dev-commands` | Gradle 빌드·테스트 커맨드 |
 | `db-migration` | DB 마이그레이션 규칙 |
 | `git-worktree` | Worktree + 포트 충돌 방지 |
+| `notifications` | 공통 알림함·푸시 모듈 사용 가이드 (커피챗·모임 공용) |
+| `pr-body` | PR 본문·제목 작성 규칙 (금지 패턴 + 상세 API 섹션) |
 
 ## 에이전트 목록
 

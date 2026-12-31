@@ -279,7 +279,7 @@ class CoffeeChatDeeperQueryServiceTest {
     }
 
     @Test
-    fun `목록과 상세는 한 요청에서 활성 기수를 대체 없이 한 번만 읽어 그 값으로 조회한다`() {
+    fun `목록과 상세의 커피챗 조회는 한 요청에서 활성 기수를 대체 없이 한 번만 읽어 그 값을 쓴다`() {
         val viewer = fixture.deeper(1)
         val target = fixture.deeper(2)
         fixture.cohortQueries.clear()
@@ -290,7 +290,7 @@ class CoffeeChatDeeperQueryServiceTest {
 
         fixture.cohortQueries.clear()
         service.getDeeperCard(viewer, target)
-        // 명함 조회(프로필 카드)는 커피챗 밖의 기존 조회라 자기 방식으로 한 번 더 읽는다. 커피챗의 판정·설정 조회는 한 번이다.
+        // 명함 조회(프로필 카드)는 커피챗 밖의 기존 조회라 자기 방식으로 따로 읽는다. 커피챗의 판정·설정 조회는 한 번이다.
         assertThat(fixture.cohortQueries.filter { it == "cohort" }).hasSize(1)
     }
 

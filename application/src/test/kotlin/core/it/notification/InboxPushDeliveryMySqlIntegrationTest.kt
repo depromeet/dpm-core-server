@@ -1386,7 +1386,6 @@ class InboxPushDeliveryMySqlIntegrationTest {
         assertThat(tokens.findByMemberId(other).map { it.id }).containsExactly(others)
     }
 
-    /** 프로세스 중단을 흉내 낸다. 발송 경로가 잡아서 처리하지 못하도록 RuntimeException 이 아닌 Error 로 둔다. */
     @Test
     fun `유효 시간이 끝나기 직전에 준비를 마치면 한 번 보낸다`() {
         register(me, "token-a")
@@ -1468,8 +1467,12 @@ class InboxPushDeliveryMySqlIntegrationTest {
     }
 
     @Test
-    fun `둘째 묶음을 커밋한 뒤 보내기 직전에 유효 시간이 끝나면 그 묶음만 만료로 닫고 첫 묶음의 접수는 남긴다`() {
-        registerOverOneBatch()
+    fun `둘째 묶음을 커밋한 뒤 보내기 직전에 유효 시간이 끝나면 그 묶음과 재시도 대기 기기만 만료로 닫고 접수됐거나 접수 불명인 기기는 남긴다`() {
+        // 묶음은 토큰 해시 순서로 나뉜다. 앞의 두 기기는 첫 묶음에, 마지막 기기는 둘째 묶음에 들어간다.
+        val inOrder = registerOverOneBatch().sortedBy { InboxPushDeviceToken.hash(it) }
+        val (throttled, unknown) = inOrder
+        provider.tickets[throttled] = InboxPushTicket.Throttled("MessageRateExceeded")
+        provider.tickets[unknown] = InboxPushTicket.Unrecognized
         executor.mode = SwitchableTaskExecutor.Mode.DROP
         recordGathering()
         clock.now = validUntil.minusSeconds(1)
@@ -1481,11 +1484,18 @@ class InboxPushDeliveryMySqlIntegrationTest {
         assertThat(result).isEqualTo(InboxPushProcessResult.SENT)
         assertThat(provider.sendRequests.map { it.size }).containsExactly(InboxPushPolicy.SEND_BATCH_SIZE)
         assertThat(devices().groupingBy { it["status"].toString() }.eachCount())
-            .isEqualTo(mapOf("TICKETED" to InboxPushPolicy.SEND_BATCH_SIZE, "EXPIRED" to 1))
+            .isEqualTo(mapOf("TICKETED" to InboxPushPolicy.SEND_BATCH_SIZE - 2, "UNCERTAIN" to 1, "EXPIRED" to 2))
+        listOf(throttled, inOrder.last()).forEach { token ->
+            assertThat(deviceStatus(token)).describedAs(token).isEqualTo("EXPIRED")
+            assertThat(device(token)["error_code"]).isEqualTo("VALID_UNTIL_PASSED")
+        }
+        assertThat(deviceStatus(unknown)).isEqualTo("UNCERTAIN")
+        assertThat(device(unknown)["error_code"]).isEqualTo("TICKET_STATUS_UNKNOWN")
         assertThat(deliveryStatusOf(me)).isEqualTo("EXPIRED")
+        // 선점 기한 뒤의 복구가 보내지 않은 기기를 접수 불명으로 바꾸지 않는다.
         clock.now = validUntil.plus(InboxPushPolicy.CLAIM_LEASE).plusSeconds(1)
         assertThat(recovery.processDue()).isZero()
-        assertThat(devices().count { it["status"] == "UNCERTAIN" }).isZero()
+        assertThat(devices().count { it["status"] == "UNCERTAIN" }).isEqualTo(1)
         assertThat(provider.sendRequests).hasSize(1)
     }
 
@@ -1611,6 +1621,7 @@ class InboxPushDeliveryMySqlIntegrationTest {
         )
     }
 
+    /** 프로세스 중단을 흉내 낸다. 발송 경로가 잡아서 처리하지 못하도록 RuntimeException 이 아닌 Error 로 둔다. */
     private class ProcessKilled : Error("process killed")
 
     private fun pushDraft(
