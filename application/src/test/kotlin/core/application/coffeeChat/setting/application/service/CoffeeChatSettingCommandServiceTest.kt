@@ -537,6 +537,25 @@ class CoffeeChatSettingCommandServiceTest {
     }
 
     @Test
+    fun `명함이 비공개면 열기만 COFFEE_CHAT_SETTING-409-03 으로 거절되고 시간 저장과 닫기는 된다`() {
+        val member = fixture.addMember(2L, card = false)
+        fixture.cards.register(member, isPublic = false)
+
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME) { service.changeOpen(member, true) }
+        service.replaceAvailableTimes(member, listOf(line(listOf(MONDAY), "19:00", "21:00")), isOpen = null)
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD) { service.changeOpen(member, true) }
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD) {
+            service.replaceAvailableTimes(member, listOf(line(listOf(FRIDAY), "10:00", "11:00")), isOpen = true)
+        }
+        assertThat(fixture.stored(member)!!.availableTimes.single().daysOfWeek).containsExactly(MONDAY)
+        assertThat(service.changeOpen(member, false).isOpen).isFalse()
+
+        fixture.cards.register(member, isPublic = true)
+
+        assertThat(service.changeOpen(member, true).isOpen).isTrue()
+    }
+
+    @Test
     fun `가능한 시간이 없어 거절되던 열기 요청은 명함이 없어도 기존과 같은 COFFEE_CHAT_SETTING-409-01 이다`() {
         val noCard = fixture.addMember(2L, card = false)
 
