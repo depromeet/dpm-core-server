@@ -93,7 +93,9 @@ class FakeCoffeeChatBannerPersistencePort : CoffeeChatBannerPersistencePort {
     }
 
     private fun sorted(banners: List<CoffeeChatBanner>): List<CoffeeChatBanner> =
-        banners.sortedWith(compareBy<CoffeeChatBanner>({ it.displayOrder }, { it.id!!.value })).map { copy(it, it.id) }
+        banners
+            .sortedWith(compareBy<CoffeeChatBanner>({ it.displayOrder }, { requireNotNull(it.id).value }))
+            .map { copy(it, it.id) }
 
     private fun copy(
         banner: CoffeeChatBanner,
@@ -239,7 +241,7 @@ class CoffeeChatBannerTestFixture(
             clock,
         )
 
-    fun createCohort(value: String): CohortId = cohorts.save(Cohort(value = value)).id!!
+    fun createCohort(value: String): CohortId = requireNotNull(cohorts.save(Cohort(value = value)).id)
 
     fun createActiveCohort(value: String = "19"): CohortId = createCohort(value).also { cohorts.activate(it) }
 

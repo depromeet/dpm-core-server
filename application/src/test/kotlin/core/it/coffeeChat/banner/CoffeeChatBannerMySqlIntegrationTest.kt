@@ -151,7 +151,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
         insertBanner(18, displayOrder = 0)
 
         assertThat(visibleIds(DEEPER)).containsExactly(orderZero, orderTwoFirst, orderTwoLater).doesNotContain(orderFive)
-        assertThat(banners.findVisible(CohortId(19), now, 10).map { it.id!!.value })
+        assertThat(banners.findVisible(CohortId(19), now, 10).map { requireNotNull(it.id).value })
             .containsExactly(orderZero, orderTwoFirst, orderTwoLater, orderFive)
     }
 
@@ -181,7 +181,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
         val ended = insertBanner(19, displayOrder = 1, startAt = now.minus(Duration.ofDays(3)), endAt = now.minus(Duration.ofDays(2)))
         insertBanner(18, displayOrder = 0)
 
-        val saved = banners.findById(CoffeeChatBannerId(created.bannerId))!!
+        val saved = requireNotNull(banners.findById(CoffeeChatBannerId(created.bannerId)))
         assertThat(listOf(saved.cohortId, saved.imageId, saved.text, saved.linkUrl, saved.startAt, saved.endAt, saved.displayOrder))
             .containsExactly(CohortId(19), IMAGE, "신년 이벤트 🎉", LINK_URL, startAt, endAt, 3)
         assertThat(saved.createdAt).isEqualTo(now)
@@ -199,7 +199,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
 
         val updated = commandService.update(ORGANIZER, CoffeeChatBannerId(created.bannerId), command(text = "이후", startAt = now, endAt = endAt, displayOrder = 1))
 
-        val saved = banners.findById(CoffeeChatBannerId(created.bannerId))!!
+        val saved = requireNotNull(banners.findById(CoffeeChatBannerId(created.bannerId)))
         assertThat(listOf(saved.text, saved.startAt, saved.endAt, saved.displayOrder)).containsExactly("이후", now, endAt, 1)
         assertThat(saved.cohortId).isEqualTo(CohortId(19))
         assertThat(saved.createdAt).isEqualTo(now)
@@ -263,14 +263,14 @@ class CoffeeChatBannerMySqlIntegrationTest {
         clock.now = now.plusNanos(999_999_999)
         val created = commandService.create(ORGANIZER, command(startAt = startAt, endAt = endAt))
 
-        val saved = banners.findById(CoffeeChatBannerId(created.bannerId))!!
+        val saved = requireNotNull(banners.findById(CoffeeChatBannerId(created.bannerId)))
         assertThat(saved.startAt).isEqualTo(Instant.parse("2026-12-31T15:00:00.123456Z"))
         assertThat(saved.endAt).isEqualTo(Instant.parse("2027-01-07T15:00:00.999999Z"))
         assertThat(saved.createdAt).isEqualTo(now.plus(999_999, ChronoUnit.MICROS))
 
         val widest = commandService.create(ORGANIZER, command(startAt = CoffeeChatBanner.MIN_PERIOD_AT, endAt = CoffeeChatBanner.MAX_PERIOD_AT))
 
-        val savedWidest = banners.findById(CoffeeChatBannerId(widest.bannerId))!!
+        val savedWidest = requireNotNull(banners.findById(CoffeeChatBannerId(widest.bannerId)))
         assertThat(savedWidest.startAt).isEqualTo(CoffeeChatBanner.MIN_PERIOD_AT)
         assertThat(savedWidest.endAt).isEqualTo(CoffeeChatBanner.MAX_PERIOD_AT)
         // 저장된 값 자체가 DATETIME 이 보장하는 범위 안에 있다
@@ -593,7 +593,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
     }
 
     /** 지금 스레드가 쓰는 연결의 격리 수준. 트랜잭션 안에서는 그 트랜잭션의 연결에서 읽는다. */
-    private fun isolationLevel(): String = jdbc.queryForObject("select @@transaction_isolation", String::class.java)!!
+    private fun isolationLevel(): String = requireNotNull(jdbc.queryForObject("select @@transaction_isolation", String::class.java))
 
     private fun bannerRow(bannerId: CoffeeChatBannerId): Map<String, Any?> = jdbc.queryForMap("select * from coffee_chat_banners where coffee_chat_banner_id = ?", bannerId.value)
 
@@ -618,7 +618,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
                         try {
                             transaction.executeWithoutResult {
                                 holder()
-                                holderConnectionId.complete(jdbc.queryForObject("select connection_id()", Long::class.java)!!)
+                                holderConnectionId.complete(requireNotNull(jdbc.queryForObject("select connection_id()", Long::class.java)))
                                 check(release.await(20, TimeUnit.SECONDS)) { "잠금을 풀라는 신호를 받지 못했습니다" }
                             }
                         } catch (e: Throwable) {
@@ -656,12 +656,14 @@ class CoffeeChatBannerMySqlIntegrationTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
             val waiting =
-                jdbc.queryForObject(
-                    "select count(distinct w.requesting_thread_id) from performance_schema.data_lock_waits w " +
-                        "join performance_schema.threads t on t.thread_id = w.blocking_thread_id where t.processlist_id = ?",
-                    Long::class.java,
-                    blockingConnectionId,
-                )!!
+                requireNotNull(
+                    jdbc.queryForObject(
+                        "select count(distinct w.requesting_thread_id) from performance_schema.data_lock_waits w " +
+                            "join performance_schema.threads t on t.thread_id = w.blocking_thread_id where t.processlist_id = ?",
+                        Long::class.java,
+                        blockingConnectionId,
+                    ),
+                )
             if (waiting >= count) return
             CountDownLatch(1).await(20, TimeUnit.MILLISECONDS)
         }
@@ -739,20 +741,21 @@ class CoffeeChatBannerMySqlIntegrationTest {
         startAt: Instant = now.minus(Duration.ofDays(1)),
         endAt: Instant = now.plus(Duration.ofDays(1)),
     ): Long =
-        banners
-            .save(
-                CoffeeChatBanner.create(
-                    cohortId = CohortId(cohortId),
-                    imageId = IMAGE,
-                    text = "배너",
-                    linkUrl = LINK_URL,
-                    startAt = startAt,
-                    endAt = endAt,
-                    displayOrder = displayOrder,
-                    now = now,
-                ),
-            ).id!!
-            .value
+        requireNotNull(
+            banners
+                .save(
+                    CoffeeChatBanner.create(
+                        cohortId = CohortId(cohortId),
+                        imageId = IMAGE,
+                        text = "배너",
+                        linkUrl = LINK_URL,
+                        startAt = startAt,
+                        endAt = endAt,
+                        displayOrder = displayOrder,
+                        now = now,
+                    ),
+                ).id,
+        ).value
 
     private fun member(
         memberId: MemberId,

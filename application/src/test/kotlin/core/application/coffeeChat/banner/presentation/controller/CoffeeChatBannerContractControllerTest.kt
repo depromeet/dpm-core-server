@@ -321,7 +321,7 @@ class CoffeeChatBannerContractControllerTest {
         mvc.perform(organizer(json(put("$BANNERS/${existing.id}"), body(text = "변경", displayOrder = "7"))))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.code").value("GLOBAL-200-01"))
-            .andExpect(jsonPath("$.data.bannerId").value(existing.id!!.value))
+            .andExpect(jsonPath("$.data.bannerId").value(requireNotNull(existing.id).value))
             .andExpect(jsonPath("$.data.text").value("변경"))
             .andExpect(jsonPath("$.data.displayOrder").value(7))
 

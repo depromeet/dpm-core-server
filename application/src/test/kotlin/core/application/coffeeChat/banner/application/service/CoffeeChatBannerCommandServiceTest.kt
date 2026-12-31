@@ -43,7 +43,7 @@ class CoffeeChatBannerCommandServiceTest {
         val response = fixture.commandService.create(organizer, fixture.command(imageId, text = "신년 이벤트", startAt = startAt, endAt = endAt, displayOrder = 2))
 
         val saved = fixture.banners.all().single()
-        assertThat(saved.id!!.value).isEqualTo(response.bannerId)
+        assertThat(requireNotNull(saved.id).value).isEqualTo(response.bannerId)
         assertThat(saved.cohortId).isEqualTo(cohortId)
         assertThat(listOf(saved.imageId, saved.text, saved.linkUrl, saved.startAt, saved.endAt, saved.displayOrder))
             .containsExactly(imageId, "신년 이벤트", CoffeeChatBannerTestFixture.LINK_URL, startAt, endAt, 2)
@@ -62,7 +62,7 @@ class CoffeeChatBannerCommandServiceTest {
                 fixture.commandService.create(organizer, fixture.command(imageId, startAt = startAt, endAt = endAt))
             }
             assertInvalid(CoffeeChatBannerExceptionCode.INVALID_PERIOD) {
-                fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, startAt = startAt, endAt = endAt))
+                fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, startAt = startAt, endAt = endAt))
             }
         }
         assertThat(fixture.banners.all()).hasSize(1)
@@ -106,12 +106,12 @@ class CoffeeChatBannerCommandServiceTest {
                 fixture.commandService.create(organizer, fixture.command(imageId, startAt = startAt, endAt = endAt))
             }
             assertInvalid(CoffeeChatBannerExceptionCode.INVALID_PERIOD) {
-                fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, startAt = startAt, endAt = endAt))
+                fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, startAt = startAt, endAt = endAt))
             }
         }
         assertThat(fixture.banners.all()).hasSize(1)
 
-        fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, startAt = min, endAt = max))
+        fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, startAt = min, endAt = max))
 
         val saved = fixture.banners.all().single()
         assertThat(saved.startAt).isEqualTo(min)
@@ -156,7 +156,7 @@ class CoffeeChatBannerCommandServiceTest {
             val created = fixture.commandService.create(organizer, fixture.command(imageId, displayOrder = displayOrder))
             assertThat(created.displayOrder).isEqualTo(displayOrder)
         }
-        val updated = fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, displayOrder = -7))
+        val updated = fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, displayOrder = -7))
 
         assertThat(updated.displayOrder).isEqualTo(-7)
         assertThat(fixture.banners.all().map { it.displayOrder }).containsExactly(-7, -1, Int.MIN_VALUE, Int.MAX_VALUE)
@@ -184,7 +184,7 @@ class CoffeeChatBannerCommandServiceTest {
         val response =
             fixture.commandService.update(
                 organizer,
-                banner.id!!,
+                requireNotNull(banner.id),
                 fixture.command(newImageId, text = "이후", linkUrl = "https://example.com/new", startAt = startAt, endAt = endAt, displayOrder = 1),
             )
 
@@ -194,7 +194,7 @@ class CoffeeChatBannerCommandServiceTest {
         assertThat(saved.cohortId).isEqualTo(cohortId)
         assertThat(saved.createdAt).isEqualTo(now)
         assertThat(saved.updatedAt).isEqualTo(now.plus(Duration.ofHours(2)))
-        assertThat(response.bannerId).isEqualTo(banner.id!!.value)
+        assertThat(response.bannerId).isEqualTo(requireNotNull(banner.id).value)
         assertThat(response.text).isEqualTo("이후")
     }
 
@@ -205,7 +205,7 @@ class CoffeeChatBannerCommandServiceTest {
         val banner = fixture.saveBanner(cohortId, imageId, startAt = now.minus(Duration.ofDays(1)), endAt = now.plus(Duration.ofDays(1)))
         assertThat(fixture.queryService.getVisibleBanners(member)).hasSize(1)
 
-        fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, startAt = banner.startAt, endAt = now))
+        fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, startAt = banner.startAt, endAt = now))
 
         assertThat(fixture.queryService.getVisibleBanners(member)).isEmpty()
     }
@@ -215,11 +215,11 @@ class CoffeeChatBannerCommandServiceTest {
         val banner = fixture.saveBanner(cohortId, imageId, text = "이전")
         val othersImage = fixture.storeImage(MemberId(3L))
 
-        fixture.commandService.update(otherOrganizer, banner.id!!, fixture.command(imageId, text = "문구만 수정"))
+        fixture.commandService.update(otherOrganizer, requireNotNull(banner.id), fixture.command(imageId, text = "문구만 수정"))
         assertThat(fixture.banners.all().single().text).isEqualTo("문구만 수정")
 
         assertInvalid(CoffeeChatBannerExceptionCode.INVALID_IMAGE) {
-            fixture.commandService.update(otherOrganizer, banner.id!!, fixture.command(othersImage))
+            fixture.commandService.update(otherOrganizer, requireNotNull(banner.id), fixture.command(othersImage))
         }
         assertThat(fixture.banners.all().single().imageId).isEqualTo(imageId)
     }
@@ -229,7 +229,7 @@ class CoffeeChatBannerCommandServiceTest {
         val previousCohortId = fixture.createCohort("18")
         val previous = fixture.saveBanner(previousCohortId, imageId, text = "18기")
 
-        assertThatThrownBy { fixture.commandService.update(organizer, previous.id!!, fixture.command(imageId, text = "변경")) }
+        assertThatThrownBy { fixture.commandService.update(organizer, requireNotNull(previous.id), fixture.command(imageId, text = "변경")) }
             .isInstanceOf(CoffeeChatBannerNotFoundException::class.java)
         assertThatThrownBy { fixture.commandService.update(organizer, CoffeeChatBannerId(999L), fixture.command(imageId)) }
             .isInstanceOf(CoffeeChatBannerNotFoundException::class.java)
@@ -244,8 +244,8 @@ class CoffeeChatBannerCommandServiceTest {
         val nextBanner = fixture.saveBanner(nextCohortId, imageId, text = "20기")
 
         assertAccessDenied { fixture.commandService.create(organizer, fixture.command(imageId, text = "새 배너")) }
-        assertAccessDenied { fixture.commandService.update(organizer, nextBanner.id!!, fixture.command(imageId, text = "변경")) }
-        assertAccessDenied { fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, text = "변경")) }
+        assertAccessDenied { fixture.commandService.update(organizer, requireNotNull(nextBanner.id), fixture.command(imageId, text = "변경")) }
+        assertAccessDenied { fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, text = "변경")) }
 
         assertThat(fixture.banners.all().map { it.text to it.cohortId }).containsExactly("19기" to cohortId, "20기" to nextCohortId)
     }
@@ -256,7 +256,7 @@ class CoffeeChatBannerCommandServiceTest {
         val nextCohortId = fixture.createActiveCohort("20")
         fixture.members.stubRole(organizer, nextCohortId, RoleType.Organizer, previousCohortIds = listOf(cohortId))
 
-        assertThatThrownBy { fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, text = "변경")) }
+        assertThatThrownBy { fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, text = "변경")) }
             .isInstanceOf(CoffeeChatBannerNotFoundException::class.java)
         val created = fixture.commandService.create(organizer, fixture.command(imageId, text = "20기"))
 
@@ -282,7 +282,7 @@ class CoffeeChatBannerCommandServiceTest {
         assertThat(calls).containsExactly("기수 잠금")
 
         calls.clear()
-        fixture.commandService.update(organizer, banner.id!!, fixture.command(imageId, text = "변경"))
+        fixture.commandService.update(organizer, requireNotNull(banner.id), fixture.command(imageId, text = "변경"))
         order.verify(fixture.members.memberActivities).lockCohorts()
         order.verify(fixture.members.memberRoles).findActiveRoleAssignmentsByMemberId(organizer.value)
         // 수정할 배너도 잠근 뒤에 읽는다
@@ -302,7 +302,7 @@ class CoffeeChatBannerCommandServiceTest {
         listOf(deeper, suspendedOrganizer, noRole).forEach { memberId ->
             assertAccessDenied { fixture.commandService.create(memberId, fixture.command(imageId)) }
             assertAccessDenied { fixture.commandService.create(memberId, fixture.command(imageId, linkUrl = "http://example.com")) }
-            assertAccessDenied { fixture.commandService.update(memberId, banner.id!!, fixture.command(imageId, text = "변경")) }
+            assertAccessDenied { fixture.commandService.update(memberId, requireNotNull(banner.id), fixture.command(imageId, text = "변경")) }
         }
         assertThat(fixture.banners.all().single().text).isEqualTo("기존")
     }

@@ -177,7 +177,7 @@ class CoffeeChatBannerQueryServiceTest {
 
         val response = fixture.queryService.getHomeBanners(deeper).banners.single()
 
-        assertThat(response.bannerId).isEqualTo(banner.id!!.value)
+        assertThat(response.bannerId).isEqualTo(requireNotNull(banner.id).value)
         assertThat(response.text).isEqualTo("문구")
         assertThat(response.linkUrl).isEqualTo(CoffeeChatBannerTestFixture.LINK_URL)
         assertThat(response.imageUrl).contains("images/banner-${imageId.value}")
@@ -293,7 +293,7 @@ class CoffeeChatBannerQueryServiceTest {
 
         val result = fixture.queryService.getManagementBanners(organizer).banners
 
-        assertThat(result.map { it.bannerId }).containsExactly(scheduled.id!!.value, ended.id!!.value, visible.id!!.value)
+        assertThat(result.map { it.bannerId }).containsExactly(requireNotNull(scheduled.id).value, requireNotNull(ended.id).value, requireNotNull(visible.id).value)
         assertThat(result.map { it.cohortId }).containsOnly(cohortId.value)
         // 시각은 KST 로 내려준다 (04:00Z - 3일 = 12-26 13:00 KST)
         assertThat(result[1].startAt.toString()).isEqualTo("2026-12-26T13:00")
