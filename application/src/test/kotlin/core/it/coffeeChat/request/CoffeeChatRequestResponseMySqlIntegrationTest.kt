@@ -962,11 +962,15 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
         val confirmed = create()
         service.recordFirstView(receiver, confirmed)
         service.accept(receiver, confirmed, accept())
-        val rejected = CoffeeChatRequestId(createService.create(stranger, body()).response.requestId)
+        // 회원 1 과 2 는 월요일 19:00 에 확정된 약속이 있다. 두 사람이 끼는 새 신청은 그 시각을 후보로 쓸 수 없다(409-16).
+        val later = { receiverId: Long ->
+            body(receiverMemberId = receiverId, firstProposedAt = MONDAY_20, secondProposedAt = "2027-01-04T20:30:00+09:00")
+        }
+        val rejected = CoffeeChatRequestId(createService.create(stranger, later(2)).response.requestId)
         service.reject(receiver, rejected, reject(CoffeeChatRejectReason.CUSTOM, "어렵습니다"))
-        val withdrawn = CoffeeChatRequestId(createService.create(receiver, body(receiverMemberId = 4)).response.requestId)
+        val withdrawn = CoffeeChatRequestId(createService.create(receiver, later(4)).response.requestId)
         service.withdraw(receiver, withdrawn)
-        val unrelated = CoffeeChatRequestId(createService.create(requester, body(receiverMemberId = 3)).response.requestId)
+        val unrelated = CoffeeChatRequestId(createService.create(requester, later(3)).response.requestId)
         service.accept(stranger, unrelated, accept(MONDAY_20))
         val notificationsOfRequester = fixture.notificationCount("recipient_member_id = 1")
 

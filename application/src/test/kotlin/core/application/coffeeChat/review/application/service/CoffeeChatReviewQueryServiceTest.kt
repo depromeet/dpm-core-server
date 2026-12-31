@@ -32,7 +32,7 @@ class CoffeeChatReviewQueryServiceTest {
     private val stranger = fixture.member(3)
 
     @Test
-    fun `아무도 쓰지 않은 약속은 둘 다 작성 전이고 작성 기간의 시작과 끝을 준다`() {
+    fun `아무도 쓰지 않은 약속은 작성 전이고 작성 기간의 시작과 끝을 준다`() {
         val request = appointment()
 
         listOf(requester, receiver).forEach { viewer ->
@@ -47,8 +47,6 @@ class CoffeeChatReviewQueryServiceTest {
             assertThat(response.myReview.keywords).isEmpty()
             assertThat(response.myReview.comment).isNull()
             assertThat(response.myReview.writtenAt).isNull()
-            assertThat(response.counterpartReview.status).isEqualTo(NOT_WRITTEN)
-            assertThat(response.counterpartReview.writtenAt).isNull()
         }
     }
 
@@ -62,7 +60,6 @@ class CoffeeChatReviewQueryServiceTest {
 
             assertThat(response.writable).describedAs(now.toString()).isFalse()
             assertThat(response.myReview.status).isEqualTo(NOT_WRITTEN)
-            assertThat(response.counterpartReview.status).isEqualTo(NOT_WRITTEN)
         }
         fixture.clock.now = OPENS_AT
         assertThat(service.getStatus(requester, request.requireId()).writable).isTrue()
@@ -76,13 +73,11 @@ class CoffeeChatReviewQueryServiceTest {
         val before = service.getStatus(requester, request.requireId())
         assertThat(before.writable).isTrue()
         assertThat(before.myReview.status).isEqualTo(NOT_WRITTEN)
-        assertThat(before.counterpartReview.status).isEqualTo(NOT_WRITTEN)
 
         fixture.clock.now = CLOSES_AT
         val after = service.getStatus(requester, request.requireId())
         assertThat(after.writable).isFalse()
         assertThat(after.myReview.status).isEqualTo(EXPIRED)
-        assertThat(after.counterpartReview.status).isEqualTo(EXPIRED)
         assertThat(after.writableFrom).isEqualTo(OPENS_AT)
         assertThat(after.writableUntil).isEqualTo(CLOSES_AT)
     }
@@ -101,25 +96,29 @@ class CoffeeChatReviewQueryServiceTest {
         assertThat(response.myReview.keywords).containsExactly(WELL_PREPARED, CLEAR_EXPLANATION)
         assertThat(response.myReview.comment).isEqualTo(COMMENT)
         assertThat(response.myReview.writtenAt).isEqualTo(NOW)
-        assertThat(response.counterpartReview.status).isEqualTo(NOT_WRITTEN)
     }
 
     @Test
-    fun `상대가 쓴 후기는 상태와 작성 시각만 보이고 내 후기 칸에 섞이지 않는다`() {
-        val request = appointment()
-        fixture.commandService.write(requester, request.requireId(), met(listOf(CLEAR_EXPLANATION), "상대가 남긴 비밀 글"))
+    fun `상대가 만남 후기를 썼든 노쇼를 접수했든 쓰지 않았든 내가 받는 응답은 언제나 같다`() {
+        val times = listOf(OPENS_AT, NOW, CLOSES_AT.minus(1, ChronoUnit.MICROS), CLOSES_AT, CLOSES_AT.plusSeconds(86_400 * 30))
 
-        val response = service.getStatus(receiver, request.requireId())
+        listOf(met(listOf(CLEAR_EXPLANATION), "상대가 남긴 비밀 글"), noShow()).forEach { theirs ->
+            val request = appointment()
 
-        assertThat(response.counterpartReview.status).isEqualTo(WRITTEN)
-        assertThat(response.counterpartReview.writtenAt).isEqualTo(NOW)
-        // 나는 아직 쓰지 않았다. 상대의 내용이 내 후기 칸으로 넘어오지 않는다.
-        assertThat(response.writable).isTrue()
-        assertThat(response.myReview.status).isEqualTo(NOT_WRITTEN)
-        assertThat(response.myReview.type).isNull()
-        assertThat(response.myReview.keywords).isEmpty()
-        assertThat(response.myReview.comment).isNull()
-        assertThat(response.myReview.writtenAt).isNull()
+            fun seenByMe() =
+                times.map { now ->
+                    fixture.clock.now = now
+                    service.getStatus(receiver, request.requireId())
+                }
+            val beforeTheyWrite = seenByMe()
+            fixture.clock.now = NOW
+            fixture.commandService.write(requester, request.requireId(), theirs)
+
+            // 작성 전·후를 통째로 비교한다. 상태, 작성 시각, 작성 가능 여부 어디에도 상대의 흔적이 없다.
+            assertThat(seenByMe()).isEqualTo(beforeTheyWrite)
+            assertThat(beforeTheyWrite.map { it.myReview.status })
+                .containsExactly(NOT_WRITTEN, NOT_WRITTEN, NOT_WRITTEN, EXPIRED, EXPIRED)
+        }
     }
 
     @Test
@@ -137,14 +136,10 @@ class CoffeeChatReviewQueryServiceTest {
         assertThat(asRequester.myReview.type).isEqualTo(CoffeeChatReviewType.MET)
         assertThat(asRequester.myReview.comment).isEqualTo("신청자의 글")
         assertThat(asRequester.myReview.writtenAt).isEqualTo(NOW)
-        assertThat(asRequester.counterpartReview.status).isEqualTo(WRITTEN)
-        assertThat(asRequester.counterpartReview.writtenAt).isEqualTo(NOW.plusSeconds(60))
         assertThat(asReceiver.myReview.type).isEqualTo(CoffeeChatReviewType.NO_SHOW)
         assertThat(asReceiver.myReview.keywords).isEmpty()
         assertThat(asReceiver.myReview.comment).isNull()
         assertThat(asReceiver.myReview.writtenAt).isEqualTo(NOW.plusSeconds(60))
-        assertThat(asReceiver.counterpartReview.status).isEqualTo(WRITTEN)
-        assertThat(asReceiver.counterpartReview.writtenAt).isEqualTo(NOW)
         listOf(asRequester, asReceiver).forEach { assertThat(it.writable).isFalse() }
     }
 
@@ -158,9 +153,7 @@ class CoffeeChatReviewQueryServiceTest {
         val asReceiver = service.getStatus(receiver, request.requireId())
 
         assertThat(asRequester.myReview.status).isEqualTo(EXPIRED)
-        assertThat(asRequester.counterpartReview.status).isEqualTo(WRITTEN)
         assertThat(asReceiver.myReview.status).isEqualTo(WRITTEN)
-        assertThat(asReceiver.counterpartReview.status).isEqualTo(EXPIRED)
     }
 
     @Test
@@ -207,7 +200,7 @@ class CoffeeChatReviewQueryServiceTest {
 
         val response = service.getStatus(requester, request.requireId())
 
-        assertThat(response.counterpartReview.status).isEqualTo(NOT_WRITTEN)
+        assertThat(response.myReview.status).isEqualTo(NOT_WRITTEN)
         assertThat(fixture.events).containsExactly("findById:${request.requireId()}", "findReviews:${request.requireId()}")
     }
 

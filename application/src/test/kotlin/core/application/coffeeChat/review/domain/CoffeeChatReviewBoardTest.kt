@@ -28,16 +28,14 @@ class CoffeeChatReviewBoardTest {
     private val closed = period.closesAt
 
     @Test
-    fun `아무도 쓰지 않았으면 기한 전까지 둘 다 작성 전이고 기한이 지나면 둘 다 기한 지남이다`() {
+    fun `내가 쓰지 않았으면 기한 전까지 작성 전이고 기한이 지나면 기한 지남이다`() {
         val board = board()
 
         listOf(beforeOpen, open, lastMoment).forEach { now ->
             assertThat(board.myStatusAt(now)).describedAs(now.toString()).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
-            assertThat(board.counterpartStatusAt(now)).describedAs(now.toString()).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
         }
         listOf(closed, closed.plusSeconds(86_400 * 30)).forEach { now ->
             assertThat(board.myStatusAt(now)).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
-            assertThat(board.counterpartStatusAt(now)).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
         }
     }
 
@@ -53,46 +51,45 @@ class CoffeeChatReviewBoardTest {
     }
 
     @Test
-    fun `두 참여자의 상태는 서로 독립이다`() {
-        val onlyMine = board(review(me))
-        val onlyTheirs = board(review(counterpart))
+    fun `상대가 후기를 쓰거나 노쇼를 접수해도 내가 보는 값은 바뀌지 않는다`() {
+        listOf(emptyList(), listOf(review(me))).forEach { mine ->
+            val withoutTheirs = board(*mine.toTypedArray())
+            CoffeeChatReviewType.entries.forEach { type ->
+                val withTheirs = board(review(counterpart, type), *mine.toTypedArray())
 
-        assertThat(onlyMine.myStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-        assertThat(onlyMine.counterpartStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
-        assertThat(onlyMine.counterpartStatusAt(closed)).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
-        assertThat(onlyTheirs.myStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
-        assertThat(onlyTheirs.myStatusAt(closed)).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
-        assertThat(onlyTheirs.counterpartStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
+                assertThat(withTheirs.mine).isSameAs(withoutTheirs.mine)
+                listOf(beforeOpen, open, lastMoment, closed).forEach { now ->
+                    assertThat(withTheirs.myStatusAt(now)).describedAs("$type $now").isEqualTo(withoutTheirs.myStatusAt(now))
+                    assertThat(withTheirs.canWriteAt(now)).describedAs("$type $now").isEqualTo(withoutTheirs.canWriteAt(now))
+                }
+            }
+        }
     }
 
     @Test
     fun `쓴 후기는 기한이 지나도 작성 완료다`() {
-        val board = board(review(me), review(counterpart))
+        val board = board(review(me))
 
         listOf(open, lastMoment, closed, closed.plusSeconds(86_400 * 365)).forEach { now ->
             assertThat(board.myStatusAt(now)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-            assertThat(board.counterpartStatusAt(now)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
         }
     }
 
     @Test
     fun `노쇼 접수도 작성 완료다`() {
-        val board = board(review(me, CoffeeChatReviewType.NO_SHOW), review(counterpart, CoffeeChatReviewType.NO_SHOW))
+        val board = board(review(me, CoffeeChatReviewType.NO_SHOW))
 
         assertThat(board.myStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-        assertThat(board.counterpartStatusAt(open)).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
     }
 
     @Test
-    fun `내 후기와 상대 후기는 작성자로 가르고 두 참여자의 것이 아닌 후기는 무시한다`() {
+    fun `내 후기는 작성자로 고르고 다른 회원의 후기는 내 것으로 보지 않는다`() {
         val mine = review(me)
-        val theirs = review(counterpart)
-        val board = board(theirs, review(MemberId(99)), mine)
+        val board = board(review(counterpart), review(MemberId(99)), mine)
 
         assertThat(board.mine).isSameAs(mine)
-        assertThat(board.counterpart).isSameAs(theirs)
+        assertThat(board(review(counterpart)).mine).isNull()
         assertThat(board(review(MemberId(99))).mine).isNull()
-        assertThat(board(review(MemberId(99))).counterpart).isNull()
     }
 
     @Test
@@ -111,12 +108,11 @@ class CoffeeChatReviewBoardTest {
 
         // 나도 썼든 안 썼든, 노쇼 접수든 만난 후기든 같다. 판정 시각(기한 전후)은 규칙의 입력이 아니다.
         listOf(
-            board(theirs),
-            board(theirs, review(me)),
-            board(theirNoShow),
-            board(theirNoShow, review(me, CoffeeChatReviewType.NO_SHOW)),
-        ).forEach { board ->
-            val counterpartReview = requireNotNull(board.counterpart)
+            board(theirs) to theirs,
+            board(theirs, review(me)) to theirs,
+            board(theirNoShow) to theirNoShow,
+            board(theirNoShow, review(me, CoffeeChatReviewType.NO_SHOW)) to theirNoShow,
+        ).forEach { (board, counterpartReview) ->
             assertThat(CoffeeChatReviewVisibilityRule.canViewContent(me, counterpartReview)).isFalse()
             assertThat(board.visibleContentOf(counterpartReview)).isNull()
         }
@@ -147,7 +143,7 @@ class CoffeeChatReviewBoardTest {
         assertThat(written.writtenAt).isEqualTo(Instant.parse("2027-01-05T03:00:00.123456Z"))
     }
 
-    private fun board(vararg reviews: CoffeeChatReview) = CoffeeChatReviewBoard(viewerId = me, counterpartId = counterpart, period = period, reviews = reviews.toList())
+    private fun board(vararg reviews: CoffeeChatReview) = CoffeeChatReviewBoard(viewerId = me, period = period, reviews = reviews.toList())
 
     private var sequence = 0L
 

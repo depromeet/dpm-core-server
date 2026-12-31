@@ -15,7 +15,8 @@ data class CoffeeChatRequestEligibilityResponse(
     @field:Schema(
         description =
             "신청할 수 없는 이유. 신청할 수 있으면 null. " +
-                "SELF: 본인, TARGET_NOT_ELIGIBLE: 상대가 현재 기수 활동 회원이 아님, " +
+                "SELF: 본인, REQUESTER_BUSINESS_CARD_NOT_REGISTERED: 로그인한 회원이 명함을 등록하지 않음, " +
+                "TARGET_NOT_ELIGIBLE: 상대가 현재 기수 활동 회원이 아니거나 명함을 등록하지 않음, " +
                 "TARGET_CLOSED: 상대가 커피챗을 열어 두지 않음, " +
                 "ALREADY_PENDING_TO_TARGET: 이 상대에게 보낸 신청이 응답 대기 중, " +
                 "REAPPLY_COOLDOWN: 이 상대에게 보낸 신청이 거절·만료된 뒤 7일이 지나지 않음, " +

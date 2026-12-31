@@ -1,5 +1,6 @@
 package core.it.coffeeChat.request
 
+import core.application.coffeeChat.request.application.service.CoffeeChatRequestCommandService
 import core.application.coffeeChat.request.application.service.CoffeeChatRequestResponseService
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestAcceptRequest
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
@@ -7,6 +8,7 @@ import core.application.common.exception.BusinessException
 import core.application.member.application.service.MemberPurgeService
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_19
 import core.application.support.CoffeeChatRequestTestFixture.Companion.MONDAY_20
+import core.application.support.CoffeeChatRequestTestFixture.Companion.body
 import core.application.support.MutableClock
 import core.domain.coffeeChat.request.enums.CoffeeChatRejectReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
@@ -62,6 +64,8 @@ import java.util.concurrent.TimeUnit
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
     @Autowired lateinit var service: CoffeeChatRequestResponseService
+
+    @Autowired lateinit var commandService: CoffeeChatRequestCommandService
 
     @Autowired lateinit var purgeService: MemberPurgeService
 
@@ -287,6 +291,39 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
         assertThat(fixture.requestRow(sent.value)["status"]).isEqualTo("CONFIRMED")
         assertThat(fixture.requestRow(received.value)["status"]).isEqualTo("PENDING")
         assertThat(notificationTypes()).containsExactlyInAnyOrder("2 REQUEST_CONFIRMED", "4 REQUEST_CONFIRMED")
+    }
+
+    @Test
+    fun `수락이 커밋되기 전에 온 같은 시각의 새 신청은 회원 행에서 기다렸다가 방금 확정된 약속을 읽고 409 로 끝난다`() {
+        val id = request(1, 2)
+
+        val accepted = holdOpen { service.accept(receiver, id, accept(MONDAY_19)) }
+        val late = pool.submit(Callable { runCatching { commandService.create(MemberId(3), body(receiverMemberId = 2)) } })
+        assertWaitingForLock(late, "새 신청")
+        // 확정이 아직 커밋되지 않아 밖에서는 약속이 없다. 잠그기 전에 읽었거나 옛 스냅샷을 썼다면 신청이 만들어졌을 상태다.
+        assertThat(fixture.requestCount("status = 'CONFIRMED'")).isZero()
+
+        assertThat(accepted.commit().status).isEqualTo(CoffeeChatRequestStatus.CONFIRMED)
+
+        assertCode(late.get(WAIT_SECONDS, TimeUnit.SECONDS).exceptionOrNull(), PROPOSED_TIME_CONFLICT, "새 신청")
+        assertThat(fixture.requestCount("requester_member_id = 3")).isZero()
+        assertThat(notificationTypes()).containsExactlyInAnyOrder("1 REQUEST_CONFIRMED", "2 REQUEST_CONFIRMED")
+    }
+
+    @Test
+    fun `새 신청이 커밋되기 전에 온 같은 시각의 수락은 기다렸다가 확정되고 그 신청은 같은 시각으로 확정하지 못한다`() {
+        val id = request(1, 2)
+
+        val created = holdOpen { commandService.create(MemberId(3), body(receiverMemberId = 2)) }
+        val late = pool.submit(Callable { runCatching { service.accept(receiver, id, accept(MONDAY_19)) } })
+        assertWaitingForLock(late, "수락")
+
+        val newId = CoffeeChatRequestId(created.commit().response.requestId)
+
+        // 대기 중인 신청의 후보 일시는 약속이 아니므로 수락을 막지 않는다.
+        assertThat(late.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow().status).isEqualTo(CoffeeChatRequestStatus.CONFIRMED)
+        assertCode(runCatching { service.accept(receiver, newId, accept(MONDAY_19)) }.exceptionOrNull(), CONFLICT, "새 신청의 수락")
+        assertThat(fixture.requestRow(newId.value)["status"]).isEqualTo("PENDING")
     }
 
     @Test
@@ -774,6 +811,7 @@ class CoffeeChatRequestResponseConcurrencyMySqlIntegrationTest {
         private const val MEMBER_GONE = "MEMBER-404-04"
         private const val PROCESSED = "COFFEE_CHAT_REQUEST-409-08"
         private const val CONFLICT = "COFFEE_CHAT_REQUEST-409-12"
+        private const val PROPOSED_TIME_CONFLICT = "COFFEE_CHAT_REQUEST-409-16"
 
         // 배포 DDL 로 다시 만드는 일은 클래스마다 한 번만 한다.
         private var deploymentTablesReady = false

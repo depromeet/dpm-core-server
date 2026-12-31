@@ -52,6 +52,8 @@ class CoffeeChatRequestTestFixture {
     val notificationCalls = mutableListOf<Pair<MemberId, InboxNotificationDraft>>()
     private val notifications =
         RecordingInboxNotificationCommandUseCase(InboxNotificationCommandService(inbox, clock), notificationCalls)
+
+    /** 응답·철회·조회 서비스가 쓰는 활성 기수 대역. 신청 생성과 자격 판정은 [CoffeeChatDeeperTestFixture.cohorts] 를 쓴다. */
     private val cohorts = FakeActiveCohortQueryUseCase(COHORT.value)
     val historyService = CoffeeChatRequestHistoryQueryService(requests, clock)
     val deepers = CoffeeChatDeeperTestFixture(activeCohort = COHORT.value, requestHistory = historyService)
@@ -61,7 +63,8 @@ class CoffeeChatRequestTestFixture {
             memberProfilePersistencePort = members,
             coffeeChatRequestEligibilityChecker = deepers.eligibilityChecker,
             coffeeChatSettingQueryUseCase = deepers.settingQueryService,
-            cohortQueryUseCase = cohorts,
+            // 신청 생성과 자격 판정·설정 조회가 같은 활성 기수 대역을 본다([CoffeeChatDeeperTestFixture.cohortQueries] 에 조회가 남는다).
+            cohortQueryUseCase = deepers.cohorts,
             inboxNotificationCommandUseCase = notifications,
             clock = clock,
         )
@@ -463,7 +466,10 @@ class FakeCoffeeChatRequestPersistencePort(
         return request
     }
 
-    /** 저장된 신청의 상태를 조건 없이 바꾼다. 만료 배치처럼 서비스로는 만들 수 없는 변경을 흉내 낼 때 쓴다. */
+    /**
+     * 저장된 신청의 상태를 조건 없이 바꾼다. 만료 배치처럼 서비스로는 만들 수 없는 변경을 흉내 낼 때 쓴다.
+     * 확정으로 바꾸면 첫 후보가 확정 일시가 된다(확정된 신청에는 확정 일시가 있어야 한다).
+     */
     @Synchronized
     fun changeStatus(
         id: CoffeeChatRequestId,
@@ -471,7 +477,14 @@ class FakeCoffeeChatRequestPersistencePort(
         changedAt: Instant,
     ) {
         val current = requireNotNull(rows[id.value])
-        rows[id.value] = current.restored(status = status, statusChangedAt = changedAt)
+        rows[id.value] =
+            current.restored(
+                status = status,
+                statusChangedAt = changedAt,
+                confirmedStartAt =
+                    (current.confirmedStartAt ?: current.currentRound.firstProposedAt)
+                        .takeIf { status == CoffeeChatRequestStatus.CONFIRMED },
+            )
     }
 
     /** 조건부 갱신의 공통 조건: 저장된 상태가 대기이고 응답 기한이 [now] 보다 뒤다. */

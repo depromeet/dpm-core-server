@@ -11,10 +11,12 @@ import java.time.Instant
  * 그래서 지금은 그 답이 무엇이든 틀리지 않는 것만 확인한다.
  * - 30분 단위인지([isOnGrid])
  * - 상대가 등록한 가능한 시간에서 명백히 벗어나지 않았는지([isWithinAvailableRange])
- * 소요 시간을 가정한 "끝까지 가능한 시간 안에 들어가는가"와 이미 확정된 다른 일정과의 겹침은 확인하지 않는다.
+ * 소요 시간을 가정한 "끝까지 가능한 시간 안에 들어가는가"는 확인하지 않는다.
+ * 이미 확정된 다른 일정과의 겹침은 이 규칙이 아니라 [CoffeeChatAppointmentConflictRule] 이 판정한다.
  *
  * 기획 답변이 오면 바꿀 곳은 [isWithinAvailableRange] 한 곳이다. 소요 시간이 정해지면 이 함수를
- * [CoffeeChatAvailableSlotCalculator.isSelectableStart] 호출로 바꾸고, 확정 일정 겹침 검사도 그때 같은 자리에 더한다.
+ * [CoffeeChatAvailableSlotCalculator.isSelectableStart] 호출로 바꾼다. 확정 일정 겹침 판정은 여기에 더하지 않고
+ * [CoffeeChatAppointmentConflictRule] 만 고친다. 두 곳에 두면 신청과 수락의 기준이 갈린다.
  * 자정을 넘는 약속(전날 24:00 줄에 이어지는 다음 날 00:00 시작 포함)을 받을지도 그 답에 따라 같은 자리에서 정한다.
  * 지금은 받지 않는다. 호출하는 쪽(신청 생성)은 그대로 둔다.
  */

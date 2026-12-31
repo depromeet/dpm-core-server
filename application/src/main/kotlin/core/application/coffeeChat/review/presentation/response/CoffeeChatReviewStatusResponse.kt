@@ -9,11 +9,10 @@ import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 
 /**
- * 약속 한 건의 후기 작성 상태. 조회한 회원 기준이다.
+ * 약속 한 건의 후기 작성 상태. 조회한 회원 본인의 것만 담는다.
  *
- * 내 후기는 내가 쓴 내용까지, 상대 후기는 작성 상태와 작성 시각까지만 담는다.
- * 상대가 쓴 후기의 내용(만남 여부·키워드·한 줄 후기)을 담는 필드는 없다. 공개 시점이 정해지지 않았기 때문이다
- * ([core.domain.coffeeChat.review.service.CoffeeChatReviewVisibilityRule]).
+ * 상대에 대한 필드는 없다. 상대가 후기를 썼는지, 언제 썼는지, 노쇼를 접수했는지는 이 응답으로 알 수 없다.
+ * 상대가 만남 후기를 썼든 노쇼를 접수했든 아무것도 쓰지 않았든 응답이 같다. 후기 작성의 응답도 이 형태를 쓴다.
  */
 @Schema(description = "약속 한 건의 후기 작성 상태(조회한 회원 기준)")
 data class CoffeeChatReviewStatusResponse(
@@ -39,8 +38,6 @@ data class CoffeeChatReviewStatusResponse(
     val writable: Boolean,
     @field:Schema(description = "내가 상대에 대해 쓴 후기")
     val myReview: CoffeeChatMyReviewResponse,
-    @field:Schema(description = "상대가 나에 대해 쓴 후기의 작성 상태. 내용은 내려가지 않는다")
-    val counterpartReview: CoffeeChatCounterpartReviewResponse,
 ) {
     companion object {
         fun of(
@@ -62,11 +59,6 @@ data class CoffeeChatReviewStatusResponse(
                         keywords = myContent?.keywords.orEmpty(),
                         comment = myContent?.comment,
                         writtenAt = mine?.writtenAt,
-                    ),
-                counterpartReview =
-                    CoffeeChatCounterpartReviewResponse(
-                        status = board.counterpartStatusAt(now),
-                        writtenAt = board.counterpart?.writtenAt,
                     ),
             )
         }
@@ -93,15 +85,3 @@ data class CoffeeChatMyReviewResponse(
     // 로그에 내용이 남지 않게 한다.
     override fun toString(): String = "CoffeeChatMyReviewResponse(status=$status, writtenAt=$writtenAt)"
 }
-
-@Schema(description = "상대가 쓴 후기의 작성 상태. 만남 여부·키워드·한 줄 후기는 담지 않는다")
-data class CoffeeChatCounterpartReviewResponse(
-    @field:Schema(
-        description =
-            "NOT_WRITTEN: 아직 쓰지 않음(작성 기간 전 포함), WRITTEN: 작성 완료(노쇼 접수 포함), " +
-                "EXPIRED: 쓰지 않은 채 작성 기한이 지남",
-    )
-    val status: CoffeeChatReviewStatus,
-    @field:Schema(description = "상대의 작성 시각(UTC, ISO-8601). 쓰지 않았으면 null", nullable = true)
-    val writtenAt: Instant?,
-)

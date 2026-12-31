@@ -3,7 +3,7 @@ package core.domain.coffeeChat.review.enums
 import core.domain.coffeeChat.review.vo.CoffeeChatReviewPeriod
 import java.time.Instant
 
-/** 약속 한 건에서 참여자 한 명의 후기 작성 상태. 두 참여자의 상태는 서로 독립이다. */
+/** 약속 한 건에서 참여자 한 명의 후기 작성 상태. 작성한 본인에게만 보여 주고 상대에게는 알려 주지 않는다. */
 enum class CoffeeChatReviewStatus {
     /** 아직 쓰지 않았고 작성 기한이 지나지 않았다. 작성 기간이 시작되기 전도 여기에 든다. */
     NOT_WRITTEN,

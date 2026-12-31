@@ -392,7 +392,6 @@ class CoffeeChatReviewMySqlIntegrationTest {
         // 다시 읽어도 같은 값이다.
         val read = status(requester, requestId)
         assertThat(read.myReview).isEqualTo(response.myReview)
-        assertThat(read.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
         // 알림은 만들지 않는다.
         assertThat(fixture.requests.notificationCount()).isZero()
     }
@@ -437,20 +436,43 @@ class CoffeeChatReviewMySqlIntegrationTest {
 
         assertThat(fixture.reviewRows())
             .containsExactly("$requestId 1 MET [CLEAR_EXPLANATION] 신청자의 글", "$requestId 2 MET [WELL_PREPARED] 받은 회원의 글")
-        // 받은 회원의 작성 응답과 조회에는 자기 내용과 상대의 작성 시각만 있다.
+        // 받은 회원의 작성 응답과 조회에는 자기 것만 있다.
         listOf(written, status(receiver, requestId)).forEach { response ->
             assertThat(response.myReview.comment).isEqualTo("받은 회원의 글")
             assertThat(response.myReview.keywords).containsExactly(WELL_PREPARED)
             assertThat(response.myReview.writtenAt).isEqualTo(NOW.plusSeconds(60))
-            assertThat(response.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-            assertThat(response.counterpartReview.writtenAt).isEqualTo(NOW)
             assertThat(response.writable).isFalse()
         }
         val asRequester = status(requester, requestId)
         assertThat(asRequester.myReview.comment).isEqualTo("신청자의 글")
         assertThat(asRequester.myReview.keywords).containsExactly(CLEAR_EXPLANATION)
         assertThat(asRequester.myReview.writtenAt).isEqualTo(NOW)
-        assertThat(asRequester.counterpartReview.writtenAt).isEqualTo(NOW.plusSeconds(60))
+    }
+
+    @Test
+    fun `상대가 만남 후기를 썼든 노쇼를 접수했든 쓰지 않았든 조회 응답이 같다`() {
+        val times = listOf(NOW, CLOSES_AT.minus(1, ChronoUnit.MICROS), CLOSES_AT, CLOSES_AT.plusSeconds(86_400))
+        val seen =
+            listOf(null, met(listOf(CLEAR_EXPLANATION), "상대의 글"), noShow()).map { theirs ->
+                val requestId = fixture.appointment(1, 2)
+                clock.now = NOW
+                theirs?.let { write(requester, requestId, it) }
+                // 신청 ID 만 다르다. 나머지는 통째로 비교한다.
+                times.map { now ->
+                    clock.now = now
+                    status(receiver, requestId).copy(requestId = 0)
+                }
+            }
+
+        assertThat(fixture.reviewCount()).isEqualTo(2)
+        assertThat(seen.distinct()).hasSize(1)
+        assertThat(seen.first().map { it.myReview.status })
+            .containsExactly(
+                CoffeeChatReviewStatus.NOT_WRITTEN,
+                CoffeeChatReviewStatus.NOT_WRITTEN,
+                CoffeeChatReviewStatus.EXPIRED,
+                CoffeeChatReviewStatus.EXPIRED,
+            )
     }
 
     @Test
@@ -482,14 +504,12 @@ class CoffeeChatReviewMySqlIntegrationTest {
 
         assertThat(fixture.reviewRows())
             .containsExactly("$first 1 MET [COMFORTABLE] 첫 약속", "$second 1 NO_SHOW [] null", "$withOther 3 MET [COMFORTABLE] 다른 사람과의 약속")
-        assertThat(status(receiver, first).counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
         assertThat(status(receiver, first).myReview.status).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
         assertThat(status(requester, second).myReview.type).isEqualTo(CoffeeChatReviewType.NO_SHOW)
         // 나는 다른 사람과의 약속에는 아직 쓰지 않았다.
         val mineWithOther = status(requester, withOther)
         assertThat(mineWithOther.myReview.status).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
         assertThat(mineWithOther.myReview.comment).isNull()
-        assertThat(mineWithOther.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
     }
 
     @Test
@@ -559,12 +579,10 @@ class CoffeeChatReviewMySqlIntegrationTest {
         assertCode("COFFEE_CHAT_REVIEW-409-03") { write(stranger, third, met()) }
         assertCode("COFFEE_CHAT_REVIEW-409-03") { write(MemberId(4), third, noShow()) }
         assertThat(status(stranger, third).myReview.status).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
-        assertThat(status(stranger, third).counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
         write(receiver, atMidnight, met())
         clock.now = Instant.parse("2027-01-07T15:00:00Z")
         assertCode("COFFEE_CHAT_REVIEW-409-03") { write(requester, atMidnight, met()) }
         assertThat(status(requester, atMidnight).myReview.status).isEqualTo(CoffeeChatReviewStatus.EXPIRED)
-        assertThat(status(requester, atMidnight).counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
 
         assertThat(fixture.reviewRows())
             .containsExactly("$beforeMidnight 1 MET [COMFORTABLE] null", "$beforeMidnight 2 NO_SHOW [] null", "$atMidnight 2 MET [COMFORTABLE] null")
@@ -617,7 +635,6 @@ class CoffeeChatReviewMySqlIntegrationTest {
 
         val response = write(requester, requestId, met(comment = "남은 회원의 글"))
         assertThat(response.myReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-        assertThat(response.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
         assertThat(fixture.reviewRows()).containsExactly("$requestId 1 MET [COMFORTABLE] 남은 회원의 글")
     }
 
@@ -655,7 +672,7 @@ class CoffeeChatReviewMySqlIntegrationTest {
         assertThat(fixture.orphanRows()).isZero()
         // 남은 회원은 남은 약속을 계속 쓴다. 지워진 약속은 없는 신청이다.
         assertThat(status(requester, unrelated).myReview.comment).isEqualTo("남는 글")
-        assertThat(write(MemberId(5), other, met()).counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
+        assertThat(write(MemberId(5), other, met()).myReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
         assertCode("COFFEE_CHAT_REQUEST-404-02") { status(requester, purgedSent) }
         assertCode("COFFEE_CHAT_REQUEST-404-02") { write(stranger, purgedReceived, met()) }
     }

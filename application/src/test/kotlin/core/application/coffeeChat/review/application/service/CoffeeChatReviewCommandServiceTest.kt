@@ -59,8 +59,6 @@ class CoffeeChatReviewCommandServiceTest {
         assertThat(response.myReview.keywords).containsExactly(COMFORTABLE, INDUSTRY_INSIGHT)
         assertThat(response.myReview.comment).isEqualTo(COMMENT)
         assertThat(response.myReview.writtenAt).isEqualTo(NOW)
-        assertThat(response.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.NOT_WRITTEN)
-        assertThat(response.counterpartReview.writtenAt).isNull()
     }
 
     @Test
@@ -105,7 +103,7 @@ class CoffeeChatReviewCommandServiceTest {
     }
 
     @Test
-    fun `두 당사자가 각각 한 건씩 쓰고 응답에는 상대의 내용이 없다`() {
+    fun `두 당사자가 각각 한 건씩 쓰고 응답에는 자기 것만 있다`() {
         val request = appointment()
         service.write(requester, request.requireId(), met(listOf(COMFORTABLE), "신청자가 남긴 글"))
         fixture.clock.now = NOW.plusSeconds(3600)
@@ -117,9 +115,23 @@ class CoffeeChatReviewCommandServiceTest {
         assertThat(response.myReview.keywords).isEmpty()
         assertThat(response.myReview.comment).isNull()
         assertThat(response.myReview.writtenAt).isEqualTo(NOW.plusSeconds(3600))
-        // 상대(신청자)의 후기는 상태와 작성 시각뿐이다.
-        assertThat(response.counterpartReview.status).isEqualTo(CoffeeChatReviewStatus.WRITTEN)
-        assertThat(response.counterpartReview.writtenAt).isEqualTo(NOW)
+    }
+
+    @Test
+    fun `상대가 먼저 썼든 노쇼를 접수했든 쓰지 않았든 작성 응답은 같다`() {
+        val responses =
+            listOf(null, met(listOf(COMFORTABLE), "상대가 남긴 글"), noShow()).map { theirs ->
+                val request = appointment()
+                fixture.clock.now = NOW
+                theirs?.let { service.write(requester, request.requireId(), it) }
+                fixture.clock.now = NOW.plusSeconds(60)
+
+                // 신청 ID 만 다르다. 나머지는 통째로 비교한다.
+                service.write(receiver, request.requireId(), met(listOf(NEW_PERSPECTIVE), "내 글")).copy(requestId = 0)
+            }
+
+        assertThat(responses.distinct()).hasSize(1)
+        assertThat(responses.first().myReview.comment).isEqualTo("내 글")
     }
 
     @Test

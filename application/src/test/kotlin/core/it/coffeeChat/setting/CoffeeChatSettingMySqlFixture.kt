@@ -9,15 +9,16 @@ import java.time.DayOfWeek
  * 커피챗 설정 MySQL 통합 테스트의 스키마와 기초 데이터.
  *
  * 통합 테스트 스키마는 Hibernate 가 만들어 외래키와 CHECK 가 없다.
- * 그래서 테스트마다 두 테이블을 배포 SQL 의 DDL 로 다시 만든다.
+ * 그래서 테스트마다 두 테이블을 배포 SQL 의 DDL 로 다시 만든다. 열기 요청이 보는 명함 테이블도 배포 DDL 로 다시 만든다.
  * 회원 자격은 디퍼 프로필 카드와 같은 조건(ACTIVE·현재 기수 소속·현재 기수 역할·활동 상태 ACTIVE)을 그대로 채운다.
  */
 internal class CoffeeChatSettingMySqlFixture(
     private val jdbc: JdbcTemplate,
 ) {
-    /** 두 테이블을 배포 DDL 로 다시 만들고 회원·기수·역할을 비운 뒤 이전 기수(비활성)와 현재 기수(활성)를 넣는다. */
+    /** 설정·명함 테이블을 배포 DDL 로 다시 만들고 회원·기수·역할을 비운 뒤 이전 기수(비활성)와 현재 기수(활성)를 넣는다. */
     fun reset() {
         DeploymentSqlSchema.recreate(jdbc, SQL_FILE, DEPLOYMENT_TABLES)
+        DeploymentSqlSchema.recreate(jdbc, BUSINESS_CARD_SQL_FILE, BUSINESS_CARD_TABLES)
         SEEDED_TABLES.forEach { jdbc.execute("delete from $it") }
         jdbc.update(
             "insert into cohorts (cohort_id, value, is_active, created_at, updated_at) " +
@@ -33,14 +34,28 @@ internal class CoffeeChatSettingMySqlFixture(
         )
     }
 
-    /** [cohortId] 기수의 활동 회원(자격을 모두 갖춘 회원)을 만든다. */
+    /** [cohortId] 기수의 활동 회원(자격을 모두 갖춘 회원)을 만든다. 기본은 명함을 등록한 회원이다. */
     fun activeMember(
         memberId: Long,
         cohortId: Long = CURRENT_COHORT,
         roleId: Long = DEEPER,
+        card: Boolean = true,
     ) {
         member(memberId)
         join(memberId, cohortId, roleId)
+        if (card) card(memberId)
+    }
+
+    /** 회원의 명함을 등록한다. 커피챗 설정은 명함이 있는지만 보므로 관심사는 넣지 않는다. */
+    fun card(memberId: Long) {
+        jdbc.update(
+            "insert into business_cards " +
+                "(member_id, affiliation_type, affiliation_name, introduction, created_at, updated_at) " +
+                "values (?, 'EMPLOYED', ?, ?, now(6), now(6))",
+            memberId,
+            "회사$memberId",
+            "소개$memberId",
+        )
     }
 
     /** 이미 있는 회원에게 [cohortId] 기수의 소속·역할·활동 상태를 준다. */
@@ -92,6 +107,15 @@ internal class CoffeeChatSettingMySqlFixture(
     fun activateCohort(cohortId: Long) {
         jdbc.update("update cohorts set is_active = (cohort_id = ?)", cohortId)
     }
+
+    /** 기수 행은 그대로 두고 활성 기수만 없앤다. 번호가 가장 큰 기수는 여전히 [CURRENT_COHORT] 다. */
+    fun deactivateAllCohorts() {
+        jdbc.update("update cohorts set is_active = false")
+    }
+
+    fun totalSettingCount(): Int = count("select count(*) from coffee_chat_settings")
+
+    fun totalAvailableTimeCount(): Int = count("select count(*) from coffee_chat_available_times")
 
     /**
      * 서비스를 거치지 않고 설정 행과 가능한 시간 줄을 직접 넣는다.
@@ -192,9 +216,11 @@ internal class CoffeeChatSettingMySqlFixture(
         const val CORE = 3L
 
         private const val SQL_FILE = "2612291200_coffee_chat_settings.sql"
+        private const val BUSINESS_CARD_SQL_FILE = "2612291100_create_business_cards.sql"
 
         /** 자식 테이블부터 지운다. */
         private val DEPLOYMENT_TABLES = listOf("coffee_chat_available_times", "coffee_chat_settings")
+        private val BUSINESS_CARD_TABLES = listOf("business_card_interests", "business_cards")
         private val SEEDED_TABLES =
             listOf("member_cohort_activities", "member_roles", "member_cohorts", "members", "roles", "cohorts")
 
@@ -203,7 +229,7 @@ internal class CoffeeChatSettingMySqlFixture(
          * 외래키가 남아 있으면 뒤에 뜨는 다른 통합 테스트 컨텍스트의 Hibernate 스키마 재생성이 members 를 지우지 못한다.
          */
         fun cleanUp(jdbc: JdbcTemplate) {
-            DEPLOYMENT_TABLES.forEach { jdbc.execute("drop table if exists $it") }
+            (DEPLOYMENT_TABLES + BUSINESS_CARD_TABLES).forEach { jdbc.execute("drop table if exists $it") }
             SEEDED_TABLES.forEach { jdbc.execute("delete from $it") }
         }
 
