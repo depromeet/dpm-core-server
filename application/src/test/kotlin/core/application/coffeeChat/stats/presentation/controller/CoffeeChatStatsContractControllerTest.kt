@@ -67,7 +67,7 @@ import java.time.Duration
  * 명함의 커피챗 지표 API 계약 테스트. 컨트롤러와 실제 서비스를 Fake 포트 위에 올려 HTTP 계약을 확인한다.
  * - 경로·메서드·권한이 고정이고, 접근 규칙(권한 없음 403, 익명 403, 대상 404)이 디퍼 명함 조회와 같다.
  * - 응답에는 집계 값만 있다. 개별 후기·본문·작성자·약속·노쇼를 알 수 있는 필드가 없다.
- * - 값이 없을 때 비율·평균·요약은 null 로, 건수는 0 으로, 키워드는 빈 배열로 내려간다.
+ * - 값이 없을 때 비율·평균·요약은 null 로, 신청 건수는 0 으로 내려간다. 후기 작성자가 3명 미만이면 후기 건수는 null, 키워드는 빈 배열이다.
  * - OpenAPI 에 경로·응답·스키마가 의도대로 선언된다.
  */
 @SpringJUnitConfig(CoffeeChatStatsContractControllerTest.Config::class)
@@ -90,7 +90,7 @@ class CoffeeChatStatsContractControllerTest {
 
     @BeforeEach
     fun setup() {
-        (1L..4L).forEach { fixture.deeper(it) }
+        (1L..6L).forEach { fixture.deeper(it) }
         mvc =
             MockMvcBuilders.webAppContextSetup(context)
                 .addFilters<org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder>(
@@ -143,16 +143,16 @@ class CoffeeChatStatsContractControllerTest {
 
     @Test
     fun `명함이 없거나 조회 대상이 아니면 디퍼 명함 조회와 같은 404 코드다`() {
-        fixture.deeper(5, card = false)
-        fixture.cards.loseEligibility(fixture.deeper(6))
+        fixture.deeper(7, card = false)
+        fixture.cards.loseEligibility(fixture.deeper(8))
 
         // 대상이지만 명함 미등록
-        listOf(stats(5), card(5)).forEach {
+        listOf(stats(7), card(7)).forEach {
             mvc.perform(authenticated(get(it), READ_MEMBER))
                 .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("BUSINESS_CARD-404-01"))
         }
         // 조회 대상 기준 밖(명함은 있지만 현재 기수 활동 회원이 아님, 없는 회원)
-        listOf(stats(6), card(6), stats(9_999_999), card(9_999_999)).forEach {
+        listOf(stats(8), card(8), stats(9_999_999), card(9_999_999)).forEach {
             mvc.perform(authenticated(get(it), READ_MEMBER))
                 .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("MEMBER-404-04"))
         }
@@ -160,7 +160,7 @@ class CoffeeChatStatsContractControllerTest {
     }
 
     @Test
-    fun `받은 신청과 후기가 없으면 건수는 0, 비율·평균·요약은 null, 키워드는 빈 배열이다`() {
+    fun `받은 신청과 후기가 없으면 신청 건수는 0, 비율·평균·요약과 후기 건수는 null, 키워드는 빈 배열이다`() {
         val data = data(mvc.perform(authenticated(get(stats(2)), READ_MEMBER)))
 
         assertThat(data["response"]["settledRequestCount"].asLong()).isZero()
@@ -168,12 +168,32 @@ class CoffeeChatStatsContractControllerTest {
         // 필드는 있고 값이 null 이다. 0 이나 빈 문자열로 채우지 않는다.
         assertTrue(data["response"].has("responseRate") && data["response"]["responseRate"].isNull)
         assertTrue(data["response"].has("averageResponseSeconds") && data["response"]["averageResponseSeconds"].isNull)
-        assertThat(data["reviewKeywords"]["reviewCount"].asLong()).isZero()
-        assertThat(data["reviewKeywords"]["writerCount"].asLong()).isZero()
-        assertTrue(data["reviewKeywords"]["keywords"].isArray && data["reviewKeywords"]["keywords"].isEmpty)
+        assertReviewsHidden(data)
         assertTrue(data.has("summary") && data["summary"].isNull)
-        assertThat(data["summarySource"]["commentCount"].asLong()).isZero()
-        assertThat(data["summarySource"]["writerCount"].asLong()).isZero()
+    }
+
+    @Test
+    fun `후기 작성자가 0명 1명 2명이면 응답 본문이 한 글자도 다르지 않고 3명이면 공개한다`() {
+        val port = fixture.stats
+
+        fun body() = mvc.perform(authenticated(get(stats(2)), READ_MEMBER)).andExpect(status().isOk).andReturn().response.contentAsString
+        val none = body()
+        // 회원 2 가 보낸 약속이라 응답 통계는 움직이지 않는다. 같은 사람이 두 번 쓰는 것과 노쇼 접수도 섞는다.
+        listOf(1L, 1L, 3L).forEach { writer ->
+            port.review(port.appointment(2, writer), writerId = writer, comment = COMMENT)
+            assertThat(body()).isEqualTo(none)
+        }
+        port.review(port.appointment(2, 5), writerId = 5, type = CoffeeChatReviewType.NO_SHOW)
+        assertThat(body()).isEqualTo(none)
+        assertReviewsHidden(mapper.readTree(none)["data"])
+
+        port.review(port.appointment(2, 4), writerId = 4)
+        val disclosed = mapper.readTree(body())["data"]
+        assertThat(disclosed["reviewKeywords"]["reviewCount"].asLong()).isEqualTo(4)
+        assertThat(disclosed["reviewKeywords"]["writerCount"].asLong()).isEqualTo(3)
+        assertThat(disclosed["reviewKeywords"]["keywords"]).hasSize(CoffeeChatReviewKeyword.entries.size)
+        assertThat(disclosed["summarySource"]["commentCount"].asLong()).isEqualTo(3)
+        assertThat(disclosed["summarySource"]["writerCount"].asLong()).isEqualTo(2)
     }
 
     @Test
@@ -192,17 +212,17 @@ class CoffeeChatStatsContractControllerTest {
         }
         assertThat(fields(data["summarySource"])).containsExactlyInAnyOrder("commentCount", "writerCount")
 
-        // 받은 신청 3건(수락 1, 거절 1, 무응답 1), 만난 후기 2건(한 줄 후기 1건), 노쇼 접수 1건
+        // 받은 신청 3건(수락 1, 거절 1, 무응답 1), 만난 후기 3건(한 줄 후기 1건), 노쇼 접수 1건
         assertThat(data["response"]["settledRequestCount"].asLong()).isEqualTo(3)
         assertThat(data["response"]["respondedInTimeCount"].asLong()).isEqualTo(2)
         assertThat(data["response"]["responseRate"].asInt()).isEqualTo(67)
         assertThat(data["response"]["averageResponseSeconds"].asLong()).isEqualTo(5_400)
-        assertThat(data["reviewKeywords"]["reviewCount"].asLong()).isEqualTo(2)
-        assertThat(data["reviewKeywords"]["writerCount"].asLong()).isEqualTo(2)
+        assertThat(data["reviewKeywords"]["reviewCount"].asLong()).isEqualTo(3)
+        assertThat(data["reviewKeywords"]["writerCount"].asLong()).isEqualTo(3)
         assertThat(data["reviewKeywords"]["keywords"].map { "${it["keyword"].asText()}:${it["count"].asLong()}:${it["rate"].asInt()}" })
             .containsExactly(
-                "COMFORTABLE:2:100",
-                "INDUSTRY_INSIGHT:1:50",
+                "COMFORTABLE:3:100",
+                "INDUSTRY_INSIGHT:1:33",
                 "NEW_PERSPECTIVE:0:0",
                 "WELL_PREPARED:0:0",
                 "CLEAR_EXPLANATION:0:0",
@@ -270,6 +290,10 @@ class CoffeeChatStatsContractControllerTest {
 
         val keywordStats = schemas["CoffeeChatReviewKeywordStatsResponse"]["properties"]
         assertThat(keywordStats.fieldNames().asSequence().toList()).containsExactlyInAnyOrder("reviewCount", "writerCount", "keywords")
+        listOf("reviewCount", "writerCount").forEach { field ->
+            assertTrue(keywordStats[field].path("nullable").asBoolean(false), "$field 가 nullable 이 아니다")
+        }
+        assertTrue(!keywordStats["keywords"].has("nullable"), "keywords 가 nullable 로 표기됐다")
         assertThat(keywordStats["keywords"]["items"]["\$ref"].asText()).endsWith("/CoffeeChatReviewKeywordCountResponse")
         val keyword = schemas["CoffeeChatReviewKeywordCountResponse"]["properties"]
         assertThat(keyword.fieldNames().asSequence().toList()).containsExactlyInAnyOrder("keyword", "count", "rate")
@@ -279,13 +303,16 @@ class CoffeeChatStatsContractControllerTest {
         listOf("keyword", "count", "rate").forEach { field ->
             assertTrue(!keyword[field].has("nullable"), "$field 가 nullable 로 표기됐다")
         }
-        assertThat(schemas["CoffeeChatSummarySourceResponse"]["properties"].fieldNames().asSequence().toList())
-            .containsExactlyInAnyOrder("commentCount", "writerCount")
+        val summarySource = schemas["CoffeeChatSummarySourceResponse"]["properties"]
+        assertThat(summarySource.fieldNames().asSequence().toList()).containsExactlyInAnyOrder("commentCount", "writerCount")
+        listOf("commentCount", "writerCount").forEach { field ->
+            assertTrue(summarySource[field].path("nullable").asBoolean(false), "$field 가 nullable 이 아니다")
+        }
         // 개별 후기나 노쇼를 담는 스키마가 이 API 때문에 생기지 않는다.
         assertThat(schemas.fieldNames().asSequence().filter { it.contains("NoShow", ignoreCase = true) }.toList()).isEmpty()
     }
 
-    /** 회원 2 가 받은 신청 3건(수락·거절·무응답)과 보낸 신청 1건, 받은 만난 후기 2건과 노쇼 접수 1건. */
+    /** 회원 2 가 받은 신청 3건(수락·거절·무응답)과 보낸 신청 1건, 받은 만난 후기 3건과 노쇼 접수 1건. */
     private fun seed() {
         val stats = fixture.stats
         val requestedAt = NOW.minus(Duration.ofDays(15))
@@ -304,13 +331,21 @@ class CoffeeChatStatsContractControllerTest {
             )
         stats.review(accepted, writerId = 1, keywords = listOf(CoffeeChatReviewKeyword.COMFORTABLE), comment = COMMENT)
         stats.review(accepted, writerId = 2, keywords = listOf(CoffeeChatReviewKeyword.WELL_PREPARED), comment = "내가 쓴 후기")
-        // 회원 2 가 신청자였던 확정 약속 두 건. 받은 신청이 아니라 응답 통계에는 들지 않는다.
+        // 회원 2 가 신청자였던 확정 약속 세 건. 받은 신청이 아니라 응답 통계에는 들지 않는다.
         stats.review(
             stats.appointment(2, 3),
             writerId = 3,
             keywords = listOf(CoffeeChatReviewKeyword.COMFORTABLE, CoffeeChatReviewKeyword.INDUSTRY_INSIGHT),
         )
+        stats.review(stats.appointment(2, 5), writerId = 5, keywords = listOf(CoffeeChatReviewKeyword.COMFORTABLE))
         stats.review(stats.appointment(2, 4), writerId = 4, type = CoffeeChatReviewType.NO_SHOW)
+    }
+
+    /** 받은 후기의 집계가 공개되지 않았다. 필드는 있고 값이 null 이며 0 으로 채우지 않는다. */
+    private fun assertReviewsHidden(data: JsonNode) {
+        listOf("reviewKeywords" to "reviewCount", "reviewKeywords" to "writerCount", "summarySource" to "commentCount", "summarySource" to "writerCount")
+            .forEach { (group, field) -> assertTrue(data[group].has(field) && data[group][field].isNull, "$group.$field") }
+        assertTrue(data["reviewKeywords"]["keywords"].isArray && data["reviewKeywords"]["keywords"].isEmpty)
     }
 
     private fun stats(memberId: Long) = "/v1/members/$memberId/profile/business-card/coffee-chat-stats"

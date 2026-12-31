@@ -21,12 +21,13 @@ import java.time.Clock
  * - 값은 조회할 때마다 DB 에서 센다. 저장해 둔 카운터가 없다.
  * - 무엇을 세는지는 도메인 규칙이 정한다([CoffeeChatResponseStatsRule], [CoffeeChatReviewAggregationRule]).
  * - 응답에는 집계 값만 있다. 개별 후기·한 줄 후기 본문·작성자·개별 약속·노쇼 건수는 담지 않는다.
- *   다만 다른 값과 맞춰 보면 짐작할 수 있는 것이 있다([CoffeeChatReviewAggregationRule] 의 "남은 한계").
+ * - 받은 후기의 집계는 서로 다른 작성자가 충분할 때만 공개한다([CoffeeChatReviewAggregationRule.isDisclosed]).
+ *   모자라면 몇 명이 썼는지와 무관하게 같은 응답이고, 키워드는 읽지도 않는다.
  * - 한 줄 요약은 아직 만들지 않는다. 항상 null 이다.
  *
  * 한 요청은 접근 확인 → 받은 신청 집계 → 받은 후기 집계 → 키워드 집계를 차례로 읽는다. 이 조회들이 같은 스냅샷을 보도록
  * 읽기 전용 트랜잭션의 격리 수준을 REPEATABLE READ 로 명시한다. 그래야 후기 수와 키워드 건수가 서로 어긋나지 않는다.
- * 판정 시각도 요청마다 한 번만 읽어 모든 집계에 같은 값을 넘긴다. SQL 수는 신청·후기의 양과 무관하다.
+ * 판정 시각도 요청마다 한 번만 읽어 모든 집계에 같은 값을 넘긴다. SQL 수는 공개 여부로만 달라지고 신청·후기의 양과 무관하다.
  */
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -44,6 +45,9 @@ class CoffeeChatStatsQueryService(
             )
         val criteria = CoffeeChatReviewAggregationRule.criteriaAt(now)
         val reviews = coffeeChatStatsPersistencePort.tallyReceivedReviews(memberId, criteria)
+        if (!CoffeeChatReviewAggregationRule.isDisclosed(reviews)) {
+            return CoffeeChatStatsResponse.withoutReviews(responseStats)
+        }
         val keywords =
             CoffeeChatReviewKeywordCount.listOf(
                 reviewCount = reviews.reviewCount,

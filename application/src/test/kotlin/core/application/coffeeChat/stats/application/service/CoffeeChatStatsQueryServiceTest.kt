@@ -41,19 +41,15 @@ class CoffeeChatStatsQueryServiceTest {
     // ---------- 응답 통계 ----------
 
     @Test
-    fun `받은 신청과 받은 후기가 없으면 건수는 0 이고 비율·평균·요약은 null, 키워드는 빈 리스트다`() {
+    fun `받은 신청과 받은 후기가 없으면 신청 건수는 0 이고 비율·평균·요약과 후기 건수는 null, 키워드는 빈 리스트다`() {
         val response = get(me)
 
         assertThat(response.response.settledRequestCount).isZero()
         assertThat(response.response.respondedInTimeCount).isZero()
         assertThat(response.response.responseRate).isNull()
         assertThat(response.response.averageResponseSeconds).isNull()
-        assertThat(response.reviewKeywords.reviewCount).isZero()
-        assertThat(response.reviewKeywords.writerCount).isZero()
-        assertThat(response.reviewKeywords.keywords).isEmpty()
+        assertReviewsHidden(response)
         assertThat(response.summary).isNull()
-        assertThat(response.summarySource.commentCount).isZero()
-        assertThat(response.summarySource.writerCount).isZero()
     }
 
     @Test
@@ -175,11 +171,14 @@ class CoffeeChatStatsQueryServiceTest {
         stats.review(stats.appointment(2, ME), writerId = 2, keywords = listOf(COMFORTABLE), comment = "첫 만남")
         stats.review(stats.appointment(ME, 2, MEETING_AT.plus(Duration.ofDays(1))), writerId = 2, keywords = listOf(COMFORTABLE, INDUSTRY_INSIGHT), comment = "두 번째 만남")
         stats.review(stats.appointment(3, ME), writerId = 3, keywords = listOf(INDUSTRY_INSIGHT))
+        // 후기는 세 건이지만 작성자는 두 명이라 아직 공개하지 않는다.
+        assertReviewsHidden(get(me))
+        stats.review(stats.appointment(4, ME), writerId = 4, keywords = listOf(CLEAR_EXPLANATION))
 
         val response = get(me)
 
-        assertThat(response.reviewKeywords.reviewCount).isEqualTo(3)
-        assertThat(response.reviewKeywords.writerCount).isEqualTo(2)
+        assertThat(response.reviewKeywords.reviewCount).isEqualTo(4)
+        assertThat(response.reviewKeywords.writerCount).isEqualTo(3)
         assertThat(response.summarySource.commentCount).isEqualTo(2)
         assertThat(response.summarySource.writerCount).isEqualTo(1)
         assertThat(response.reviewKeywords.keywords.take(2).map { it.keyword to it.count })
@@ -187,57 +186,88 @@ class CoffeeChatStatsQueryServiceTest {
     }
 
     @Test
-    fun `노쇼 접수는 집계에 들지 않고 응답에 흔적이 없다`() {
-        stats.review(stats.appointment(2, ME), writerId = 2, type = CoffeeChatReviewType.NO_SHOW)
-        stats.review(stats.appointment(3, ME), writerId = 3, type = CoffeeChatReviewType.NO_SHOW)
+    fun `작성자가 0명 1명 2명일 때는 후기를 몇 건 썼든 응답이 모두 같고 3명째부터 공개한다`() {
+        val none = get(me)
+        assertReviewsHidden(none)
 
-        val response = get(me)
+        // 서로 다른 약속에서 같은 두 사람이 한 줄 후기까지 여러 번 쓴다.
+        val seen =
+            listOf(2L, 2L, 3L, 3L).mapIndexed { index, writer ->
+                // 내가 보낸 약속이라 응답 통계는 움직이지 않는다.
+                val appointment = stats.appointment(ME, writer, MEETING_AT.minus(Duration.ofDays(index.toLong())))
+                stats.review(appointment, writerId = writer, keywords = listOf(COMFORTABLE), comment = "후기 $index")
+                get(me)
+            }
+        assertThat(seen).allMatch { it == none }
+        // 공개하지 않을 때는 키워드를 읽지도 않는다.
+        assertThat(stats.calls).noneMatch { it.startsWith("keywords:") }
 
-        assertThat(response.reviewKeywords.reviewCount).isZero()
-        assertThat(response.reviewKeywords.writerCount).isZero()
-        assertThat(response.reviewKeywords.keywords).isEmpty()
-        assertThat(response.summarySource.commentCount).isZero()
-        // 노쇼가 있든 없든 응답이 같다.
-        assertThat(response.reviewKeywords).isEqualTo(get(MemberId(6)).reviewKeywords)
-        assertThat(response.summarySource).isEqualTo(get(MemberId(6)).summarySource)
+        stats.review(stats.appointment(ME, 4), writerId = 4, keywords = listOf(NEW_PERSPECTIVE))
+        val disclosed = get(me)
+        assertThat(disclosed.reviewKeywords.reviewCount).isEqualTo(5)
+        assertThat(disclosed.reviewKeywords.writerCount).isEqualTo(3)
+        assertThat(disclosed.reviewKeywords.keywords.take(2).map { it.keyword to it.count })
+            .containsExactly(COMFORTABLE to 4L, NEW_PERSPECTIVE to 1L)
+        assertThat(disclosed.summarySource.commentCount).isEqualTo(4)
+        assertThat(disclosed.summarySource.writerCount).isEqualTo(2)
     }
 
     @Test
-    fun `작성 기간이 끝나지 않은 약속의 후기는 집계에 들지 않고 기한 정각부터 든다`() {
+    fun `노쇼 접수는 작성자로도 세지 않아 응답에 흔적이 없다`() {
+        stats.review(stats.appointment(ME, 2), writerId = 2)
+        stats.review(stats.appointment(ME, 3), writerId = 3)
+        val fourth = stats.appointment(ME, 4)
+        val before = get(me)
+
+        // 노쇼 접수가 세 번째 작성자가 되지 않는다.
+        stats.review(fourth, writerId = 4, type = CoffeeChatReviewType.NO_SHOW)
+        assertThat(get(me)).isEqualTo(before)
+        assertReviewsHidden(before)
+
+        // 공개된 뒤에도 노쇼 접수로는 값이 바뀌지 않는다.
+        stats.review(stats.appointment(ME, 5), writerId = 5)
+        val disclosed = get(me)
+        assertThat(disclosed.reviewKeywords.writerCount).isEqualTo(3)
+        stats.review(stats.appointment(ME, 6), writerId = 6, type = CoffeeChatReviewType.NO_SHOW)
+        assertThat(get(me)).isEqualTo(disclosed)
+    }
+
+    @Test
+    fun `작성 기간이 끝나지 않은 약속의 후기는 작성자로 세지 않고 기한 정각부터 센다`() {
         // 2027-01-18(월) 19:00 KST 약속. 작성 기한은 2027-01-21(목) 00:00 KST 다.
         val meetingAt = Instant.parse("2027-01-18T10:00:00Z")
         val closesAt = Instant.parse("2027-01-20T15:00:00Z")
+        stats.review(stats.appointment(3, ME), writerId = 3)
+        stats.review(stats.appointment(4, ME), writerId = 4)
         stats.review(stats.appointment(2, ME, meetingAt), writerId = 2, keywords = listOf(CLEAR_EXPLANATION), comment = "설명이 좋았어요")
 
         listOf(NOW, closesAt.minus(1, ChronoUnit.MICROS)).forEach { now ->
             fixture.clock.now = now
-            val before = get(me)
-            assertThat(before.reviewKeywords.reviewCount).describedAs(now.toString()).isZero()
-            assertThat(before.reviewKeywords.keywords).isEmpty()
-            assertThat(before.summarySource.commentCount).isZero()
+            assertReviewsHidden(get(me))
         }
 
         fixture.clock.now = closesAt
         val after = get(me)
-        assertThat(after.reviewKeywords.reviewCount).isEqualTo(1)
-        assertThat(after.reviewKeywords.keywords.first().keyword).isEqualTo(CLEAR_EXPLANATION)
+        assertThat(after.reviewKeywords.reviewCount).isEqualTo(3)
+        assertThat(after.reviewKeywords.keywords.first { it.keyword == CLEAR_EXPLANATION }.count).isEqualTo(1)
         assertThat(after.summarySource.commentCount).isEqualTo(1)
     }
 
     @Test
     fun `내가 쓴 후기는 내 집계에 들지 않고 상대의 집계에 든다`() {
-        val appointment = stats.appointment(ME, 2)
-        stats.review(appointment, writerId = ME, keywords = listOf(WELL_PREPARED), comment = "준비를 잘해 오셨어요")
+        stats.review(stats.appointment(ME, 2), writerId = ME, keywords = listOf(WELL_PREPARED), comment = "준비를 잘해 오셨어요")
+        listOf(ME, 2L).forEach { target ->
+            stats.review(stats.appointment(target, 3), writerId = 3)
+            stats.review(stats.appointment(target, 4), writerId = 4)
+        }
 
-        val mine = get(me)
-        assertThat(mine.reviewKeywords.reviewCount).isZero()
-        assertThat(mine.reviewKeywords.keywords).isEmpty()
-        assertThat(mine.summarySource.commentCount).isZero()
+        // 나는 두 사람에게만 받았다. 내가 쓴 후기가 세 번째 작성자가 되지 않는다.
+        assertReviewsHidden(get(me))
 
         val counterpart = get(MemberId(2))
-        assertThat(counterpart.reviewKeywords.reviewCount).isEqualTo(1)
-        assertThat(counterpart.reviewKeywords.writerCount).isEqualTo(1)
-        assertThat(counterpart.reviewKeywords.keywords.first().keyword).isEqualTo(WELL_PREPARED)
+        assertThat(counterpart.reviewKeywords.reviewCount).isEqualTo(3)
+        assertThat(counterpart.reviewKeywords.writerCount).isEqualTo(3)
+        assertThat(counterpart.reviewKeywords.keywords.first { it.keyword == WELL_PREPARED }.count).isEqualTo(1)
         assertThat(counterpart.summarySource.commentCount).isEqualTo(1)
     }
 
@@ -251,8 +281,7 @@ class CoffeeChatStatsQueryServiceTest {
         val response = get(me)
 
         assertThat(response.response.settledRequestCount).isZero()
-        assertThat(response.reviewKeywords.reviewCount).isZero()
-        assertThat(response.summarySource.commentCount).isZero()
+        assertReviewsHidden(response)
     }
 
     // ---------- 접근 규칙과 조회 방식 ----------
@@ -291,6 +320,7 @@ class CoffeeChatStatsQueryServiceTest {
                 override fun instant(): Instant = NOW.plus(Duration.ofDays(reads++.toLong()))
             }
         val service = CoffeeChatStatsQueryService(fixture.cards.queryService, stats, ticking)
+        (2L..4L).forEach { stats.review(stats.appointment(ME, it), writerId = it) }
 
         service.getStats(me)
 
@@ -305,6 +335,15 @@ class CoffeeChatStatsQueryServiceTest {
     }
 
     private fun get(memberId: MemberId): CoffeeChatStatsResponse = fixture.service.getStats(memberId)
+
+    /** 받은 후기의 집계가 공개되지 않은 응답. 건수는 0 이 아니라 null 이다. */
+    private fun assertReviewsHidden(response: CoffeeChatStatsResponse) {
+        assertThat(response.reviewKeywords.reviewCount).isNull()
+        assertThat(response.reviewKeywords.writerCount).isNull()
+        assertThat(response.reviewKeywords.keywords).isEmpty()
+        assertThat(response.summarySource.commentCount).isNull()
+        assertThat(response.summarySource.writerCount).isNull()
+    }
 
     private fun assertCode(
         code: String,

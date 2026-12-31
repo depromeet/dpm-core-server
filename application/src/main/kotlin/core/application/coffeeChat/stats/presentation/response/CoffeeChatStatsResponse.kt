@@ -11,32 +11,42 @@ import io.swagger.v3.oas.annotations.media.Schema
  *
  * 개별 후기, 한 줄 후기 본문, 작성자, 개별 약속, 노쇼 건수나 여부를 담는 필드는 없다.
  * 비율은 정수 퍼센트와 함께 분자·분모를 준다. 분모가 0 이면 비율은 null 이다(0% 가 아니다).
+ * 받은 후기의 집계(reviewKeywords, summarySource)는 서로 다른 작성자가 모자라면 건수를 0 이 아니라 null 로 준다.
+ * 후기가 없는지, 있지만 공개하지 않는지는 구분되지 않는다.
  */
 @Schema(description = "명함에 붙이는 커피챗 지표. 조회 시점에 집계한 값이다")
 data class CoffeeChatStatsResponse(
     @field:Schema(description = "받은 신청의 응답 통계")
     val response: CoffeeChatResponseStatsResponse,
-    @field:Schema(description = "받은 후기의 키워드 집계")
+    @field:Schema(description = "받은 후기의 키워드 집계. 서로 다른 작성자가 3명 미만이면 건수는 null, 키워드는 빈 리스트다")
     val reviewKeywords: CoffeeChatReviewKeywordStatsResponse,
     @field:Schema(description = "받은 후기 한 줄 요약. 아직 만들지 않아 항상 null 이다", nullable = true)
     val summary: String?,
-    @field:Schema(description = "한 줄 요약의 재료가 되는 한 줄 후기의 수. 요약 문장이 아니라 건수만 준다")
+    @field:Schema(description = "한 줄 요약의 재료가 되는 한 줄 후기의 수. 키워드 집계가 공개되지 않으면 이 값도 null 이다")
     val summarySource: CoffeeChatSummarySourceResponse,
 ) {
     companion object {
+        /** 받은 후기의 집계를 공개하지 않는 응답. 받은 후기가 없을 때와 작성자가 모자랄 때가 같다. */
+        fun withoutReviews(responseStats: CoffeeChatResponseStats): CoffeeChatStatsResponse =
+            CoffeeChatStatsResponse(
+                response = CoffeeChatResponseStatsResponse.of(responseStats),
+                reviewKeywords =
+                    CoffeeChatReviewKeywordStatsResponse(
+                        reviewCount = null,
+                        writerCount = null,
+                        keywords = emptyList(),
+                    ),
+                summary = null,
+                summarySource = CoffeeChatSummarySourceResponse(commentCount = null, writerCount = null),
+            )
+
         fun of(
             responseStats: CoffeeChatResponseStats,
             reviews: CoffeeChatReceivedReviewTally,
             keywords: List<CoffeeChatReviewKeywordCount>,
         ): CoffeeChatStatsResponse =
             CoffeeChatStatsResponse(
-                response =
-                    CoffeeChatResponseStatsResponse(
-                        settledRequestCount = responseStats.settledCount,
-                        respondedInTimeCount = responseStats.respondedInTimeCount,
-                        responseRate = responseStats.responseRatePercent,
-                        averageResponseSeconds = responseStats.averageResponseSeconds,
-                    ),
+                response = CoffeeChatResponseStatsResponse.of(responseStats),
                 reviewKeywords =
                     CoffeeChatReviewKeywordStatsResponse(
                         reviewCount = reviews.reviewCount,
@@ -92,25 +102,43 @@ data class CoffeeChatResponseStatsResponse(
         example = "5400",
     )
     val averageResponseSeconds: Long?,
-)
+) {
+    companion object {
+        fun of(stats: CoffeeChatResponseStats): CoffeeChatResponseStatsResponse =
+            CoffeeChatResponseStatsResponse(
+                settledRequestCount = stats.settledCount,
+                respondedInTimeCount = stats.respondedInTimeCount,
+                responseRate = stats.responseRatePercent,
+                averageResponseSeconds = stats.averageResponseSeconds,
+            )
+    }
+}
 
 @Schema(
     description =
         "받은 후기의 키워드 집계. 이 회원이 상대였던 약속에서 다른 참여자가 쓴 만남 후기만 세고, " +
-            "그 약속의 후기 작성 기간이 끝난 뒤부터 센다. 이 회원이 쓴 후기는 세지 않는다",
+            "그 약속의 후기 작성 기간이 끝난 뒤부터 센다. 이 회원이 쓴 후기는 세지 않는다. " +
+            "서로 다른 작성자가 3명 이상일 때만 공개한다. 모자라면 0명·1명·2명 모두 같은 값이다",
 )
 data class CoffeeChatReviewKeywordStatsResponse(
     @field:Schema(
-        description = "집계 대상 후기 수(키워드 비율의 분모). 같은 작성자가 여러 약속에서 쓴 후기는 건수대로 센다",
+        description =
+            "집계 대상 후기 수(키워드 비율의 분모). 같은 작성자가 여러 약속에서 쓴 후기는 건수대로 센다. " +
+                "공개하지 않으면 null 이다",
+        nullable = true,
         example = "5",
     )
-    val reviewCount: Long,
-    @field:Schema(description = "집계 대상 후기를 쓴 서로 다른 작성자 수", example = "4")
-    val writerCount: Long,
+    val reviewCount: Long?,
+    @field:Schema(
+        description = "집계 대상 후기를 쓴 서로 다른 작성자 수. 공개하면 3 이상이고, 공개하지 않으면 null 이다",
+        nullable = true,
+        example = "4",
+    )
+    val writerCount: Long?,
     @field:Schema(
         description =
-            "키워드별 선택 건수. 건수가 많은 순이고 같으면 키워드 선언 순서다. reviewCount 가 0 이면 빈 리스트이고, " +
-                "1 이상이면 키워드 전부를 준다(아무도 고르지 않은 키워드는 count 0)",
+            "키워드별 선택 건수. 건수가 많은 순이고 같으면 키워드 선언 순서다. 공개하면 키워드 전부를 주고" +
+                "(아무도 고르지 않은 키워드는 count 0), 공개하지 않으면 빈 리스트다",
     )
     val keywords: List<CoffeeChatReviewKeywordCountResponse>,
 )
@@ -128,8 +156,16 @@ data class CoffeeChatReviewKeywordCountResponse(
 
 @Schema(description = "한 줄 요약의 재료가 되는 한 줄 후기의 수. 키워드 집계의 모수(reviewCount, writerCount)와 다른 값이다")
 data class CoffeeChatSummarySourceResponse(
-    @field:Schema(description = "집계 대상 후기 가운데 한 줄 후기가 있는 것의 수", example = "3")
-    val commentCount: Long,
-    @field:Schema(description = "한 줄 후기를 남긴 서로 다른 작성자 수", example = "2")
-    val writerCount: Long,
+    @field:Schema(
+        description = "집계 대상 후기 가운데 한 줄 후기가 있는 것의 수. 키워드 집계를 공개하지 않으면 null 이다",
+        nullable = true,
+        example = "3",
+    )
+    val commentCount: Long?,
+    @field:Schema(
+        description = "한 줄 후기를 남긴 서로 다른 작성자 수. 키워드 집계를 공개하지 않으면 null 이다",
+        nullable = true,
+        example = "2",
+    )
+    val writerCount: Long?,
 )

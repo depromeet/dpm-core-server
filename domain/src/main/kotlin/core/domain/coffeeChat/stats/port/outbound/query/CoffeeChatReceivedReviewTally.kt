@@ -1,7 +1,8 @@
 package core.domain.coffeeChat.stats.port.outbound.query
 
 /**
- * 한 회원이 받은 후기 가운데 집계 조건에 맞는 것의 수. 개별 후기나 작성자를 알 수 있는 값은 없다.
+ * 한 회원이 받은 후기 가운데 집계 조건에 맞는 것의 수. 작성자가 적으면 이 수만으로도 누가 썼는지 짐작할 수 있으므로
+ * [core.domain.coffeeChat.stats.service.CoffeeChatReviewAggregationRule.isDisclosed] 를 통과했을 때만 응답에 싣는다.
  *
  * @property reviewCount 집계 대상 후기 수. 같은 작성자가 여러 약속에서 쓴 후기는 후기 건수대로 센다
  * @property writerCount 그 후기를 쓴 서로 다른 작성자 수

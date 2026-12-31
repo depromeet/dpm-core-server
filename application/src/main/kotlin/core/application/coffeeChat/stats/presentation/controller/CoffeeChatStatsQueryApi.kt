@@ -27,7 +27,9 @@ interface CoffeeChatStatsQueryApi {
                 "reviewKeywords: 이 회원이 상대였던 약속에서 다른 참여자가 쓴 만남 후기의 키워드 집계다. " +
                 "노쇼 접수는 세지 않고, 그 약속의 후기 작성 기간이 끝난 뒤부터 센다. " +
                 "기수와 무관하게 지금까지 받은 후기를 모두 누적한다. " +
-                "집계 대상 후기가 없으면 keywords 는 빈 리스트다.\n\n" +
+                "서로 다른 작성자가 3명 이상일 때만 공개한다(같은 사람이 여러 건을 써도 1명이다). 모자라면 reviewCount, " +
+                "writerCount 는 null, keywords 는 빈 리스트이고 summarySource 의 값도 null 이다. " +
+                "작성자가 0명, 1명, 2명일 때의 값이 모두 같아 후기가 없는지 공개되지 않은 것인지는 구분되지 않는다.\n\n" +
                 "상대의 가입 이메일이 @dpm.test 인 QA 계정이면 그 신청과 후기는 response, reviewKeywords, summarySource " +
                 "모두에서 뺀다. QA 계정끼리 신청하고 후기를 써도 값은 바뀌지 않는다.\n\n" +
                 "summary 는 아직 만들지 않아 항상 null 이다. summarySource 는 요약의 재료가 될 한 줄 후기의 수만 준다.\n\n" +

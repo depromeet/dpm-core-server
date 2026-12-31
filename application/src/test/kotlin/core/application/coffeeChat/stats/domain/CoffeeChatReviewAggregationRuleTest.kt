@@ -2,6 +2,7 @@ package core.application.coffeeChat.stats.domain
 
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewType
 import core.domain.coffeeChat.review.vo.CoffeeChatReviewPeriod
+import core.domain.coffeeChat.stats.port.outbound.query.CoffeeChatReceivedReviewTally
 import core.domain.coffeeChat.stats.service.CoffeeChatReviewAggregationRule
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -73,6 +74,23 @@ class CoffeeChatReviewAggregationRuleTest {
         // 두 결과가 모두 한쪽으로만 나온 것이 아닌지 확인한다.
         assertThat(included).isBetween(1, nows.size * (starts.size + boundaryStarts.size) - 1)
     }
+
+    @Test
+    fun `서로 다른 작성자가 3명 이상일 때만 공개하고 후기 건수와 한 줄 후기 수는 보지 않는다`() {
+        // 한두 사람이 아무리 많이 써도 공개하지 않는다.
+        listOf(tally(0, 0), tally(1, 1), tally(2, 2), tally(100, 2, comments = 100)).forEach {
+            assertThat(CoffeeChatReviewAggregationRule.isDisclosed(it)).describedAs(it.toString()).isFalse()
+        }
+        listOf(tally(3, 3), tally(3, 3, comments = 3), tally(50, 4)).forEach {
+            assertThat(CoffeeChatReviewAggregationRule.isDisclosed(it)).describedAs(it.toString()).isTrue()
+        }
+    }
+
+    private fun tally(
+        reviews: Long,
+        writers: Long,
+        comments: Long = 0,
+    ) = CoffeeChatReceivedReviewTally(reviews, writers, comments, minOf(comments, writers))
 
     private fun kst(local: String): Instant = Instant.parse("$local+09:00")
 }
