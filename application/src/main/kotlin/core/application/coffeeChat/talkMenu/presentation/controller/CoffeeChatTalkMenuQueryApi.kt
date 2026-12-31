@@ -79,14 +79,14 @@ interface CoffeeChatTalkMenuQueryApi {
                 responseCode = "403",
                 description =
                     "현재 활성 기수의 운영진 권한(update:member) 없음(GLOBAL-403-01). " +
-                        "활성 기수가 없으면 권한을 번호가 가장 큰 기수로 계산하므로 그 기수의 운영진이 아닌 회원이 여기에 해당한다",
+                        "활성 기수가 없으면 권한을 번호가 가장 큰 기수로 계산하므로 그 기수에서 활동 중인 운영진이 아닌 회원이 여기에 해당한다",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "404",
                 description =
                     "COHORT-404-1 현재 활성 기수 없음. 권한 검사를 통과한 계정에게만 보인다" +
-                        "(번호가 가장 큰 기수의 운영진, 기수 소속이 없는 전역 MASTER)",
+                        "(번호가 가장 큰 기수에서 활동 중인 운영진, 기수 소속이 없는 전역 MASTER)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],

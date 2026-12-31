@@ -488,21 +488,34 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
     }
 
     @Test
-    fun `활성 기수가 없으면 번호가 가장 큰 기수의 운영진은 권한 검사를 통과해 404 를 받고 이전 기수 운영진은 권한이 없다`() {
+    fun `활성 기수가 없으면 번호가 가장 큰 기수의 활동 운영진과 전역 MASTER 만 권한 검사를 통과해 404 를 받는다`() {
         val deepers = fixture.requests.deepers
         deepers.member(8, "SERVER")
         deepers.join(8, PREVIOUS_COHORT, roleId = ORGANIZER_ROLE)
+        deepers.member(9, "SERVER")
+        deepers.join(9, CURRENT_COHORT, roleId = ORGANIZER_ROLE, activity = "SUSPENDED")
+        // 기수 소속이 없는 전역 MASTER.
+        deepers.member(10, "SERVER")
+        jdbc.update("insert into roles (role_id, name) values (4, 'MASTER')")
+        jdbc.update("insert into role_permissions (role_id, permission_id, granted_at) values (4, 1, now(6))")
+        jdbc.update("insert into member_roles (member_id, role_id, cohort_id, granted_at) values (10, 4, null, now(6))")
         commandService.replaceMenus(organizer, CONTENTS)
         val before = fixture.menuRows()
         jdbc.update("update cohorts set is_active = false")
 
         // 토큰의 권한은 활성 기수가 없으면 번호가 가장 큰 기수로 계산한다. 관리 API 의 권한 검사가 보는 값이다.
-        assertThat(roleQueryService.getPermissionsByMemberId(organizer)).contains(MANAGE_PERMISSION)
-        assertThat(roleQueryService.getPermissionsByMemberId(MemberId(8))).doesNotContain(MANAGE_PERMISSION)
+        val allowed = listOf(organizer, MemberId(10))
+        assertThat(allowed).allSatisfy { assertThat(permissionsOf(it)).contains(MANAGE_PERMISSION) }
+        // 이전 기수 운영진, 활동이 정지된 운영진, 디퍼는 권한 검사에서 403 으로 끝난다.
+        assertThat(listOf(MemberId(8), MemberId(9), requester)).allSatisfy {
+            assertThat(permissionsOf(it)).doesNotContain(MANAGE_PERMISSION)
+        }
 
         // 권한 검사를 통과해도 활성 기수를 대신할 기수를 고르지 않는다. 조회도 교체도 되지 않는다.
-        assertCode("COHORT-404-1") { queryService.getManagementMenus(organizer) }
-        assertCode("COHORT-404-1") { commandService.replaceMenus(organizer, CONTENTS.reversed()) }
+        allowed.forEach { member ->
+            assertCode("COHORT-404-1") { queryService.getManagementMenus(member) }
+            assertCode("COHORT-404-1") { commandService.replaceMenus(member, CONTENTS.reversed()) }
+        }
         assertThat(fixture.menuRows()).isEqualTo(before)
     }
 
@@ -834,6 +847,8 @@ class CoffeeChatTalkMenuMySqlIntegrationTest {
         menuId: Long,
         selected: Boolean = true,
     ): CoffeeChatTalkMenuBoardResponse = selectionService.changeSelection(memberId, CoffeeChatRequestId(requestId), CoffeeChatTalkMenuId(menuId), selected)
+
+    private fun permissionsOf(memberId: MemberId): List<String> = roleQueryService.getPermissionsByMemberId(memberId)
 
     private fun board(
         memberId: MemberId,
