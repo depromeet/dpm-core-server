@@ -105,7 +105,7 @@ class CoffeeChatSettingTestFixture {
 }
 
 /**
- * 명함 등록 여부만 흉내 낸다. 커피챗 설정은 열기 요청에서 본인 명함이 있는지만 본다.
+ * 명함 등록과 공개 여부만 흉내 낸다. 커피챗 설정은 열기 요청에서 본인 명함이 있고 공개인지만 본다.
  * 조회할 때마다 [events] 에 "card:회원ID" 를 남겨, 회원 행 잠금 뒤에 확인하는지와 닫기·시간 저장에서는 묻지 않는지 볼 수 있게 한다.
  */
 class FakeBusinessCardExistencePort(
@@ -114,14 +114,18 @@ class FakeBusinessCardExistencePort(
     private val cards = linkedMapOf<Long, BusinessCard>()
 
     @Synchronized
-    fun register(memberId: MemberId) {
+    fun register(
+        memberId: MemberId,
+        isPublic: Boolean = true,
+    ) {
         cards[memberId.value] =
-            BusinessCard.create(
+            BusinessCard(
                 memberId = memberId,
                 affiliationType = BusinessCardAffiliationType.EMPLOYED,
                 affiliationName = "디프만",
                 introduction = "회원${memberId.value} 입니다",
                 interests = listOf("커피"),
+                isPublic = isPublic,
             )
     }
 
@@ -135,6 +139,11 @@ class FakeBusinessCardExistencePort(
     }
 
     override fun save(card: BusinessCard): BusinessCard = throw UnsupportedOperationException()
+
+    override fun changeVisibility(
+        memberId: MemberId,
+        isPublic: Boolean,
+    ): BusinessCard? = throw UnsupportedOperationException()
 }
 
 /** 회원 행 잠금만 흉내 낸다. 커피챗 설정은 잠금 조회 외의 프로필 기능을 쓰지 않는다. */

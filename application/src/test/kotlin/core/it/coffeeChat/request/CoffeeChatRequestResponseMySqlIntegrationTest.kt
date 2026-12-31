@@ -482,7 +482,7 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
     }
 
     @Test
-    fun `상대가 명함을 등록하지 않았거나 현재 기수 활동 회원이 아니면 명함 없이 상세가 내려간다`() {
+    fun `디퍼 명함 조회로 볼 수 없는 상대의 명함은 빠지고 상세는 그대로 내려간다`() {
         fixture.deeper(7, card = false)
         // 이전 기수에만 소속된 회원. 명함은 있지만 지금은 활동 회원이 아니다.
         fixture.deepers.member(10, part = "DESIGN")
@@ -500,10 +500,20 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
         assertThat(former.counterpart.name).isEqualTo("디퍼10")
         assertThat(former.counterpart.part?.name).isEqualTo("DESIGN")
         assertThat(former.counterpart.businessCard).isNull()
-        // 지금은 활동 회원이 아닌 당사자도 자기 신청은 볼 수 있다. 상대(현재 기수 활동 회원)의 명함은 내려간다.
+        // 지금은 활동 회원이 아닌 당사자도 자기 신청은 볼 수 있다. 명함 조회 자격이 없으므로 상대의 명함은 빠진다.
         val seenByFormer = queries.getDetail(MemberId(10), CoffeeChatRequestId(toFormer))
         assertThat(seenByFormer.direction).isEqualTo(CoffeeChatRequestDirection.RECEIVED)
-        assertThat(seenByFormer.counterpart.businessCard?.memberId).isEqualTo(1L)
+        assertThat(seenByFormer.counterpart.name).isEqualTo("디퍼1")
+        assertThat(seenByFormer.counterpart.businessCard).isNull()
+
+        // 비공개로 바꾼 상대와 활성 기수가 없는 때도 예외 없이 명함만 빠진다(읽기 트랜잭션이 롤백 전용이 되지 않는다).
+        val toHidden = CoffeeChatRequestId(fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW.minusSeconds(60)))
+        assertThat(queries.getDetail(requester, toHidden).counterpart.businessCard?.memberId).isEqualTo(2L)
+        jdbc.update("update business_cards set is_public = false where member_id = 2")
+        assertThat(queries.getDetail(requester, toHidden).counterpart.businessCard).isNull()
+        assertThat(queries.getDetail(receiver, toHidden).counterpart.businessCard?.memberId).isEqualTo(1L)
+        jdbc.update("update cohorts set is_active = false")
+        assertThat(queries.getDetail(receiver, toHidden).counterpart.businessCard).isNull()
     }
 
     @Test
