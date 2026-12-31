@@ -24,6 +24,14 @@ interface PushTokenJpaRepository : JpaRepository<NotificationTokenEntity, Long> 
         @Param("memberId") memberId: Long,
     )
 
+    /** 등록 행 ID 와 주인이 모두 맞는 행만 지운다. 조회 없이 삭제 한 문장으로 실행한다. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from NotificationTokenEntity t where t.id = :id and t.memberId = :memberId")
+    fun deleteByIdAndMemberId(
+        @Param("id") id: Long,
+        @Param("memberId") memberId: Long,
+    ): Int
+
     fun deleteByMemberId(memberId: Long)
 
     fun deleteByMemberIdAndToken(
