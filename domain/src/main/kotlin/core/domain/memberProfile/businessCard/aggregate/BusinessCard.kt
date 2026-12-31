@@ -10,6 +10,9 @@ import core.domain.memberProfile.businessCard.vo.BusinessCardId
  * 이름·파트·기수·팀은 명함에 저장하지 않는다. 회원 활동 정보에서 조회 시점에 읽어 온다.
  * 소속·소개·관심사는 모두 비어 있을 수 있다(null·빈 리스트). 소속 구분과 소속명은 서로 묶이지 않아
  * 한쪽만 있어도 된다. 관심사는 입력한 순서를 유지한다.
+ *
+ * [isPublic] 은 다른 디퍼에게 명함을 보여 줄지다. 처음 등록하면 공개이고, 명함 내용을 다시 저장해도 바뀌지 않는다.
+ * 비공개여도 본인은 조회·수정·미리보기를 할 수 있다([isVisibleTo]).
  */
 class BusinessCard(
     val id: BusinessCardId? = null,
@@ -18,7 +21,11 @@ class BusinessCard(
     val affiliationName: String?,
     val introduction: String?,
     val interests: List<String>,
+    val isPublic: Boolean = true,
 ) {
+    /** [viewerId] 에게 이 명함을 보여 줄 수 있는지. 회원의 활동 자격은 보지 않는다. */
+    fun isVisibleTo(viewerId: MemberId): Boolean = isPublic || viewerId == memberId
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is BusinessCard) return false

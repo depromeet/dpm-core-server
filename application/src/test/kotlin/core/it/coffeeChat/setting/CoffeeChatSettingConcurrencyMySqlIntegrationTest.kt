@@ -7,6 +7,7 @@ import core.application.coffeeChat.setting.presentation.response.CoffeeChatAvail
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
+import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -56,6 +57,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 )
 class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
     @Autowired lateinit var commandService: CoffeeChatSettingCommandService
+
+    @Autowired lateinit var businessCards: BusinessCardCommandService
 
     @Autowired lateinit var queryService: CoffeeChatSettingQueryService
 
@@ -127,6 +130,65 @@ class CoffeeChatSettingConcurrencyMySqlIntegrationTest {
         // 열기는 잠금 전의 "1줄 있음"이 아니라 삭제가 커밋한 "0줄"을 읽고 거절됐다.
         assertCode(opened.exceptionOrNull(), CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME, "열기")
         assertFinallyClosedWithoutTimes()
+    }
+
+    @Test
+    fun `명함 비공개 전환이 먼저 회원 행을 잠그면 열기는 기다렸다가 COFFEE_CHAT_SETTING-409-03 으로 거절된다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = false)
+
+        val hide = holdOpen { businessCards.changeMyVisibility(memberId, isPublic = false) }
+        val open = pool.submit(Callable { runCatching { commandService.changeOpen(memberId, true) } })
+        assertWaitingForLock(open, "열기")
+        hide.commit()
+
+        val opened = open.get(WAIT_SECONDS, TimeUnit.SECONDS)
+        assertCode(opened.exceptionOrNull(), CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD, "열기")
+        assertThat(queryService.isOpen(memberId)).isFalse()
+        assertThat(fixture.openWithPrivateCard()).isZero()
+    }
+
+    @Test
+    fun `열기가 먼저 회원 행을 잠그면 명함 비공개 전환은 기다렸다가 방금 열린 커피챗까지 닫는다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = false)
+
+        val open = holdOpen { commandService.changeOpen(memberId, true) }
+        val hide = pool.submit(Callable { runCatching { businessCards.changeMyVisibility(memberId, isPublic = false) } })
+        assertWaitingForLock(hide, "비공개 전환")
+
+        assertThat(open.commit().isOpen).isTrue()
+        assertThat(hide.get(WAIT_SECONDS, TimeUnit.SECONDS).getOrThrow().isPublic).isFalse()
+        assertThat(queryService.isOpen(memberId)).isFalse()
+        assertThat(fixture.openWithPrivateCard()).isZero()
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+    }
+
+    @Test
+    fun `공개 여부 변경과 열기가 뒤섞여도 커밋된 어느 시점에도 비공개인데 열린 상태가 없다`() {
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        val observations =
+            observeWhile(
+                observe = { assertThat(fixture.openWithPrivateCard()).describedAs("비공개인데 열린 설정").isZero() },
+            ) {
+                repeat(MIXED_ROUNDS) { round ->
+                    val results =
+                        runConcurrently<Any>(MIXED_THREADS) { index ->
+                            when (index % 4) {
+                                0 -> businessCards.changeMyVisibility(memberId, isPublic = false)
+                                1 -> commandService.changeOpen(memberId, true)
+                                2 -> businessCards.changeMyVisibility(memberId, isPublic = true)
+                                else -> commandService.replaceAvailableTimes(memberId, listOf(SATURDAY_MORNING), isOpen = true)
+                            }
+                        }
+
+                    // 비공개라서 거절된 열기 외의 실패(교착, 잠금 대기 초과 등)는 없어야 한다.
+                    results.mapNotNull { it.exceptionOrNull() }.forEach {
+                        assertCode(it, CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD, "round $round")
+                    }
+                }
+            }
+
+        assertThat(observations).describedAs("관측 횟수").isPositive()
     }
 
     @Test

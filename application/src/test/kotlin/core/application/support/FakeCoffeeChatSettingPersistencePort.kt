@@ -47,6 +47,14 @@ class FakeCoffeeChatSettingPersistencePort(
     }
 
     @Synchronized
+    override fun closeAll(memberId: MemberId) {
+        events += "closeAll:${memberId.value}"
+        rows.filterKeys { it.first == memberId.value }.forEach { (key, setting) ->
+            rows[key] = CoffeeChatSetting.restore(setting.memberId, setting.cohortId, false, setting.availableTimes)
+        }
+    }
+
+    @Synchronized
     override fun save(setting: CoffeeChatSetting) {
         events += "save:${setting.memberId.value}"
         rows[key(setting.memberId, setting.cohortId)] = setting

@@ -74,7 +74,7 @@ class CoffeeChatDeeperQueryService(
      * 디퍼 한 명의 명함과 커피챗 정보.
      *
      * - 명함과 조회 대상 기준은 디퍼 명함 조회를 그대로 쓴다. 대상이 현재 기수 활동 회원이 아니면 MEMBER-404-04,
-     *   명함을 등록하지 않았으면 BUSINESS_CARD-404-01 이다. 이 API 가 회원의 존재 여부를 더 드러내지 않는다.
+     *   명함을 등록하지 않았거나 비공개로 두었으면 BUSINESS_CARD-404-01 이다. 본인 명함은 비공개여도 보인다. 이 API 가 회원의 존재 여부를 더 드러내지 않는다.
      * - 가능한 시간은 상대가 커피챗을 열어 둔 동안에만 준다. 닫아 둔 회원의 가능한 시간은 다른 사람에게 보여 주지 않는다.
      * - 신청 가능 여부는 [CoffeeChatRequestEligibilityChecker] 의 판정이다. 신청 생성도 같은 판정을 쓴다.
      *   호출자가 명함을 등록하지 않았으면 명함과 가능한 시간은 그대로 보이고 신청 가능 여부만 그 사유로 막힌다.
@@ -86,7 +86,7 @@ class CoffeeChatDeeperQueryService(
         // 호출자 자격을 먼저 본다. 자격 없는 호출자에게는 대상의 명함 등록 여부도 알려 주지 않는다.
         val cohortId = requireActiveCohortId()
         val eligibility = coffeeChatRequestEligibilityChecker.check(viewerId, targetId, cohortId)
-        val businessCard = businessCardQueryService.getBusinessCard(targetId)
+        val businessCard = businessCardQueryService.getBusinessCard(viewerId, targetId)
         val setting = coffeeChatSettingQueryUseCase.getSetting(targetId, cohortId)
         return CoffeeChatDeeperCardResponse.of(
             businessCard = businessCard,
