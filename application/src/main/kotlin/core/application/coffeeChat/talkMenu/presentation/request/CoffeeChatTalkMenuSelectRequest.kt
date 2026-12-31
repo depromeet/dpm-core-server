@@ -1,7 +1,7 @@
 package core.application.coffeeChat.talkMenu.presentation.request
 
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
-import core.application.coffeeChat.setting.presentation.request.StrictBooleanDeserializer
+import core.application.common.converter.StrictBooleanDeserializer
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 
