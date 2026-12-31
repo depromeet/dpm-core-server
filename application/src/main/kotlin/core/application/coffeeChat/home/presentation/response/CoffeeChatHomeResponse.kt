@@ -47,7 +47,8 @@ data class CoffeeChatHomeResponse(
         nullable = true,
     )
     val respondableRequestId: Long?,
-    @field:Schema(description = "현재 기수에서 커피챗을 열어 두었는지. 이번 기수에 설정을 저장한 적이 없으면 false", example = "true")
+    // is 로 시작하는 Boolean 은 필드에 붙인 문서 설명이 OpenAPI 스키마에 실리지 않아 getter 에 붙인다.
+    @get:Schema(description = "현재 기수에서 커피챗을 열어 두었는지. 이번 기수에 설정을 저장한 적이 없으면 false", example = "true")
     val isOpen: Boolean,
     @field:Schema(
         description =

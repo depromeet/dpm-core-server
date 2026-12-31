@@ -241,6 +241,7 @@ class CoffeeChatHomeContractControllerTest {
         assertThat(home["respondableRequestCount"]["format"].asText()).isEqualTo("int64")
         assertThat(home["respondableRequestId"]["nullable"].asBoolean()).isTrue()
         assertThat(home["isOpen"]["type"].asText()).isEqualTo("boolean")
+        assertThat(home["isOpen"].path("description").asText()).isNotBlank()
         assertThat(home["hasUnreadNotification"]["type"].asText()).isEqualTo("boolean")
         assertThat(home["banners"]["items"]["\$ref"].asText()).isEqualTo("#/components/schemas/CoffeeChatBannerResponse")
 
