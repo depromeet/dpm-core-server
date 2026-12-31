@@ -79,7 +79,8 @@ internal class CoffeeChatReviewMySqlFixture(
                         "insert into coffee_chat_reviews " +
                             "(coffee_chat_request_id, writer_member_id, review_type, comment_text, created_at, " +
                             "writer_is_test_account) values (?, ?, ?, ?, '2027-01-05 03:00:00', " +
-                            "coalesce((select lower(signup_email) like '%@dpm.test' from members where member_id = ?), false))",
+                            "coalesce((select lower(signup_email) like '%@dpm.test' from members " +
+                            "where member_id = ?), false))",
                         Statement.RETURN_GENERATED_KEYS,
                     ).also { statement ->
                         statement.setLong(1, requestId)
