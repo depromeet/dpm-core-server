@@ -159,12 +159,9 @@ class FakeCoffeeChatStatsPersistencePort : CoffeeChatStatsPersistencePort {
     ): CoffeeChatReceivedReviewTally {
         calls += "reviews:${criteria.confirmedStartBefore}"
         val received = receivedReviews(targetId, criteria)
-        val withComment = received.filter { it.comment != null }
         return CoffeeChatReceivedReviewTally(
             reviewCount = received.size.toLong(),
             writerCount = received.map { it.writerId }.distinct().size.toLong(),
-            commentCount = withComment.size.toLong(),
-            commentWriterCount = withComment.map { it.writerId }.distinct().size.toLong(),
         )
     }
 

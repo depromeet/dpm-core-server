@@ -143,7 +143,7 @@ class CoffeeChatStatsQueryServiceTest {
     // ---------- 받은 후기 ----------
 
     @Test
-    fun `키워드만 고른 후기와 한 줄 후기가 있는 후기의 모수를 따로 준다`() {
+    fun `한 줄 후기를 남겼는지와 무관하게 후기 수와 작성자 수, 키워드 건수를 준다`() {
         stats.review(stats.appointment(2, ME), writerId = 2, keywords = listOf(COMFORTABLE, NEW_PERSPECTIVE))
         stats.review(stats.appointment(3, ME), writerId = 3, keywords = listOf(COMFORTABLE), comment = "이야기가 유익했어요")
         stats.review(stats.appointment(ME, 4), writerId = 4, keywords = listOf(WELL_PREPARED), comment = "준비를 잘해 오셨어요")
@@ -152,8 +152,6 @@ class CoffeeChatStatsQueryServiceTest {
 
         assertThat(response.reviewKeywords.reviewCount).isEqualTo(3)
         assertThat(response.reviewKeywords.writerCount).isEqualTo(3)
-        assertThat(response.summarySource.commentCount).isEqualTo(2)
-        assertThat(response.summarySource.writerCount).isEqualTo(2)
         assertThat(response.reviewKeywords.keywords.map { Triple(it.keyword, it.count, it.rate) })
             .containsExactly(
                 Triple(COMFORTABLE, 2L, 67),
@@ -179,8 +177,6 @@ class CoffeeChatStatsQueryServiceTest {
 
         assertThat(response.reviewKeywords.reviewCount).isEqualTo(4)
         assertThat(response.reviewKeywords.writerCount).isEqualTo(3)
-        assertThat(response.summarySource.commentCount).isEqualTo(2)
-        assertThat(response.summarySource.writerCount).isEqualTo(1)
         assertThat(response.reviewKeywords.keywords.take(2).map { it.keyword to it.count })
             .containsExactly(COMFORTABLE to 2L, INDUSTRY_INSIGHT to 2L)
     }
@@ -208,8 +204,6 @@ class CoffeeChatStatsQueryServiceTest {
         assertThat(disclosed.reviewKeywords.writerCount).isEqualTo(3)
         assertThat(disclosed.reviewKeywords.keywords.take(2).map { it.keyword to it.count })
             .containsExactly(COMFORTABLE to 4L, NEW_PERSPECTIVE to 1L)
-        assertThat(disclosed.summarySource.commentCount).isEqualTo(4)
-        assertThat(disclosed.summarySource.writerCount).isEqualTo(2)
     }
 
     @Test
@@ -250,7 +244,6 @@ class CoffeeChatStatsQueryServiceTest {
         val after = get(me)
         assertThat(after.reviewKeywords.reviewCount).isEqualTo(3)
         assertThat(after.reviewKeywords.keywords.first { it.keyword == CLEAR_EXPLANATION }.count).isEqualTo(1)
-        assertThat(after.summarySource.commentCount).isEqualTo(1)
     }
 
     @Test
@@ -268,7 +261,6 @@ class CoffeeChatStatsQueryServiceTest {
         assertThat(counterpart.reviewKeywords.reviewCount).isEqualTo(3)
         assertThat(counterpart.reviewKeywords.writerCount).isEqualTo(3)
         assertThat(counterpart.reviewKeywords.keywords.first { it.keyword == WELL_PREPARED }.count).isEqualTo(1)
-        assertThat(counterpart.summarySource.commentCount).isEqualTo(1)
     }
 
     @Test
@@ -341,8 +333,6 @@ class CoffeeChatStatsQueryServiceTest {
         assertThat(response.reviewKeywords.reviewCount).isNull()
         assertThat(response.reviewKeywords.writerCount).isNull()
         assertThat(response.reviewKeywords.keywords).isEmpty()
-        assertThat(response.summarySource.commentCount).isNull()
-        assertThat(response.summarySource.writerCount).isNull()
     }
 
     private fun assertCode(

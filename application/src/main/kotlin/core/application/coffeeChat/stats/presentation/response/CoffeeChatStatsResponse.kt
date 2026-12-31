@@ -11,8 +11,8 @@ import io.swagger.v3.oas.annotations.media.Schema
  *
  * 개별 후기, 한 줄 후기 본문, 작성자, 개별 약속, 노쇼 건수나 여부를 담는 필드는 없다.
  * 비율은 정수 퍼센트와 함께 분자·분모를 준다. 분모가 0 이면 비율은 null 이다(0% 가 아니다).
- * 받은 후기의 집계(reviewKeywords, summarySource)는 서로 다른 작성자가 모자라면 건수를 0 이 아니라 null 로 준다.
- * 후기가 없는지, 있지만 공개하지 않는지는 구분되지 않는다.
+ * 받은 후기의 집계(reviewKeywords)는 서로 다른 작성자가 모자라면 건수를 0 이 아니라 null 로 준다.
+ * 후기가 없는지, 있지만 공개하지 않는지는 구분되지 않는다. 한 줄 후기가 몇 건인지, 몇 명이 썼는지는 담지 않는다.
  */
 @Schema(description = "명함에 붙이는 커피챗 지표. 조회 시점에 집계한 값이다")
 data class CoffeeChatStatsResponse(
@@ -22,8 +22,6 @@ data class CoffeeChatStatsResponse(
     val reviewKeywords: CoffeeChatReviewKeywordStatsResponse,
     @field:Schema(description = "받은 후기 한 줄 요약. 아직 만들지 않아 항상 null 이다", nullable = true)
     val summary: String?,
-    @field:Schema(description = "한 줄 요약의 재료가 되는 한 줄 후기의 수. 키워드 집계가 공개되지 않으면 이 값도 null 이다")
-    val summarySource: CoffeeChatSummarySourceResponse,
 ) {
     companion object {
         /** 받은 후기의 집계를 공개하지 않는 응답. 받은 후기가 없을 때와 작성자가 모자랄 때가 같다. */
@@ -37,7 +35,6 @@ data class CoffeeChatStatsResponse(
                         keywords = emptyList(),
                     ),
                 summary = null,
-                summarySource = CoffeeChatSummarySourceResponse(commentCount = null, writerCount = null),
             )
 
         fun of(
@@ -62,11 +59,6 @@ data class CoffeeChatStatsResponse(
                     ),
                 // 요약의 생성 방식과 노출 기준이 정해지지 않았다. 키워드나 임의 문구로 채우지 않는다.
                 summary = null,
-                summarySource =
-                    CoffeeChatSummarySourceResponse(
-                        commentCount = reviews.commentCount,
-                        writerCount = reviews.commentWriterCount,
-                    ),
             )
     }
 }
@@ -152,20 +144,4 @@ data class CoffeeChatReviewKeywordCountResponse(
     val count: Long,
     @field:Schema(description = "선택 비율(0 ~ 100 정수, 소수 첫째 자리에서 반올림). count ÷ reviewCount 다", example = "80")
     val rate: Int,
-)
-
-@Schema(description = "한 줄 요약의 재료가 되는 한 줄 후기의 수. 키워드 집계의 모수(reviewCount, writerCount)와 다른 값이다")
-data class CoffeeChatSummarySourceResponse(
-    @field:Schema(
-        description = "집계 대상 후기 가운데 한 줄 후기가 있는 것의 수. 키워드 집계를 공개하지 않으면 null 이다",
-        nullable = true,
-        example = "3",
-    )
-    val commentCount: Long?,
-    @field:Schema(
-        description = "한 줄 후기를 남긴 서로 다른 작성자 수. 키워드 집계를 공개하지 않으면 null 이다",
-        nullable = true,
-        example = "2",
-    )
-    val writerCount: Long?,
 )

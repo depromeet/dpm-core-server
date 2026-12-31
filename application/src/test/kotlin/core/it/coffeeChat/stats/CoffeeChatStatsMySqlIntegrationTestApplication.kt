@@ -16,8 +16,13 @@ import core.persistence.cohort.repository.CohortRepository
 import core.persistence.member.repository.MemberProfileCardRepository
 import core.persistence.member.repository.MemberProfileRepository
 import core.persistence.member.repository.MemberRepository
+import core.persistence.member.repository.cohort.MemberCohortRepository
+import core.persistence.member.repository.oauth.MemberOAuthRepository
+import core.persistence.member.repository.role.MemberRoleRepository
+import core.persistence.member.repository.team.MemberTeamRepository
 import core.persistence.memberProfile.repository.BusinessCardRepository
 import core.persistence.memberProfile.repository.SocialBadgeRepository
+import core.persistence.membercredential.repository.MemberCredentialRepository
 import core.persistence.notification.repository.InboxNotificationRepository
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
@@ -48,6 +53,12 @@ import java.time.Instant
     CohortRepository::class,
     CohortQueryService::class,
     MemberRepository::class,
+    // 회원 탈퇴가 실제로 거치는 소속·역할·로그인 정보 정리
+    MemberTeamRepository::class,
+    MemberCohortRepository::class,
+    MemberRoleRepository::class,
+    MemberOAuthRepository::class,
+    MemberCredentialRepository::class,
     MemberProfileRepository::class,
     MemberProfileCardRepository::class,
     MemberProfileCardQueryService::class,

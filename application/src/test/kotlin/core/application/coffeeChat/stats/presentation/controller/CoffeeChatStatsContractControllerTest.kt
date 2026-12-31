@@ -192,8 +192,6 @@ class CoffeeChatStatsContractControllerTest {
         assertThat(disclosed["reviewKeywords"]["reviewCount"].asLong()).isEqualTo(4)
         assertThat(disclosed["reviewKeywords"]["writerCount"].asLong()).isEqualTo(3)
         assertThat(disclosed["reviewKeywords"]["keywords"]).hasSize(CoffeeChatReviewKeyword.entries.size)
-        assertThat(disclosed["summarySource"]["commentCount"].asLong()).isEqualTo(3)
-        assertThat(disclosed["summarySource"]["writerCount"].asLong()).isEqualTo(2)
     }
 
     @Test
@@ -203,14 +201,13 @@ class CoffeeChatStatsContractControllerTest {
         val body = mvc.perform(authenticated(get(stats(2)), READ_MEMBER, actorMemberId = 1)).andExpect(status().isOk).andReturn().response
         val data = mapper.readTree(body.contentAsByteArray)["data"]
 
-        assertThat(fields(data)).containsExactlyInAnyOrder("response", "reviewKeywords", "summary", "summarySource")
+        assertThat(fields(data)).containsExactlyInAnyOrder("response", "reviewKeywords", "summary")
         assertThat(fields(data["response"]))
             .containsExactlyInAnyOrder("settledRequestCount", "respondedInTimeCount", "responseRate", "averageResponseSeconds")
         assertThat(fields(data["reviewKeywords"])).containsExactlyInAnyOrder("reviewCount", "writerCount", "keywords")
         data["reviewKeywords"]["keywords"].forEach {
             assertThat(fields(it)).containsExactlyInAnyOrder("keyword", "count", "rate")
         }
-        assertThat(fields(data["summarySource"])).containsExactlyInAnyOrder("commentCount", "writerCount")
 
         // 받은 신청 3건(수락 1, 거절 1, 무응답 1), 만난 후기 3건(한 줄 후기 1건), 노쇼 접수 1건
         assertThat(data["response"]["settledRequestCount"].asLong()).isEqualTo(3)
@@ -228,12 +225,10 @@ class CoffeeChatStatsContractControllerTest {
                 "CLEAR_EXPLANATION:0:0",
             )
         assertTrue(data["summary"].isNull)
-        assertThat(data["summarySource"]["commentCount"].asLong()).isEqualTo(1)
-        assertThat(data["summarySource"]["writerCount"].asLong()).isEqualTo(1)
 
         // 한 줄 후기 본문, 노쇼, 작성자·약속 식별값이 응답 어디에도 없다.
         val raw = body.getContentAsString(Charsets.UTF_8)
-        listOf(COMMENT, "NO_SHOW", "noShow", "MET", "writerId", "requestId", "memberId", "comment\"", "reviews\"").forEach {
+        listOf(COMMENT, "NO_SHOW", "noShow", "MET", "writerId", "requestId", "memberId", "comment\"", "reviews\"", "summarySource", "commentCount", "TestAccount").forEach {
             assertThat(raw).describedAs(it).doesNotContain(it)
         }
     }
@@ -270,12 +265,11 @@ class CoffeeChatStatsContractControllerTest {
 
         val stats = schemas["CoffeeChatStatsResponse"]["properties"]
         assertThat(stats.fieldNames().asSequence().toList())
-            .containsExactlyInAnyOrder("response", "reviewKeywords", "summary", "summarySource")
+            .containsExactlyInAnyOrder("response", "reviewKeywords", "summary")
         assertThat(stats["summary"]["type"].asText()).isEqualTo("string")
         assertTrue(stats["summary"].path("nullable").asBoolean(false), "summary 가 nullable 이 아니다")
         assertThat(stats["response"]["\$ref"].asText()).endsWith("/CoffeeChatResponseStatsResponse")
         assertThat(stats["reviewKeywords"]["\$ref"].asText()).endsWith("/CoffeeChatReviewKeywordStatsResponse")
-        assertThat(stats["summarySource"]["\$ref"].asText()).endsWith("/CoffeeChatSummarySourceResponse")
 
         // null 이 내려갈 수 있는 필드만 nullable 이다.
         val response = schemas["CoffeeChatResponseStatsResponse"]["properties"]
@@ -303,11 +297,8 @@ class CoffeeChatStatsContractControllerTest {
         listOf("keyword", "count", "rate").forEach { field ->
             assertTrue(!keyword[field].has("nullable"), "$field 가 nullable 로 표기됐다")
         }
-        val summarySource = schemas["CoffeeChatSummarySourceResponse"]["properties"]
-        assertThat(summarySource.fieldNames().asSequence().toList()).containsExactlyInAnyOrder("commentCount", "writerCount")
-        listOf("commentCount", "writerCount").forEach { field ->
-            assertTrue(summarySource[field].path("nullable").asBoolean(false), "$field 가 nullable 이 아니다")
-        }
+        // 한 줄 후기의 건수·작성자 수를 담던 스키마가 없다.
+        assertTrue(!schemas.has("CoffeeChatSummarySourceResponse"), "CoffeeChatSummarySourceResponse 스키마가 남아 있다")
         // 개별 후기나 노쇼를 담는 스키마가 이 API 때문에 생기지 않는다.
         assertThat(schemas.fieldNames().asSequence().filter { it.contains("NoShow", ignoreCase = true) }.toList()).isEmpty()
     }
@@ -343,7 +334,7 @@ class CoffeeChatStatsContractControllerTest {
 
     /** 받은 후기의 집계가 공개되지 않았다. 필드는 있고 값이 null 이며 0 으로 채우지 않는다. */
     private fun assertReviewsHidden(data: JsonNode) {
-        listOf("reviewKeywords" to "reviewCount", "reviewKeywords" to "writerCount", "summarySource" to "commentCount", "summarySource" to "writerCount")
+        listOf("reviewKeywords" to "reviewCount", "reviewKeywords" to "writerCount")
             .forEach { (group, field) -> assertTrue(data[group].has(field) && data[group][field].isNull, "$group.$field") }
         assertTrue(data["reviewKeywords"]["keywords"].isArray && data["reviewKeywords"]["keywords"].isEmpty)
     }

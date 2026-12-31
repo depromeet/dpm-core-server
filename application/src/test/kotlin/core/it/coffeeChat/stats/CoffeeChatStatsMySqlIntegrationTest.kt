@@ -7,6 +7,12 @@ import core.application.coffeeChat.review.application.service.CoffeeChatReviewCo
 import core.application.coffeeChat.stats.application.service.CoffeeChatStatsQueryService
 import core.application.coffeeChat.stats.presentation.response.CoffeeChatStatsResponse
 import core.application.common.exception.BusinessException
+import core.application.member.application.service.MemberCommandService
+import core.application.member.application.service.MemberQueryService
+import core.application.member.application.service.cohort.MemberCohortService
+import core.application.member.application.service.oauth.MemberOAuthService
+import core.application.member.application.service.role.MemberRoleService
+import core.application.member.application.service.team.MemberTeamService
 import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.support.CoffeeChatReviewTestFixture.Companion.met
 import core.application.support.CoffeeChatReviewTestFixture.Companion.noShow
@@ -27,7 +33,13 @@ import core.domain.coffeeChat.stats.port.outbound.query.CoffeeChatReceivedReview
 import core.domain.coffeeChat.stats.port.outbound.query.CoffeeChatReviewAggregationCriteria
 import core.domain.coffeeChat.stats.service.CoffeeChatReviewAggregationRule
 import core.domain.coffeeChat.stats.vo.CoffeeChatReviewKeywordCount
+import core.domain.member.port.outbound.MemberCohortPersistencePort
+import core.domain.member.port.outbound.MemberOAuthPersistencePort
+import core.domain.member.port.outbound.MemberPersistencePort
+import core.domain.member.port.outbound.MemberRolePersistencePort
+import core.domain.member.port.outbound.MemberTeamPersistencePort
 import core.domain.member.vo.MemberId
+import core.domain.membercredential.port.outbound.MemberCredentialPersistencePort
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.PREVIOUS_COHORT
@@ -46,10 +58,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.mockito.Mockito.`when`
+import org.mockito.Mockito.mock
 import org.springframework.aop.framework.ProxyFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -66,7 +81,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * 명함의 커피챗 지표(응답 통계, 받은 후기 키워드 집계, 요약 모수)를 실제 MySQL 에서 검증한다.
+ * 명함의 커피챗 지표(응답 통계, 받은 후기 키워드 집계)를 실제 MySQL 에서 검증한다.
  * 명함·커피챗 설정·신청·회차·후기·후기 키워드 테이블은 배포 SQL(db/pending)의 DDL 로 다시 만든 것이다.
  *
  * Fake 로는 볼 수 없는 것
@@ -93,6 +108,18 @@ class CoffeeChatStatsMySqlIntegrationTest {
     @Autowired lateinit var responseService: CoffeeChatRequestResponseService
 
     @Autowired lateinit var reviewService: CoffeeChatReviewCommandService
+
+    @Autowired lateinit var members: MemberPersistencePort
+
+    @Autowired lateinit var memberTeams: MemberTeamPersistencePort
+
+    @Autowired lateinit var memberCohorts: MemberCohortPersistencePort
+
+    @Autowired lateinit var memberRoles: MemberRolePersistencePort
+
+    @Autowired lateinit var memberOAuths: MemberOAuthPersistencePort
+
+    @Autowired lateinit var memberCredentials: MemberCredentialPersistencePort
 
     @Autowired lateinit var clock: MutableClock
 
@@ -268,7 +295,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
     // ---------- 받은 후기 ----------
 
     @Test
-    fun `키워드 건수·비율과 후기 수·작성자 수를 세고 한 줄 후기가 있는 후기의 모수를 따로 센다`() {
+    fun `키워드 건수·비율과 후기 수·작성자 수를 한 줄 후기가 있는지와 무관하게 센다`() {
         // 내가 받은 회원이었던 약속과 내가 신청자였던 약속 모두에서 상대가 쓴 후기를 센다.
         fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("COMFORTABLE", "NEW_PERSPECTIVE"))
         fixture.review(fixture.appointment(3, ME), writerId = 3, keywords = listOf("COMFORTABLE"), comment = "이야기가 유익했어요")
@@ -287,9 +314,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
                 Triple(CLEAR_EXPLANATION, 0L, 0),
                 Triple(INDUSTRY_INSIGHT, 0L, 0),
             )
-        // 요약 모수는 한 줄 후기가 있는 2건, 그 작성자 2명이다. 요약 문장은 만들지 않는다.
-        assertThat(stats.summarySource.commentCount).isEqualTo(2)
-        assertThat(stats.summarySource.writerCount).isEqualTo(2)
+        // 한 줄 후기가 있어도 요약 문장은 만들지 않는다.
         assertThat(stats.summary).isNull()
     }
 
@@ -313,8 +338,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
 
         assertThat(stats.tally.reviewCount).isEqualTo(4)
         assertThat(stats.tally.writerCount).isEqualTo(2)
-        assertThat(stats.tally.commentCount).isEqualTo(2)
-        assertThat(stats.tally.commentWriterCount).isEqualTo(1)
         assertThat(stats.keywords.map { Triple(it.keyword, it.count, it.ratePercent) }.take(2))
             .containsExactly(Triple(INDUSTRY_INSIGHT, 3L, 75), Triple(COMFORTABLE, 2L, 50))
     }
@@ -335,7 +358,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         val stats = aggregate(ME)
         assertThat(stats.tally.reviewCount).isEqualTo(1)
         assertThat(stats.tally.writerCount).isEqualTo(1)
-        assertThat(stats.tally.commentCount).isEqualTo(1)
         assertThat(stats.keywords.first().let { it.keyword to it.ratePercent }).isEqualTo(CLEAR_EXPLANATION to 100)
     }
 
@@ -347,18 +369,15 @@ class CoffeeChatStatsMySqlIntegrationTest {
         val mine = aggregate(ME)
         assertThat(mine.tally.reviewCount).isZero()
         assertThat(mine.keywords).isEmpty()
-        assertThat(mine.tally.commentCount).isZero()
 
         val counterpart = aggregate(2)
         assertThat(counterpart.tally.reviewCount).isEqualTo(1)
         assertThat(counterpart.tally.writerCount).isEqualTo(1)
         assertThat(counterpart.keywords.first().let { it.keyword to it.count }).isEqualTo(WELL_PREPARED to 1L)
-        assertThat(counterpart.tally.commentCount).isEqualTo(1)
 
         // 상대도 쓰면 각자 상대가 쓴 한 건씩만 받는다.
         fixture.review(appointment, writerId = 2, keywords = listOf("COMFORTABLE"))
         assertThat(aggregate(ME).let { it.tally.reviewCount to it.keywords.first().keyword }).isEqualTo(1L to COMFORTABLE)
-        assertThat(aggregate(ME).tally.commentCount).isZero()
         assertThat(aggregate(2).let { it.tally.reviewCount to it.keywords.first().keyword }).isEqualTo(1L to WELL_PREPARED)
     }
 
@@ -373,7 +392,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
 
         assertThat(stats.tally.reviewCount).isEqualTo(1)
         assertThat(stats.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(INDUSTRY_INSIGHT)
-        assertThat(stats.tally.commentCount).isZero()
         assertThat(aggregate(5).tally.reviewCount).isZero()
     }
 
@@ -389,14 +407,12 @@ class CoffeeChatStatsMySqlIntegrationTest {
             val before = aggregate(ME)
             assertThat(before.tally.reviewCount).describedAs(now.toString()).isZero()
             assertThat(before.keywords).isEmpty()
-            assertThat(before.tally.commentCount).isZero()
         }
 
         clock.now = closesAt
         val after = aggregate(ME)
         assertThat(after.tally.reviewCount).isEqualTo(1)
         assertThat(after.keywords.first().keyword).isEqualTo(CLEAR_EXPLANATION)
-        assertThat(after.tally.commentCount).isEqualTo(1)
     }
 
     @Test
@@ -461,7 +477,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         val stats = aggregate(ME)
         assertThat(stats.tally.reviewCount).isZero()
         assertThat(stats.keywords).isEmpty()
-        assertThat(stats.tally.commentCount).isZero()
     }
 
     @Test
@@ -483,14 +498,11 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(mine.tally.reviewCount).isEqualTo(1)
         assertThat(mine.tally.writerCount).isEqualTo(1)
         assertThat(mine.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(NEW_PERSPECTIVE)
-        // 키워드만 고른 후기라 요약 모수는 0 이다. 노쇼 접수는 어디에도 없다.
-        assertThat(mine.tally.commentCount).isZero()
+        // 노쇼 접수는 어디에도 없다.
         val second = aggregate(2)
         assertThat(second.tally.reviewCount).isEqualTo(1)
         assertThat(second.keywords.filter { it.count > 0 }.map { it.keyword })
             .containsExactly(WELL_PREPARED, COMFORTABLE)
-        assertThat(second.tally.commentCount).isEqualTo(1)
-        assertThat(second.tally.commentWriterCount).isEqualTo(1)
         assertThat(aggregate(3).tally.reviewCount).isZero()
     }
 
@@ -526,8 +538,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(disclosed.reviewKeywords.reviewCount).isEqualTo(4)
         assertThat(disclosed.reviewKeywords.writerCount).isEqualTo(3)
         assertThat(disclosed.reviewKeywords.keywords.map { it.count }.first()).isEqualTo(4)
-        assertThat(disclosed.summarySource.commentCount).isEqualTo(3)
-        assertThat(disclosed.summarySource.writerCount).isEqualTo(2)
         assertThat(disclosed.response).isEqualTo(none.response)
     }
 
@@ -577,7 +587,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
     }
 
     @Test
-    fun `QA 계정이 쓴 후기만 받았으면 보낸 약속과 받은 약속 어느 쪽이든 후기·작성자·본문 수가 0 이고 키워드는 빈 리스트다`() {
+    fun `QA 계정이 쓴 후기만 받았으면 보낸 약속과 받은 약속 어느 쪽이든 후기·작성자 수가 0 이고 키워드는 빈 리스트다`() {
         qa(20)
         qa(21)
         // 내가 받은 약속의 신청자가 QA, 내가 보낸 약속의 받은 회원이 QA
@@ -589,8 +599,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(stats.tally.reviewCount).isZero()
         assertThat(stats.tally.writerCount).isZero()
         assertThat(stats.keywords).isEmpty()
-        assertThat(stats.tally.commentCount).isZero()
-        assertThat(stats.tally.commentWriterCount).isZero()
     }
 
     @Test
@@ -618,8 +626,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
                 Triple(CLEAR_EXPLANATION, 0L, 0),
                 Triple(INDUSTRY_INSIGHT, 0L, 0),
             )
-        assertThat(stats.tally.commentCount).isEqualTo(1)
-        assertThat(stats.tally.commentWriterCount).isEqualTo(1)
     }
 
     @Test
@@ -630,7 +636,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
         deepers.join(30, CURRENT_COHORT)
         deepers.member(31, part = "SERVER")
         deepers.join(31, PREVIOUS_COHORT)
-        // 삭제 표시만 되고 가입 이메일이 남은 QA 계정은 그대로 빠진다. 스스로 탈퇴하면 이메일이 익명 주소로 바뀌어 여기에 들지 않는다.
+        // 이전 기수에만 소속됐고 삭제 표시된 QA 계정도 그대로 빠진다.
         deepers.member(32, part = "SERVER", status = "WITHDRAWN", deleted = true, signupEmail = "qa32@dpm.test")
         deepers.join(32, PREVIOUS_COHORT)
         request(30, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
@@ -651,7 +657,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(received.tally.writerCount).isEqualTo(2)
         assertThat(received.keywords.filter { it.count > 0 }.map { it.keyword })
             .containsExactlyInAnyOrder(COMFORTABLE, NEW_PERSPECTIVE)
-        assertThat(received.tally.commentCount).isEqualTo(1)
     }
 
     @Test
@@ -671,7 +676,107 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(stats.response.averageResponseSeconds).isEqualTo(10_800)
         assertThat(received.tally.reviewCount).isEqualTo(1)
         assertThat(received.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(COMFORTABLE)
-        assertThat(received.tally.commentCount).isZero()
+    }
+
+    // ---------- 탈퇴한 뒤의 집계 ----------
+
+    @Test
+    fun `일반 회원 2명과 QA 계정 1명의 후기는 QA 계정이 탈퇴한 뒤에도 공개되지 않고 일반 회원 3명이 되면 공개된다`() {
+        // 표시용 이메일은 일반 주소다. 가입 이메일로만 QA 계정을 판정한다.
+        qa(20, signupEmail = "QA20@DPM.TEST")
+        jdbc.update("update members set email = 'qa20@example.com' where member_id = 20")
+        // 후기 작성 서비스로 쓴다. QA 여부는 서비스가 작성 시점의 회원 행으로 판정해 저장한다.
+        val appointments = listOf(2L, 3L, 20L, 4L).associateWith { fixture.appointment(ME, it) }
+        clock.now = Instant.parse("2027-01-05T03:00:00Z")
+        listOf(2L, 3L, 20L).forEach { write(it, appointments.getValue(it)) }
+        clock.now = NOW
+        val hidden = get(ME)
+        assertReviewsHidden(hidden)
+        assertThat(aggregate(ME).tally).isEqualTo(CoffeeChatReceivedReviewTally(reviewCount = 2, writerCount = 2))
+
+        withdraw(20)
+
+        assertThat(get(ME)).isEqualTo(hidden)
+        assertThat(aggregate(ME).tally).isEqualTo(CoffeeChatReceivedReviewTally(reviewCount = 2, writerCount = 2))
+        assertThat(fixture.reviewCount("writer_member_id = 20 and writer_is_test_account = true")).isEqualTo(1)
+
+        // 세 번째 일반 회원이 쓰면 공개된다. QA 계정의 후기는 건수에도 키워드에도 들지 않는다.
+        clock.now = Instant.parse("2027-01-05T04:00:00Z")
+        write(4, appointments.getValue(4))
+        clock.now = NOW
+        val disclosed = get(ME).reviewKeywords
+        assertThat(disclosed.reviewCount).isEqualTo(3)
+        assertThat(disclosed.writerCount).isEqualTo(3)
+        assertThat(disclosed.keywords.first().let { Triple(it.keyword, it.count, it.rate) }).isEqualTo(Triple(COMFORTABLE, 3L, 100))
+    }
+
+    @Test
+    fun `일반 회원이 탈퇴해도 그 회원이 보낸 신청과 쓴 후기의 통계는 그대로다`() {
+        request(5, ME, "REJECTED", respondedAfter = Duration.ofHours(2))
+        request(6, ME, "PENDING")
+        listOf(2L, 3L, 4L).forEach { fixture.review(fixture.appointment(ME, it), writerId = it, keywords = listOf("NEW_PERSPECTIVE")) }
+        val before = get(ME)
+        assertThat(before.response.settledRequestCount).isEqualTo(2)
+        assertThat(before.reviewKeywords.writerCount).isEqualTo(3)
+
+        // 신청자와 작성자가 모두 탈퇴한다.
+        (2L..6L).forEach(::withdraw)
+
+        assertThat(get(ME)).isEqualTo(before)
+    }
+
+    @Test
+    fun `QA 계정이 보낸 신청은 탈퇴 전후 모두 응답률과 평균 응답 시간에서 빠진다`() {
+        qa(20)
+        request(2, ME, "CONFIRMED", respondedAfter = Duration.ofHours(2))
+        request(3, ME, "PENDING")
+        request(20, ME, "REJECTED", respondedAfter = Duration.ofHours(10))
+        request(20, ME, "EXPIRED", respondedAfter = Duration.ofDays(7))
+        request(20, ME, "PENDING")
+        val before = get(ME)
+        assertThat(before.response.settledRequestCount).isEqualTo(2)
+        assertThat(before.response.respondedInTimeCount).isEqualTo(1)
+        assertThat(before.response.responseRate).isEqualTo(50)
+        assertThat(before.response.averageResponseSeconds).isEqualTo(7_200)
+
+        withdraw(20)
+
+        assertThat(get(ME)).isEqualTo(before)
+    }
+
+    @Test
+    fun `QA 계정이 받은 쪽이면 일반 회원의 것만 세고 양쪽이 QA 계정이면 세지 않으며 양쪽이 탈퇴해도 같다`() {
+        qa(20)
+        qa(21)
+        // 일반 회원(2)이 QA(20)에게, QA(21)가 QA(20)에게 보낸 신청
+        request(2, 20, "REJECTED", respondedAfter = Duration.ofHours(3))
+        request(21, 20, "REJECTED", respondedAfter = Duration.ofHours(30))
+        // QA(20)가 받은 회원이었던 약속과 신청자였던 약속에서 일반 회원과 QA 계정이 쓴 후기
+        fixture.review(fixture.appointment(3, 20), writerId = 3)
+        fixture.review(fixture.appointment(21, 20), writerId = 21)
+        fixture.review(fixture.appointment(20, 21, meetingAt = MEETING_AT.plus(Duration.ofDays(1))), writerId = 21)
+        // QA(20)가 일반 회원(3)에게 쓴 후기
+        fixture.review(fixture.appointment(20, 3, meetingAt = MEETING_AT.plus(Duration.ofDays(1))), writerId = 20)
+
+        // 탈퇴한 회원의 명함은 조회할 수 없으므로 집계를 직접 읽어 비교한다.
+        fun verify(step: String) {
+            val received = statsPort.tallyReceivedRequests(MemberId(20), NOW)
+            // 일반 회원의 거절 1건(3시간)과 후기용 확정 약속 1건(회원 3)
+            assertThat(received.sumOf { it.count }).describedAs(step).isEqualTo(2)
+            assertThat(received.single { it.status == CoffeeChatRequestStatus.REJECTED }.timeToStatusChange)
+                .describedAs(step)
+                .isEqualTo(Duration.ofHours(3))
+            assertThat(aggregate(20).tally).describedAs(step).isEqualTo(CoffeeChatReceivedReviewTally(reviewCount = 1, writerCount = 1))
+            // 일반 회원 쪽에는 QA 계정이 쓴 후기가 들지 않는다.
+            assertThat(aggregate(3).tally).describedAs(step).isEqualTo(CoffeeChatReceivedReviewTally.EMPTY)
+            assertThat(aggregate(3).keywords).describedAs(step).isEmpty()
+        }
+
+        verify("탈퇴 전")
+        withdraw(21)
+        verify("신청자·작성자 QA 탈퇴 후")
+        withdraw(20)
+        verify("양쪽 QA 탈퇴 후")
     }
 
     // ---------- 집계 범위와 스냅샷 ----------
@@ -697,7 +802,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(stats.reviewKeywords.writerCount).isEqualTo(3)
         assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword to it.count })
             .containsExactly(COMFORTABLE to 2L, WELL_PREPARED to 1L)
-        assertThat(stats.summarySource.commentCount).isEqualTo(1)
     }
 
     @Test
@@ -840,13 +944,8 @@ class CoffeeChatStatsMySqlIntegrationTest {
             assertThat(row["type"].toString()).describedAs(row.toString()).isNotIn("ALL", "index")
             assertThat(row["key"]).describedAs(row.toString()).isNotNull()
         }
-        // QA 계정 제외: 세 집계 모두 상대 회원을 기본 키로 한 건씩 찾는다. 회원 표를 훑지 않는다.
-        plans.forEach { plan ->
-            assertThat(plan.filter { it["table"] == "members" }).hasSize(1).allSatisfy { row ->
-                assertThat(row["key"]).describedAs(row.toString()).isEqualTo("PRIMARY")
-                assertThat(row["type"].toString()).describedAs(row.toString()).isEqualTo("eq_ref")
-            }
-        }
+        // QA 계정은 신청·후기에 저장된 값으로 뺀다. 세 집계 모두 회원 표를 읽지 않는다.
+        assertThat(statements).noneMatch { it.contains("members", ignoreCase = true) }
         // 받은 신청 집계: 받은 회원으로 시작하는 인덱스
         assertThat(keysOf(plans[0], "coffee_chat_requests")).hasSize(1).allMatch { it in RECEIVER_INDEXES }
         // 받은 후기 집계: 신청자 쪽과 받은 회원 쪽을 각각 회원으로 시작하는 인덱스로 찾고, 후기는 (신청, 작성자) 유니크 키로 찾는다.
@@ -912,6 +1011,47 @@ class CoffeeChatStatsMySqlIntegrationTest {
         deepers.card(memberId)
     }
 
+    /** 후기 작성 서비스로 만난 후기를 쓴다. */
+    private fun write(
+        writerId: Long,
+        requestId: Long,
+    ) {
+        reviewService.write(MemberId(writerId), CoffeeChatRequestId(requestId), met(listOf(COMFORTABLE), null))
+    }
+
+    /**
+     * 회원이 스스로 탈퇴한다. 삭제 표시, 팀·기수·역할·소셜 연결·비밀번호 정리, 이메일 익명화를 실제 탈퇴 서비스와 저장소가 한다.
+     * 데이터를 바꾸지 않는 토큰 정리와 이벤트 발행만 대역이다.
+     */
+    private fun withdraw(memberId: Long) {
+        val queries = stub<MemberQueryService>()
+        `when`(queries.getMemberById(MemberId(memberId))).thenAnswer { members.findById(MemberId(memberId)) }
+        val withdrawals =
+            MemberCommandService(
+                memberPersistencePort = members,
+                memberQueryService = queries,
+                memberTeamService = MemberTeamService(memberTeams, members, defaultTeamId = 0),
+                memberCohortService = MemberCohortService(memberCohorts, stub()),
+                tokenInjector = stub(),
+                refreshTokenInvalidator = stub(),
+                memberRoleService = MemberRoleService(memberRoles, stub(), stub(), stub()),
+                memberOAuthService = MemberOAuthService(memberOAuths),
+                memberCredentialPersistencePort = memberCredentials,
+                cohortQueryUseCase = stub(),
+                applicationEventPublisher = stub(),
+                memberProfileService = stub(),
+                activities = stub(),
+                approvals = stub(),
+            )
+        TransactionTemplate(transactionManager).executeWithoutResult { withdrawals.withdraw(MemberId(memberId), MockHttpServletResponse()) }
+        // 가입 이메일로는 더 이상 QA 계정인지 알 수 없는 상태가 됐는지 확인한다.
+        val signupEmail = jdbc.queryForObject("select signup_email from members where member_id = ?", String::class.java, memberId)
+        assertThat(signupEmail).startsWith("withdrawn+$memberId-").endsWith("@withdrawn.local")
+        assertThat(jdbc.queryForObject("select deleted_at is not null from members where member_id = ?", Boolean::class.java, memberId)).isTrue()
+    }
+
+    private inline fun <reified T : Any> stub(): T = mock(T::class.java)
+
     /** 직접 조립한 서비스에 운영과 같은 방식으로 @Transactional 선언을 적용한다. */
     private fun transactional(target: CoffeeChatStatsQueryService): CoffeeChatStatsQueryService =
         ProxyFactory(target)
@@ -943,8 +1083,6 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(response.reviewKeywords.reviewCount).isNull()
         assertThat(response.reviewKeywords.writerCount).isNull()
         assertThat(response.reviewKeywords.keywords).isEmpty()
-        assertThat(response.summarySource.commentCount).isNull()
-        assertThat(response.summarySource.writerCount).isNull()
     }
 
     /**
