@@ -47,7 +47,9 @@ interface CoffeeChatMyRequestQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -96,7 +98,9 @@ interface CoffeeChatMyRequestQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -145,7 +149,9 @@ interface CoffeeChatMyRequestQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
@@ -192,7 +198,9 @@ interface CoffeeChatMyRequestQueryApi {
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 read:member 권한 없음(현재 기수 역할 없음) / " +
+                        "JWT-403-1 롤링페이퍼 외부인 토큰으로 호출(회원 전용 API)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
         ],
