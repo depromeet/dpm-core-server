@@ -127,7 +127,7 @@ class CoffeeChatRequestCommandServiceTest {
             val receiver = fixture.deeper(10L + index)
             fixture.clock.now = NOW.plusSeconds(index.toLong())
             fixture.requests.all().forEach {
-                fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+                fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.WITHDRAWN, NOW)
             }
             service.create(requester, body(receiverMemberId = receiver.value, story = story))
             assertThat(fixture.requests.all().last().story).isEqualTo(story)
@@ -376,7 +376,7 @@ class CoffeeChatRequestCommandServiceTest {
             "https://map.naver.com/" + "😀".repeat(978),
         ).forEachIndexed { index, url ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
             assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
         }
@@ -423,7 +423,7 @@ class CoffeeChatRequestCommandServiceTest {
             "https://[2001:db8::1]:65535/cafe",
         ).forEachIndexed { index, url ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeMapUrl = url))
             assertThat(fixture.requests.all().last().place.mapUrl).isEqualTo(url)
         }
@@ -473,7 +473,7 @@ class CoffeeChatRequestCommandServiceTest {
         // 주소가 없는 장소는 빈 문자열로 온다.
         listOf("가".repeat(100) to "나".repeat(255), "😀".repeat(100) to "", "카페" to " ").forEachIndexed { index, (name, address) ->
             val receiver = fixture.deeper(20L + index)
-            confirmAll()
+            withdrawAll()
             service.create(requester, body(receiverMemberId = receiver.value, placeName = name, placeAddress = address))
             assertThat(fixture.requests.all().last().place.name).isEqualTo(name)
             assertThat(fixture.requests.all().last().place.address).isEqualTo(address)
@@ -753,7 +753,8 @@ class CoffeeChatRequestCommandServiceTest {
 
         assertThat(codeOf { service.create(requester, body(receiverMemberId = closed.value)) })
             .isEqualTo("COFFEE_CHAT_REQUEST-409-01")
-        assertThat(codeOf { service.create(requester, body(firstProposedAt = "2027-01-05T19:00:00+09:00")) })
+        // 첫 후보(월요일 19:00)는 확정된 약속과 겹치고 둘째 후보(화요일)는 상대의 가능한 시간 밖이다.
+        assertThat(codeOf { service.create(requester, body(secondProposedAt = "2027-01-05T19:00:00+09:00")) })
             .isEqualTo("COFFEE_CHAT_REQUEST-409-05")
         // 같은 요청 키의 재전송은 그 뒤에 충돌하는 약속이 생겨도 처음 신청을 돌려준다.
         fixture.requests.all().forEach { fixture.requests.delete(it.requireId()) }
@@ -780,9 +781,11 @@ class CoffeeChatRequestCommandServiceTest {
         // 한 건이 대기에서 벗어나면 다시 보낼 수 있다.
         val first = fixture.requests.all().first()
         fixture.requests.changeStatus(first.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
-        assertThat(service.create(requester, body()).created).isTrue()
-        // 다른 회원의 한도에는 영향을 주지 않는다.
-        assertThat(service.create(target, body(receiverMemberId = 3)).created).isTrue()
+        // 그 신청은 첫 후보(19:00)로 확정됐으므로 겹치지 않는 일시로 보낸다.
+        val apart = body(firstProposedAt = "2027-01-04T19:30:00+09:00", secondProposedAt = "2027-01-04T20:30:00+09:00")
+        assertThat(service.create(requester, apart).created).isTrue()
+        // 다른 회원의 한도에는 영향을 주지 않는다. 회원 3 은 19:00 약속이 있어 약속이 없는 회원에게 보낸다.
+        assertThat(service.create(target, body(receiverMemberId = 4)).created).isTrue()
     }
 
     @Test
@@ -1245,10 +1248,10 @@ class CoffeeChatRequestCommandServiceTest {
         assertThat(fixture.deepers.queryService.getDeeperCard(target, requester).requestEligibility.requestable).isTrue()
     }
 
-    /** 지금까지 만든 신청을 모두 확정으로 바꿔 대기 한도와 같은 상대 제한에서 빼 둔다. */
-    private fun confirmAll() {
+    /** 지금까지 만든 신청을 모두 철회로 바꿔 대기 한도와 같은 상대 제한에서 빼 둔다. 확정과 달리 시각을 차지하지 않는다. */
+    private fun withdrawAll() {
         fixture.requests.all().forEach {
-            fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.CONFIRMED, NOW)
+            fixture.requests.changeStatus(it.requireId(), CoffeeChatRequestStatus.WITHDRAWN, NOW)
         }
     }
 
