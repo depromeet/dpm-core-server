@@ -715,14 +715,16 @@ class CoffeeChatStatsMySqlIntegrationTest {
         request(5, ME, "REJECTED", respondedAfter = Duration.ofHours(2))
         request(6, ME, "PENDING")
         listOf(2L, 3L, 4L).forEach { fixture.review(fixture.appointment(ME, it), writerId = it, keywords = listOf("NEW_PERSPECTIVE")) }
-        val before = get(ME)
+        // 조회하는 회원(7)은 신청자도 작성자도 아니고 탈퇴하지 않는다. 탈퇴한 회원은 다른 디퍼의 통계를 볼 수 없다.
+        fixture.deeper(7)
+        val before = get(ME, viewerId = 7)
         assertThat(before.response.settledRequestCount).isEqualTo(2)
         assertThat(before.reviewKeywords.writerCount).isEqualTo(3)
 
         // 신청자와 작성자가 모두 탈퇴한다.
         (2L..6L).forEach(::withdraw)
 
-        assertThat(get(ME)).isEqualTo(before)
+        assertThat(get(ME, viewerId = 7)).isEqualTo(before)
     }
 
     @Test
@@ -886,7 +888,8 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(large.reviewKeywords.reviewCount).isEqualTo(63)
         assertThat(large.reviewKeywords.writerCount).isEqualTo(63)
         assertThat(selectStatements { get(ME) }).isEqualTo(disclosed)
-        assertThat(selectStatements { get(6) }).isEqualTo(hidden)
+        // 본인 조회는 조회 자격 확인이 없어 SQL 이 더 적다. 같은 조건으로 비교하려고 다른 회원이 조회한다.
+        assertThat(selectStatements { get(6, viewerId = 2) }).isEqualTo(hidden)
         // 집계 자체는 메서드마다 한 번, 합쳐서 세 번이다. 나머지는 접근 확인(활성 기수, 프로필 카드, 명함)이다.
         assertThat(selectStatements { statsPort.tallyReceivedRequests(MemberId(ME), NOW) }).isEqualTo(1)
         assertThat(selectStatements { statsPort.tallyReceivedReviews(MemberId(ME), criteria) }).isEqualTo(1)
@@ -904,9 +907,12 @@ class CoffeeChatStatsMySqlIntegrationTest {
             fixture.review(fixture.appointment(memberId, other), writerId = memberId)
         }
         // 확정된 약속도 다른 회원끼리의 것이 훨씬 많게 둔다. 한 회원이 표의 대부분을 받은 데이터에서는 옵티마이저가
-        // 회원 인덱스보다 상태로 시작하는 인덱스를 더 싸다고 볼 수 있어, 실제 분포(회원 한 명의 몫이 작다)에 맞춘다.
+        // 회원 인덱스보다 상태로 시작하는 인덱스나 후기 표 전체 읽기를 더 싸다고 볼 수 있어, 실제 분포(회원 한 명의 몫이 작다)에 맞춘다.
         (1_000L until 1_060L).forEach { memberId ->
-            (2L..9L).forEach { step -> fixture.appointment(memberId, 1_000L + (memberId - 1_000L + step) % 60) }
+            (2L..9L).forEach { step ->
+                val appointment = fixture.appointment(memberId, 1_000L + (memberId - 1_000L + step) % 60)
+                fixture.review(appointment, writerId = memberId)
+            }
         }
         listOf("coffee_chat_requests", "coffee_chat_reviews", "coffee_chat_review_keywords").forEach {
             jdbc.queryForList("analyze table $it")
