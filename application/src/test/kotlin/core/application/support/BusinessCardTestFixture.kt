@@ -35,7 +35,8 @@ class BusinessCardTestFixture(
     val profileCardQueryService = MemberProfileCardQueryService(profiles, cohorts)
 
     val queryService = BusinessCardQueryService(cards, socialBadges, profileCardQueryService, profiles, cohorts)
-    val commandService = BusinessCardCommandService(cards, socialBadges, members, profileCardQueryService)
+    val settings = FakeCoffeeChatSettingPersistencePort(calls)
+    val commandService = BusinessCardCommandService(cards, socialBadges, members, profileCardQueryService, settings)
 
     /** 현재 기수 활동 회원을 등록한다(회원 행 + 활동 자격). */
     fun deeper(

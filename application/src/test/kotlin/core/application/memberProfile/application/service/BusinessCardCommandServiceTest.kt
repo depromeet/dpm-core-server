@@ -5,6 +5,9 @@ import core.application.member.application.exception.MemberExceptionCode
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
 import core.application.memberProfile.presentation.request.BusinessCardSaveRequest
 import core.application.support.BusinessCardTestFixture
+import core.domain.coffeeChat.setting.aggregate.CoffeeChatSetting
+import core.domain.coffeeChat.setting.vo.CoffeeChatAvailableTime
+import core.domain.cohort.vo.CohortId
 import core.domain.member.enums.MemberPart
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.businessCard.aggregate.BusinessCard
@@ -14,6 +17,7 @@ import core.domain.memberProfile.socialBadge.enums.SocialBadgeType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import java.time.DayOfWeek
 
 class BusinessCardCommandServiceTest {
     private val fixture = BusinessCardTestFixture()
@@ -271,7 +275,26 @@ class BusinessCardCommandServiceTest {
 
         service.changeMyVisibility(me, isPublic = false)
 
-        assertThat(fixture.calls).containsExactly("lock:1", "eligibility:1")
+        assertThat(fixture.calls).containsExactly("lock:1", "eligibility:1", "closeAll:1")
+    }
+
+    @Test
+    fun `비공개로 바꾸면 열어 둔 커피챗만 닫고 가능한 시간은 남기며 다시 공개해도 열지 않는다`() {
+        val other = fixture.deeper(2)
+        service.saveMyBusinessCard(me, request(introduction = "소개"))
+        val time = CoffeeChatAvailableTime.of(setOf(DayOfWeek.MONDAY), 19 * 60, 21 * 60, null)
+        listOf(me, other).forEach { fixture.settings.save(CoffeeChatSetting.restore(it, COHORT, true, listOf(time))) }
+
+        service.changeMyVisibility(me, isPublic = true)
+        assertThat(fixture.settings.stored(me, COHORT)?.isOpen).isTrue()
+
+        service.changeMyVisibility(me, isPublic = false)
+        assertThat(fixture.settings.stored(me, COHORT)?.isOpen).isFalse()
+        assertThat(fixture.settings.stored(me, COHORT)?.availableTimes).hasSize(1)
+        assertThat(fixture.settings.stored(other, COHORT)?.isOpen).isTrue()
+
+        service.changeMyVisibility(me, isPublic = true)
+        assertThat(fixture.settings.stored(me, COHORT)?.isOpen).isFalse()
     }
 
     @Test
@@ -283,6 +306,10 @@ class BusinessCardCommandServiceTest {
         assertVisibilityRejected(MemberId(99), MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code)
 
         assertThat(fixture.cards.all().single().isPublic).isTrue()
+    }
+
+    private companion object {
+        val COHORT = CohortId(19L)
     }
 
     private fun assertVisibilityRejected(

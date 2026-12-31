@@ -8,4 +8,6 @@ interface CoffeeChatSettingJpaRepository : JpaRepository<CoffeeChatSettingEntity
         memberId: Long,
         cohortId: Long,
     ): CoffeeChatSettingEntity?
+
+    fun findAllByMemberIdAndIsOpenTrue(memberId: Long): List<CoffeeChatSettingEntity>
 }
