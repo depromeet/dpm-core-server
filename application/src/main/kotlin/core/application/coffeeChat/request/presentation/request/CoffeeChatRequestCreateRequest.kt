@@ -85,7 +85,8 @@ data class CoffeeChatRequestPlaceRequest(
     @field:Schema(
         description =
             "장소 링크. 장소 검색 결과의 naverMapUrl 을 그대로 보낸다. http 또는 https 주소이고 1000자 이하다. " +
-                "호스트가 없거나, 사용자 정보(@)·공백·제어 문자가 있거나, 호스트가 open.kakao.com 이면 400 이다. " +
+                "호스트가 없거나, 사용자 정보(@)·공백·제어 문자가 있거나, 포트를 적었는데 1 ~ 65535 의 숫자가 아니거나, " +
+                "호스트가 open.kakao.com 이면 400 이다. " +
                 "한글 등 ASCII 가 아닌 문자는 받는다",
         example = "https://map.naver.com/p/search/%EC%BB%A4%ED%94%BC%EB%B9%88",
         requiredMode = Schema.RequiredMode.REQUIRED,

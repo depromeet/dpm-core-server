@@ -18,6 +18,7 @@ import java.text.Normalizer
  *   값이라, 대기 중에도 보이는 지도 링크 자리에 넣어 먼저 드러내지 못하게 한다. 대소문자, 끝에 붙인 점,
  *   전각 문자, 호스트 안의 `%` 인코딩, `\` 로 경로를 시작하는 표기처럼 브라우저가 같은 호스트로 읽는 변형도 함께 막는다.
  *   브라우저가 호스트에서 없는 것으로 읽는 글자(이형 선택자 등)를 끼운 호스트는 어떤 호스트든 거절한다.
+ *   서버의 유니코드 표에 없는 글자가 있는 호스트도 거절한다. 새 표를 쓰는 브라우저가 어떤 글자로 읽을지 알 수 없다.
  *
  * 브라우저가 실제로 여는 주소와 어긋나지 않도록 `java.net.URI` 에 맡기지 않고 권한 부분을 직접 나눈다.
  * `URI` 는 비 ASCII 호스트를 호스트로 읽지 못하고, `\` 를 경로 구분자로 보지 않는다.
@@ -94,6 +95,9 @@ internal object CoffeeChatPlaceMapUrl {
     private fun normalize(host: String): String? {
         if ('%' in host) return null
         if (host.codePoints().anyMatch { codePoint -> HOST_IGNORABLE_CODE_POINTS.any { codePoint in it } }) return null
+        // 이 JDK 의 유니코드 표에 없는 글자는 정규화로 풀리지 않는다. 뒤에 추가된 호환 문자(예: U+1CCE4)로 오픈채팅 주소를 적으면
+        // 새 표를 쓰는 브라우저에서만 같은 호스트가 되므로, 글자를 하나씩 더하지 않고 모르는 글자를 모두 거절한다.
+        if (host.codePoints().anyMatch { Character.getType(it) == Character.UNASSIGNED.toInt() }) return null
         if (':' in host) return host
         return try {
             // IDN 변환은 오래된 유니코드 표만 알아서, 그 뒤에 추가된 호환 문자(예: U+1D52)를 그대로 통과시킨다.

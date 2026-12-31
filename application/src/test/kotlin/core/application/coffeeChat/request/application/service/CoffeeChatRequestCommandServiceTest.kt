@@ -456,6 +456,8 @@ class CoffeeChatRequestCommandServiceTest {
             "https://ｏｐｅｎ.kakao.com/o/sAbCdEfg",
             "https://open。kakao。com/o/sAbCdEfg",
             "https://\u1D52pen.kakao.com/o/sAbCdEfg",
+            // 서버의 유니코드 표에는 없고 새 표를 쓰는 브라우저는 o 로 읽는 글자(U+1CCE4)
+            "https://\uD833\uDCE4pen.kakao.com/o/sAbCdEfg",
             // 브라우저가 없는 것으로 읽는 글자를 끼운 호스트(U+E0100, U+180F, U+034F, U+1BCA0)
             "https://open\uDB40\uDD00.kakao.com/o/sAbCdEfg",
             "https://open\u180F.kakao.com/o/sAbCdEfg",
