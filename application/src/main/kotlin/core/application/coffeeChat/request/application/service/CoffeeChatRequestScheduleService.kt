@@ -26,6 +26,8 @@ import java.time.Instant
  *   그대로라 다음 주기에 다시 후보로 읽히고, 반환값에는 실제로 처리한 건수만 들어간다.
  *   [TIME_BUDGET] 은 새 처리를 시작하지 않는 기준일 뿐이다. 이미 시작한 한 건의 트랜잭션은 끊지 않으므로 그 한 건이 끝나는
  *   시각까지 제한하지는 않는다(잠금 대기처럼 한 건이 오래 걸리면 작업은 그만큼 더 걸린다).
+ * - 실행마다 신청 ID 가 가장 작은 후보부터 다시 읽는다. 그래서 맨 앞 신청이 [TIME_BUDGET] 보다 오래 잠금을 기다리다 실패하는
+ *   일이 되풀이되면, 그 잠금이 풀릴 때까지 같은 작업의 뒤 신청은 시작되지 않는다. 금방 실패하는 신청은 뒤를 막지 않는다.
  * - 같은 작업이 겹쳐 실행돼도 처리기가 회원 행 잠금과 조건부 갱신·처리 기록으로 한 번만 처리한다. 분산 잠금은 쓰지 않는다.
  *
  * 만남이 끝난 뒤의 완료 전환과 후기 요청은 아직 없다.
@@ -80,7 +82,8 @@ class CoffeeChatRequestScheduleService(
         val startedAt = clock.instant()
         var afterId: CoffeeChatRequestId? = null
         var processed = 0
-        while (withinBudget(startedAt)) {
+        while (true) {
+            if (!withinBudget(startedAt)) return stopped("meeting-reminder", processed)
             val now = clock.instant()
             val candidates =
                 coffeeChatRequestReminderPersistencePort.findMeetingCandidates(
@@ -125,7 +128,8 @@ class CoffeeChatRequestScheduleService(
         val startedAt = clock.instant()
         var afterId: CoffeeChatRequestId? = null
         var processed = 0
-        while (withinBudget(startedAt)) {
+        while (true) {
+            if (!withinBudget(startedAt)) return stopped(job, processed)
             val now = clock.instant()
             val candidates = find(now, afterId)
             if (candidates.isEmpty()) break
@@ -155,7 +159,10 @@ class CoffeeChatRequestScheduleService(
     /** 새 처리를 시작해도 되는지. 후보를 읽기 전과 한 건을 시작하기 직전에 본다. 처리 중인 한 건은 이 값과 무관하게 끝까지 간다. */
     private fun withinBudget(startedAt: Instant): Boolean = Duration.between(startedAt, clock.instant()) < TIME_BUDGET
 
-    /** 읽어 둔 후보를 남긴 채 멈출 때 남긴다. 남은 후보는 건드리지 않았으므로 다음 주기에 다시 읽힌다. */
+    /**
+     * 시간 상한 때문에 멈출 때 남긴다. 읽어 둔 후보를 남긴 경우와, 한 묶음을 다 처리했지만 다음 묶음을 읽지 못한 경우가 있다.
+     * 시작하지 않은 신청은 건드리지 않았으므로 다음 주기에 다시 읽힌다.
+     */
     private fun stopped(
         job: String,
         processed: Int,

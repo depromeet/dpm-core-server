@@ -1,5 +1,9 @@
 package core.application.coffeeChat.request.application.service
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import core.application.support.CoffeeChatRequestTestFixture
 import core.application.support.CoffeeChatRequestTestFixture.Companion.FIRST_PROPOSED_AT
 import core.application.support.CoffeeChatRequestTestFixture.Companion.NOW
@@ -13,6 +17,7 @@ import core.domain.notification.inbox.enums.InboxNotificationCategory
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -220,6 +225,38 @@ class CoffeeChatRequestScheduleServiceTest {
         assertThat(service.expireOverdue()).isEqualTo(3)
         assertThat(expiredIds()).containsExactly(1L, 2L, 3L)
         assertThat(fixture.notificationCalls).hasSize(3)
+    }
+
+    @Test
+    fun `묶음의 마지막 신청을 처리하다 시간 상한에 닿아 다음 묶음을 읽지 못해도 멈췄다는 경고를 남긴다`() {
+        repeat(101) { fixture.existingRequest(1, 2, requestedAt = NOW) }
+        fixture.clock.now = DUE_AT
+        // 100번째 신청의 두 회원 행을 잠근 직후에 30초가 된다.
+        advanceClockAtLock(200, CoffeeChatRequestScheduleService.TIME_BUDGET)
+
+        val stopped = warnings { assertThat(service.expireOverdue()).isEqualTo(100) }
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(100)
+        assertThat(stopped).singleElement().asString().contains("stopped by time budget", "job=expire", "processed=100")
+
+        // 남은 한 건은 다음 실행에서 처리하고, 상한에 닿지 않고 끝나면 경고가 없다.
+        fixture.members.onLock = {}
+        assertThat(warnings { assertThat(service.expireOverdue()).isEqualTo(1) }).isEmpty()
+    }
+
+    @Test
+    fun `만남 리마인드도 묶음을 다 처리한 뒤 시간 상한 때문에 다음 묶음을 읽지 못하면 경고를 남긴다`() {
+        repeat(101) { confirmed() }
+        fixture.clock.now = EVE_AT
+        advanceClockAtLock(200, CoffeeChatRequestScheduleService.TIME_BUDGET)
+
+        val stopped = warnings { assertThat(service.remindMeeting()).isEqualTo(100) }
+
+        assertThat(fixture.reminders.candidatePages).containsExactly(100)
+        assertThat(stopped).singleElement().asString().contains("job=meeting-reminder", "processed=100")
+
+        fixture.members.onLock = {}
+        assertThat(warnings { assertThat(service.remindMeeting()).isEqualTo(1) }).isEmpty()
     }
 
     @Test
@@ -686,6 +723,19 @@ class CoffeeChatRequestScheduleServiceTest {
         fixture.members.onLock = {
             if (++locks == lockNo) fixture.clock.now = fixture.clock.now.plus(elapsed)
         }
+    }
+
+    /** [action] 을 실행하는 동안 주기 작업이 남긴 WARN 이상 로그의 문구. */
+    private fun warnings(action: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(CoffeeChatRequestScheduleService::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            action()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level.isGreaterOrEqual(Level.WARN) }.map { it.formattedMessage }
     }
 
     /** 두 회원 행을 모두 잠근 직후(신청을 다시 읽기 전)에 [change] 를 한 번 실행한다. */
