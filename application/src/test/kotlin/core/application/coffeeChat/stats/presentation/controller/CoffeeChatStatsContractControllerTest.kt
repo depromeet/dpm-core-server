@@ -65,7 +65,7 @@ import java.time.Duration
 
 /**
  * 명함의 커피챗 지표 API 계약 테스트. 컨트롤러와 실제 서비스를 Fake 포트 위에 올려 HTTP 계약을 확인한다.
- * - 경로·메서드·권한이 고정이고, 접근 규칙(권한 없음 403, 익명 403, 대상 404)이 디퍼 명함 조회와 같다.
+ * - 경로·메서드·권한이 고정이고, 접근 규칙(권한 없음 403, 익명 401, 대상 404)이 디퍼 명함 조회와 같다.
  * - 응답에는 집계 값만 있다. 개별 후기·본문·작성자·약속·노쇼를 알 수 있는 필드가 없다.
  * - 값이 없을 때 비율·평균·요약은 null 로, 신청 건수는 0 으로 내려간다. 후기 작성자가 3명 미만이면 후기 건수는 null, 키워드는 빈 배열이다.
  * - OpenAPI 에 경로·응답·스키마가 의도대로 선언된다.
@@ -116,10 +116,10 @@ class CoffeeChatStatsContractControllerTest {
     }
 
     @Test
-    fun `익명이 부르면 디퍼 명함 조회와 같이 403 이다`() {
-        // 로그인 회원 ID 를 쓰지 않는 경로라 권한 검사(@PreAuthorize)에서 막힌다.
+    fun `익명이 부르면 디퍼 명함 조회와 같이 401 이다`() {
+        // 조회하는 회원 ID 를 읽는 경로라 권한 검사보다 먼저 인자 해석에서 막힌다.
         listOf(get(stats(2)), get(card(2))).forEach {
-            mvc.perform(it).andExpect(status().isForbidden).andExpect(jsonPath("$.code").value("GLOBAL-403-01"))
+            mvc.perform(it).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
         }
         assertThat(fixture.stats.calls).isEmpty()
     }
@@ -148,6 +148,12 @@ class CoffeeChatStatsContractControllerTest {
 
         // 대상이지만 명함 미등록
         listOf(stats(7), card(7)).forEach {
+            mvc.perform(authenticated(get(it), READ_MEMBER))
+                .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("BUSINESS_CARD-404-01"))
+        }
+        // 비공개 명함: 다른 회원에게는 미등록과 같은 응답이다
+        fixture.cards.commandService.changeMyVisibility(fixture.deeper(9), isPublic = false)
+        listOf(stats(9), card(9)).forEach {
             mvc.perform(authenticated(get(it), READ_MEMBER))
                 .andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("BUSINESS_CARD-404-01"))
         }

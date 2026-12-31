@@ -824,7 +824,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
                 }
             }
 
-        val stats = transactional(CoffeeChatStatsQueryService(businessCards, interfered, clock)).getStats(MemberId(ME))
+        val stats = transactional(CoffeeChatStatsQueryService(businessCards, interfered, clock)).getStats(MemberId(2), MemberId(ME))
 
         // 서버 기본값에 기대지 않고 서비스가 직접 선언한 격리 수준이다.
         assertThat(isolations).containsExactly(TransactionDefinition.ISOLATION_REPEATABLE_READ)
@@ -1060,7 +1060,10 @@ class CoffeeChatStatsMySqlIntegrationTest {
                 addAdvice(TransactionInterceptor(transactionManager, AnnotationTransactionAttributeSource()))
             }.proxy as CoffeeChatStatsQueryService
 
-    private fun get(memberId: Long): CoffeeChatStatsResponse = service.getStats(MemberId(memberId))
+    private fun get(
+        memberId: Long,
+        viewerId: Long = memberId.takeIf { it != ME } ?: 2,
+    ): CoffeeChatStatsResponse = service.getStats(MemberId(viewerId), MemberId(memberId))
 
     /**
      * 공개 기준을 걸기 전의 집계. 작성자가 3명 미만이면 응답에는 드러나지 않으므로, 집계 SQL 이 무엇을 세는지는

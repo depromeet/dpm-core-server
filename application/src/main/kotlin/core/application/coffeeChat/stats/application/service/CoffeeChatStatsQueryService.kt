@@ -16,8 +16,9 @@ import java.time.Clock
  * 명함에 붙이는 커피챗 지표 조회: 받은 신청의 응답 통계와 받은 후기의 키워드 집계.
  *
  * - 볼 수 있는 대상은 디퍼 명함 조회와 같다([BusinessCardQueryService.requireVisibleBusinessCard]).
- *   대상이 현재 기수 활동 회원이 아니면 MEMBER-404-04, 명함을 등록하지 않았으면 BUSINESS_CARD-404-01 이다.
- *   명함이 보이지 않는 회원의 지표는 이 조회로도 보이지 않는다. 본인 지표도 본인 ID 로 같은 조회를 쓴다.
+ *   조회하는 회원이나 대상이 현재 기수 활동 회원이 아니면 MEMBER-404-04, 활성 기수가 없으면 COHORT-404-1,
+ *   대상이 명함을 등록하지 않았거나 비공개로 두었으면 BUSINESS_CARD-404-01 이다.
+ *   명함이 보이지 않는 회원의 지표는 이 조회로도 보이지 않는다. 본인 지표도 본인 ID 로 같은 조회를 쓰고 비공개여도 보인다.
  * - 값은 조회할 때마다 DB 에서 센다. 저장해 둔 카운터가 없다.
  * - 무엇을 세는지는 도메인 규칙이 정한다([CoffeeChatResponseStatsRule], [CoffeeChatReviewAggregationRule]).
  * - 응답에는 집계 값만 있다. 개별 후기·한 줄 후기 본문·작성자·개별 약속·노쇼 건수는 담지 않는다.
@@ -36,8 +37,12 @@ class CoffeeChatStatsQueryService(
     private val coffeeChatStatsPersistencePort: CoffeeChatStatsPersistencePort,
     private val clock: Clock,
 ) {
-    fun getStats(memberId: MemberId): CoffeeChatStatsResponse {
-        businessCardQueryService.requireVisibleBusinessCard(memberId)
+    /** [viewerId] 가 보는 [memberId] 의 지표. */
+    fun getStats(
+        viewerId: MemberId,
+        memberId: MemberId,
+    ): CoffeeChatStatsResponse {
+        businessCardQueryService.requireVisibleBusinessCard(viewerId, memberId)
         val now = clock.instant()
         val responseStats =
             CoffeeChatResponseStatsRule.summarize(

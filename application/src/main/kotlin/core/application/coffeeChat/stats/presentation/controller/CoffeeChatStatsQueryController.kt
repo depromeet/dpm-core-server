@@ -4,6 +4,7 @@ import core.application.coffeeChat.stats.application.service.CoffeeChatStatsQuer
 import core.application.coffeeChat.stats.presentation.response.CoffeeChatStatsResponse
 import core.application.common.exception.CustomResponse
 import core.application.common.exception.GlobalExceptionCode
+import core.application.security.annotation.CurrentMemberId
 import core.domain.member.vo.MemberId
 import org.springframework.http.HttpStatus
 import org.springframework.security.access.prepost.PreAuthorize
@@ -21,8 +22,10 @@ class CoffeeChatStatsQueryController(
     @PreAuthorize("hasAuthority('read:member')")
     @GetMapping("/v1/members/{memberId}/profile/business-card/coffee-chat-stats")
     override fun getCoffeeChatStats(
+        @CurrentMemberId viewerId: MemberId,
         @PathVariable(name = "memberId") memberId: MemberId,
-    ): CustomResponse<CoffeeChatStatsResponse> = CustomResponse.ok(coffeeChatStatsQueryService.getStats(memberId))
+    ): CustomResponse<CoffeeChatStatsResponse> =
+        CustomResponse.ok(coffeeChatStatsQueryService.getStats(viewerId, memberId))
 
     /** 경로의 memberId 가 숫자가 아니거나 Long 범위를 벗어나면 500 이 아니라 400 으로 응답한다. */
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)

@@ -299,6 +299,27 @@ class CoffeeChatStatsQueryServiceTest {
     }
 
     @Test
+    fun `대상이 명함을 비공개로 두었으면 다른 회원에게는 BUSINESS_CARD-404-01 이고 본인에게는 그대로 보인다`() {
+        val hidden = fixture.deeper(7)
+        fixture.cards.commandService.changeMyVisibility(hidden, isPublic = false)
+        stats.request(2, 7, REJECTED, REQUESTED_AT)
+
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.getCode()) { get(hidden) }
+        assertThat(stats.calls).isEmpty()
+
+        assertThat(get(hidden, viewerId = hidden).response.settledRequestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `조회하는 회원이 현재 기수 활동 회원이 아니면 MEMBER-404-04 이고 집계를 읽지 않는다`() {
+        val viewer = fixture.deeper(7)
+        fixture.cards.loseEligibility(viewer)
+
+        assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.getCode()) { get(me, viewerId = viewer) }
+        assertThat(stats.calls).isEmpty()
+    }
+
+    @Test
     fun `한 요청은 판정 시각을 한 번만 읽어 모든 집계에 쓰고 집계마다 한 번씩만 조회한다`() {
         val ticking =
             object : Clock() {
@@ -314,7 +335,7 @@ class CoffeeChatStatsQueryServiceTest {
         val service = CoffeeChatStatsQueryService(fixture.cards.queryService, stats, ticking)
         (2L..4L).forEach { stats.review(stats.appointment(ME, it), writerId = it) }
 
-        service.getStats(me)
+        service.getStats(me, me)
 
         assertThat(ticking.reads).isEqualTo(1)
         // 2027-01-20 12:00 KST 의 경계는 2027-01-18 00:00 KST 다.
@@ -326,7 +347,10 @@ class CoffeeChatStatsQueryServiceTest {
             )
     }
 
-    private fun get(memberId: MemberId): CoffeeChatStatsResponse = fixture.service.getStats(memberId)
+    private fun get(
+        memberId: MemberId,
+        viewerId: MemberId = MemberId(2),
+    ): CoffeeChatStatsResponse = fixture.service.getStats(viewerId, memberId)
 
     /** 받은 후기의 집계가 공개되지 않은 응답. 건수는 0 이 아니라 null 이다. */
     private fun assertReviewsHidden(response: CoffeeChatStatsResponse) {
