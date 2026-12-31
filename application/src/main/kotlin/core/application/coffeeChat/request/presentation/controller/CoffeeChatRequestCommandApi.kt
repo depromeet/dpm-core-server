@@ -81,7 +81,8 @@ interface CoffeeChatRequestCommandApi {
                 responseCode = "404",
                 description =
                     "MEMBER-404-04 신청자가 현재 기수 활동 회원이 아님, " +
-                        "COFFEE_CHAT_REQUEST-404-01 상대가 현재 기수 활동 회원이 아니거나(없는 회원 포함) 명함을 등록하지 않음, " +
+                        "COFFEE_CHAT_REQUEST-404-01 상대가 현재 기수 활동 회원이 아니거나(없는 회원 포함) " +
+                        "명함을 등록하지 않았거나 비공개로 둠, " +
                         "COHORT-404-1 활성 기수가 없음. " +
                         "같은 요청 키로 만든 신청이 이미 있으면 이 오류보다 200 또는 409-06 이 먼저다",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
