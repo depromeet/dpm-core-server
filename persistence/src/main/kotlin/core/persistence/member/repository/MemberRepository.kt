@@ -38,6 +38,7 @@ import org.jooq.dsl.tables.references.GATHERING_RECEIPTS
 import org.jooq.dsl.tables.references.GATHERING_RECEIPT_PHOTOS
 import org.jooq.dsl.tables.references.IMAGES
 import org.jooq.dsl.tables.references.IMAGE_UPLOADS
+import org.jooq.dsl.tables.references.INBOX_NOTIFICATIONS
 import org.jooq.dsl.tables.references.MEMBERS
 import org.jooq.dsl.tables.references.MEMBER_ADMISSION_EVENTS
 import org.jooq.dsl.tables.references.MEMBER_COHORTS
@@ -899,6 +900,9 @@ class MemberRepository(
                 .execute()
         }
 
+        dsl.deleteFrom(INBOX_NOTIFICATIONS)
+            .where(INBOX_NOTIFICATIONS.RECIPIENT_MEMBER_ID.eq(value))
+            .execute()
         dsl.deleteFrom(NOTIFICATION_TOKENS)
             .where(NOTIFICATION_TOKENS.MEMBER_ID.eq(value))
             .execute()

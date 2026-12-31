@@ -108,6 +108,15 @@ class NotificationCommandServiceTest {
             rows.removeAll { it.memberId == memberId && it.token == token }
         }
 
+        override fun deleteByIdAndMemberId(
+            id: NotificationTokenId,
+            memberId: MemberId,
+        ): Int {
+            val before = rows.size
+            rows.removeAll { it.id == id && it.memberId == memberId }
+            return before - rows.size
+        }
+
         override fun deleteByMemberId(memberId: MemberId) {
             rows.removeAll { it.memberId == memberId }
         }
