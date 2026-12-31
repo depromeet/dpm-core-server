@@ -48,6 +48,7 @@ class MemberPurgeMySqlIntegrationTest {
     fun fixture() {
         jdbc.execute("delete from member_badge_memberships")
         jdbc.execute("delete from social_badges")
+        jdbc.execute("delete from inbox_notifications")
         (MEMBER_TABLES.keys + CHILD_TABLES + listOf("member_merge_events", "members", "teams", "roles", "cohorts")).forEach { jdbc.execute("delete from $it") }
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (19, '19', true, 0, 0)")
         jdbc.update("insert into teams (team_id, number, cohort_id, created_at, updated_at) values (191, 1, 19, 0, 0)")
@@ -93,6 +94,7 @@ class MemberPurgeMySqlIntegrationTest {
             jdbc.update("insert into gatherings (gathering_id, bill_id, title, held_at, category, host_user_id, round_number, created_at, updated_at) values (?, ?, '모임', now(6), 'GATHERING', ?, 1, now(6), now(6))", id, id, id)
             jdbc.update("insert into gathering_members (gathering_id, member_id, is_viewed, is_joined, is_invitation_submitted, created_at, updated_at) values (?, ?, true, true, true, now(6), now(6)), (?, ?, true, true, true, now(6), now(6))", id, id, id, other)
             jdbc.update("insert into social_badges (member_id, type, url, created_at, updated_at) values (?, 'GITHUB', 'https://github.com/member$id', now(6), now(6))", id)
+            jdbc.update("insert into inbox_notifications (recipient_member_id, area, type, category, target_type, target_id, title, body, dedup_key, push_requested, occurred_at, created_at) values (?, 'COFFEE_CHAT', 'REQUEST_RECEIVED', 'RECEIVED', 'COFFEE_CHAT_REQUEST', 1, '제목', '본문', 'purge', false, now(6), now(6))", id)
         }
     }
 
@@ -125,6 +127,9 @@ class MemberPurgeMySqlIntegrationTest {
         // purge 후 social_badges 가 삭제됐는지 검증
         assertThat(count("social_badges", "member_id", 1)).isZero()
         assertThat(count("social_badges", "member_id", 2)).isOne()
+        // 삭제된 회원의 알림함만 지워지고 다른 회원의 알림함은 남는다.
+        assertThat(count("inbox_notifications", "recipient_member_id", 1)).isZero()
+        assertThat(count("inbox_notifications", "recipient_member_id", 2)).isOne()
     }
 
     private fun count(
