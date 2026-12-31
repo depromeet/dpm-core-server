@@ -14,6 +14,8 @@
 | `.claude/skills/db-migration.md` | db/pending/ SQL 작성 규칙, 파일명 형식, 배포 순서 |
 | `.claude/skills/git-worktree.md` | 병렬 작업 시 worktree 생성·포트 조정·정리 |
 | `.claude/skills/openapi-spec.md` | OpenAPI(`/v3/api-docs`) 스펙 작성·점검 규칙 |
+| `.claude/skills/notifications.md` | 공통 알림함·푸시 모듈 사용 가이드 (커피챗·모임 공용) |
+| `.claude/skills/pr-body.md` | PR 본문·제목 작성 규칙 (금지 패턴 + 상세 API 섹션) |
 
 ## 코드 리뷰
 

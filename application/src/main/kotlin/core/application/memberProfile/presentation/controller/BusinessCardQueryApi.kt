@@ -28,8 +28,8 @@ interface BusinessCardQueryApi {
             ApiResponse(
                 responseCode = "401",
                 description =
-                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
-                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
+                    "GLOBAL-401-01 로그인하지 않음(토큰이 없거나, 쿠키 토큰이 만료·무효) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료·무효이거나, 해제된 세션·삭제된 회원의 토큰(쿠키 포함)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -61,8 +61,8 @@ interface BusinessCardQueryApi {
             ApiResponse(
                 responseCode = "401",
                 description =
-                    "GLOBAL-401-01 로그인하지 않음(토큰 없음) / " +
-                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
+                    "GLOBAL-401-01 로그인하지 않음(토큰이 없거나, 쿠키 토큰이 만료·무효) / " +
+                        "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료·무효이거나, 해제된 세션·삭제된 회원의 토큰(쿠키 포함)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
@@ -103,12 +103,15 @@ interface BusinessCardQueryApi {
             ),
             ApiResponse(
                 responseCode = "401",
-                description = "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료됐거나 유효하지 않음",
+                description =
+                    "JWT-401-1 Authorization 헤더로 보낸 토큰이 만료·무효이거나, 해제된 세션·삭제된 회원의 토큰(쿠키 포함)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
                 responseCode = "403",
-                description = "GLOBAL-403-01 로그인하지 않았거나(토큰 없음) read:member 권한 없음(현재 기수 역할 없음)",
+                description =
+                    "GLOBAL-403-01 로그인하지 않았거나(토큰이 없거나, 쿠키 토큰이 만료·무효) " +
+                        "read:member 권한 없음(현재 기수 역할 없음)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(

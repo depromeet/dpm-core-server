@@ -53,6 +53,12 @@ class NotificationRepository(
     }
 
     @Transactional
+    override fun deleteByIdAndMemberId(
+        id: NotificationTokenId,
+        memberId: MemberId,
+    ): Int = pushTokenJpaRepository.deleteByIdAndMemberId(id.value, memberId.value)
+
+    @Transactional
     override fun deleteByMemberId(memberId: MemberId) {
         pushTokenJpaRepository.deleteByMemberId(memberId.value)
     }
