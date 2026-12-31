@@ -112,16 +112,17 @@ git commit -m "<type>: <설명>"
 #### Phase 4-B — 푸시 + PR 생성
 
 **reviewer 결정:**
-- 작성자가 `hwistlezz` → `--reviewer cowboysj` 만
-- 작성자가 `cowboysj` → `--reviewer hwistlezz` 만
-- 그 외 → `--reviewer hwistlezz --reviewer cowboysj`
+
+공동 작업자 풀 — `hwistlezz`, `cowboysj`, `5eoyng`. 작성자 제외하고 **나머지 전원** 을 reviewer 로 지정한다. GitHub login 기준(사람 이름이 아닌 로그인 ID).
 
 ```bash
-# 작성자에 따라 reviewer 플래그 자동 계산
-AUTHOR=$(git config user.name)
+# 작성자 GitHub login 에 따라 reviewer 플래그 자동 계산.
+# git config user.name 은 "Sujin Kim" 같은 사람 이름이라 reviewer 매칭에 못 쓴다.
+AUTHOR=$(gh api user --jq .login 2>/dev/null)
 REVIEWER_FLAGS=""
-[ "$AUTHOR" != "hwistlezz" ] && REVIEWER_FLAGS="$REVIEWER_FLAGS --reviewer hwistlezz"
-[ "$AUTHOR" != "cowboysj" ]  && REVIEWER_FLAGS="$REVIEWER_FLAGS --reviewer cowboysj"
+for login in hwistlezz cowboysj 5eoyng; do
+  [ "$AUTHOR" != "$login" ] && REVIEWER_FLAGS="$REVIEWER_FLAGS --reviewer $login"
+done
 
 git push -u origin HEAD
 
@@ -134,8 +135,11 @@ gh pr create \
   --body "..."
 ```
 
-PR 본문: `.claude/skills/git-workflow.md` 의 PR 본문 구조 사용.  
-Summary에 **테스트 실행 결과** 반드시 포함 (어떤 테스트를 돌렸고 통과/실패/skip 몇 건인지).
+PR 본문 작성:
+- 필수 섹션: Summary / Tasks / API (변경 시) / ETC
+- 금지 패턴·상세 API 섹션 요구사항은 `.claude/skills/pr-body.md` 를 따른다. 특히 분할 메타("(1/3)", "stacked PR 중 N/3", "#XXX 를 닫고 쪼개 올렸습니다") · 이전 PR 참조로 시작하는 Summary · Figma 식별자(F3-01 등) 금지.
+- Summary 에 **테스트 실행 결과** 반드시 포함 (어떤 테스트를 돌렸고 통과/실패/skip 몇 건인지).
+- 공통 포맷 레퍼런스: `.claude/skills/git-workflow.md` · `.claude/skills/pr-body.md`
 
 ---
 

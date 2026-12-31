@@ -1,5 +1,6 @@
 package core.application.coffeeChat.deeper.application.service
 
+import core.application.cohort.application.exception.CohortExceptionCode
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.common.exception.GlobalExceptionCode
@@ -225,6 +226,72 @@ class CoffeeChatDeeperQueryServiceTest {
         listOf(withCard, withoutCard, viewer, MemberId(999)).forEach { target ->
             assertCode(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND) { service.getDeeperCard(viewer, target) }
         }
+    }
+
+    @Test
+    fun `명함을 등록하지 않은 호출자도 목록과 다른 디퍼의 명함과 가능한 시간을 볼 수 있고 신청만 막힌다`() {
+        val viewer = fixture.deeper(1, card = false, open = null)
+        val target = fixture.deeper(2, availableTimes = listOf(MONDAY_EVENING, SUNDAY_LAST_SLOT))
+        val closed = fixture.deeper(3, open = false)
+        fixture.deepers.result = CoffeeChatDeeperPage(totalCount = 0, deepers = emptyList())
+
+        assertThat(service.getOpenDeepers(viewer, null, 1, 20).totalElements).isZero()
+        assertThat(fixture.deepers.calls).hasSize(1)
+
+        val card = service.getDeeperCard(viewer, target)
+        assertThat(card.businessCard.memberId).isEqualTo(2L)
+        assertThat(card.availableTimes).hasSize(2)
+        assertThat(card.requestEligibility.requestable).isFalse()
+        assertThat(card.requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+
+        // 닫아 둔 상대의 화면에서도 같은 사유다. 상대의 가능한 시간은 닫혀 있으니 비어 있다.
+        val closedCard = service.getDeeperCard(viewer, closed)
+        assertThat(closedCard.availableTimes).isEmpty()
+        assertThat(closedCard.requestEligibility.blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.REQUESTER_BUSINESS_CARD_NOT_REGISTERED)
+
+        // 상세의 판정은 신청 생성이 쓰는 판정과 같다.
+        assertThat(card.requestEligibility.blockReason).isEqualTo(fixture.eligibilityChecker.check(viewer, target).blockReason)
+
+        // 명함을 등록하면 바로 신청할 수 있다.
+        fixture.registerCard(viewer)
+        assertThat(service.getDeeperCard(viewer, target).requestEligibility.requestable).isTrue()
+    }
+
+    @Test
+    fun `활성 기수가 없으면 이전 기수에 자격과 열린 설정이 남아 있어도 목록과 상세 모두 COHORT-404-1 이다`() {
+        val viewer = fixture.deeper(1)
+        val target = fixture.deeper(2)
+        fixture.deactivateAllCohorts()
+        fixture.cohortQueries.clear()
+        fixture.eligibilityChecks.clear()
+
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) { service.getOpenDeepers(viewer, null, 1, 20) }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) { service.getOpenDeepers(viewer, MemberPart.SERVER, 1, 20) }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) { service.getDeeperCard(viewer, target) }
+        assertCode(CohortExceptionCode.COHORT_NOT_FOUND) { service.getDeeperCard(viewer, viewer) }
+
+        // 대체 없는 활성 기수 조회에서 끝난다. 이전 기수로 목록을 읽거나 자격을 묻지 않는다.
+        assertThat(fixture.cohortQueries).containsExactly("cohort", "cohort", "cohort", "cohort")
+        assertThat(fixture.deepers.calls).isEmpty()
+        assertThat(fixture.eligibilityChecks).isEmpty()
+    }
+
+    @Test
+    fun `목록과 상세의 커피챗 조회는 한 요청에서 활성 기수를 대체 없이 한 번만 읽어 그 값을 쓴다`() {
+        val viewer = fixture.deeper(1)
+        val target = fixture.deeper(2)
+        fixture.cohortQueries.clear()
+
+        service.getOpenDeepers(viewer, null, 1, 20)
+        assertThat(fixture.cohortQueries).containsExactly("cohort")
+        assertThat(fixture.deepers.calls.single().cohortId).isEqualTo(fixture.cohortId)
+
+        fixture.cohortQueries.clear()
+        service.getDeeperCard(viewer, target)
+        // 명함 조회(프로필 카드)는 커피챗 밖의 기존 조회라 자기 방식으로 따로 읽는다. 커피챗의 판정·설정 조회는 한 번이다.
+        assertThat(fixture.cohortQueries.filter { it == "cohort" }).hasSize(1)
     }
 
     private fun assertCode(

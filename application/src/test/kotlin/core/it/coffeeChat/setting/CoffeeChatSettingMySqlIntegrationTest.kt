@@ -3,10 +3,13 @@ package core.it.coffeeChat.setting
 import core.application.coffeeChat.setting.application.exception.CoffeeChatSettingExceptionCode
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingCommandService
 import core.application.coffeeChat.setting.application.service.CoffeeChatSettingQueryService
+import core.application.cohort.application.exception.CohortExceptionCode
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
+import core.domain.cohort.port.inbound.CohortQueryUseCase
+import core.domain.cohort.port.outbound.CohortPersistencePort
 import core.domain.cohort.vo.CohortId
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -57,6 +60,10 @@ class CoffeeChatSettingMySqlIntegrationTest {
     @Autowired lateinit var queryService: CoffeeChatSettingQueryService
 
     @Autowired lateinit var settings: CoffeeChatSettingPersistencePort
+
+    @Autowired lateinit var cohortQueries: CohortQueryUseCase
+
+    @Autowired lateinit var cohorts: CohortPersistencePort
 
     @Autowired lateinit var members: MemberRepository
 
@@ -338,6 +345,185 @@ class CoffeeChatSettingMySqlIntegrationTest {
         assertThat(isOpenInDb(1, CURRENT_COHORT)).isFalse()
         assertThat(isOpenInDb(1, PREVIOUS_COHORT)).isTrue()
         assertThat(fixture.availableTimeCount(1, PREVIOUS_COHORT)).isEqualTo(2)
+    }
+
+    @Test
+    fun `활성 기수가 없으면 번호가 가장 큰 기수에 활동 행이 남은 회원도 설정을 만들거나 바꿀 수 없다`() {
+        // 기수 행은 둘(18, 19) 다 남아 있고 활성 기수만 없다. 대체가 있는 활성 기수 조회는 이때 19 를 돌려준다.
+        fixture.activeMember(1)
+        fixture.activeMember(2)
+        val saved = MemberId(1)
+        val neverSaved = MemberId(2)
+        commandService.replaceAvailableTimes(saved, listOf(MONDAY_EVENING), isOpen = true)
+        fixture.deactivateAllCohorts()
+        assertThat(cohortQueries.findActiveCohortId()).isNull()
+        assertThat(cohortQueries.getActiveCohortId()).isEqualTo(CohortId(CURRENT_COHORT))
+        // 회원의 19기 소속·역할·활동 상태는 그대로다. 저장소에 19기를 직접 넘기면 여전히 자격 있는 회원으로 읽힌다.
+        assertThat(settings.findActiveMemberSetting(neverSaved, CohortId(CURRENT_COHORT))).isNotNull()
+
+        listOf(saved, neverSaved).forEach { member ->
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "열림 변경 ${member.value}") { commandService.changeOpen(member, false) }
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "가능 시간 교체 ${member.value}") {
+                commandService.replaceAvailableTimes(member, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+            }
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "빈 목록 교체 ${member.value}") {
+                commandService.replaceAvailableTimes(member, emptyList(), isOpen = null)
+            }
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "본인 설정 조회 ${member.value}") { queryService.getMySetting(member) }
+            assertCode(CohortExceptionCode.COHORT_NOT_FOUND, "설정 조회 포트 ${member.value}") { queryService.getSetting(member) }
+            // 판정용 조회는 예외 없이 닫힘이다. 이전 기수에 열어 둔 설정이 남아 있어도 마찬가지다.
+            assertThat(queryService.isOpen(member)).isFalse()
+        }
+        assertThat(queryService.findOpenMemberIds(listOf(saved, neverSaved))).isEmpty()
+
+        // 저장한 적 없는 회원에게 행이 생기지 않았고, 이미 있던 19기 설정은 열림·줄 그대로다.
+        assertThat(fixture.settingCount(2)).isZero()
+        assertThat(fixture.availableTimeCount(2)).isZero()
+        assertThat(fixture.totalSettingCount()).isEqualTo(1)
+        assertThat(fixture.totalAvailableTimeCount()).isEqualTo(1)
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isTrue()
+
+        // 활성 기수가 돌아오면 기존 동작 그대로다.
+        fixture.activateCohort(CURRENT_COHORT)
+        assertThat(queryService.isOpen(saved)).isTrue()
+        assertThat(queryService.findOpenMemberIds(listOf(saved, neverSaved))).containsExactly(saved)
+        assertThat(queryService.getMySetting(neverSaved).availableTimes).isEmpty()
+        commandService.replaceAvailableTimes(neverSaved, listOf(SATURDAY_MORNING), isOpen = true)
+        assertThat(fixture.availableTimeCount(2, CURRENT_COHORT)).isEqualTo(1)
+    }
+
+    @Test
+    fun `기수를 받는 조회 포트는 활성 기수와 무관하게 넘겨받은 기수의 설정만 읽는다`() {
+        fixture.activeMember(1)
+        val memberId = MemberId(1)
+        commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+
+        assertThat(queryService.isOpen(memberId, CohortId(CURRENT_COHORT))).isTrue()
+        assertThat(queryService.getSetting(memberId, CohortId(CURRENT_COHORT)).availableTimes).hasSize(1)
+        // 소속이 없는 기수로 물으면 닫힘·빈 목록이다.
+        assertThat(queryService.isOpen(memberId, CohortId(PREVIOUS_COHORT))).isFalse()
+        val previous = queryService.getSetting(memberId, CohortId(PREVIOUS_COHORT))
+        assertThat(previous.isOpen).isFalse()
+        assertThat(previous.availableTimes).isEmpty()
+    }
+
+    @Test
+    fun `기수 삭제 전 참조 검사는 커피챗 설정 행만 남은 기수도 참조가 있는 기수로 본다`() {
+        // coffee_chat_settings 의 cohort_id 는 물리 외래키가 없는 논리 참조라, 이 검사가 빠뜨리면 설정 행만 남은 기수가 지워진다.
+        val settingOnlyCohort = 20L
+        val emptyCohort = 21L
+        jdbc.update(
+            "insert into cohorts (cohort_id, value, is_active, created_at, updated_at) " +
+                "values (?, '20', false, 0, 0), (?, '21', false, 0, 0)",
+            settingOnlyCohort,
+            emptyCohort,
+        )
+        fixture.activeMember(1)
+
+        // 설정이 없는 기수는 기존 결과 그대로다: 소속 행이 있는 19기는 true, 아무 행도 없는 기수는 false.
+        assertThat(cohorts.hasAnyReference(CohortId(CURRENT_COHORT))).isTrue()
+        assertThat(cohorts.hasAnyReference(CohortId(PREVIOUS_COHORT))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(emptyCohort))).isFalse()
+
+        // 소속·역할·활동 행 없이 설정 행만 있는 기수. 닫힌 설정이어도, 가능한 시간이 없어도 참조다.
+        fixture.insertSetting(1, settingOnlyCohort, open = false, lines = 0)
+
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isTrue()
+        assertThat(cohorts.hasAnyReference(CohortId(emptyCohort))).isFalse()
+        assertThat(cohorts.hasAnyReference(CohortId(PREVIOUS_COHORT))).isFalse()
+
+        // 설정 행이 사라지면(회원 영구 삭제) 다시 참조가 없는 기수다.
+        readCommitted().executeWithoutResult { purge(1) }
+        assertThat(cohorts.hasAnyReference(CohortId(settingOnlyCohort))).isFalse()
+    }
+
+    @Test
+    fun `명함이 없는 회원은 가능한 시간을 저장하고 조회할 수 있지만 열 수는 없고 거절된 요청은 아무 행도 바꾸지 않는다`() {
+        fixture.activeMember(1, card = false)
+        fixture.activeMember(2, card = false)
+        val memberId = MemberId(1)
+        val neverSaved = MemberId(2)
+
+        // 가능한 시간 저장(열지 않음)과 조회는 명함이 없어도 된다.
+        val saved = commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = null)
+        assertThat(saved.isOpen).isFalse()
+        assertThat(queryService.getMySetting(memberId).availableTimes).hasSize(1)
+
+        // 열어두기 변경으로 켜기
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD, "토글 켜기") {
+            commandService.changeOpen(memberId, true)
+        }
+        // 가능한 시간 교체와 함께 열기: 요청 전체가 거절되어 가능한 시간도 그대로다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD, "교체와 함께 열기") {
+            commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+        }
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isFalse()
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+        assertThat(queryService.isOpen(memberId)).isFalse()
+
+        // 처음 저장하는 회원이 열기와 함께 보내면 설정 행도 가능한 시간도 생기지 않는다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD, "첫 저장과 함께 열기") {
+            commandService.replaceAvailableTimes(neverSaved, listOf(MONDAY_EVENING), isOpen = true)
+        }
+        assertThat(fixture.settingCount(2)).isZero()
+        assertThat(fixture.availableTimeCount(2)).isZero()
+
+        // 가능한 시간이 없어 거절되던 요청의 코드는 그대로다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_AVAILABLE_TIME, "시간 없이 켜기") {
+            commandService.changeOpen(neverSaved, true)
+        }
+
+        // 닫기와 가능한 시간 전체 삭제는 명함이 없어도 된다.
+        assertThat(commandService.changeOpen(memberId, false).isOpen).isFalse()
+        val cleared = commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+        assertThat(cleared.isOpen).isFalse()
+        assertThat(fixture.availableTimeCount(1)).isZero()
+
+        // 명함을 등록하면 같은 요청이 성공한다.
+        fixture.card(1)
+        val opened = commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING), isOpen = true)
+        assertThat(opened.isOpen).isTrue()
+        assertThat(commandService.changeOpen(memberId, false).isOpen).isFalse()
+        assertThat(commandService.changeOpen(memberId, true).isOpen).isTrue()
+        assertThat(queryService.isOpen(memberId)).isTrue()
+    }
+
+    @Test
+    fun `명함 없이 이미 열려 있는 설정 행은 닫기와 시간 교체와 마지막 시간 삭제를 막지 않고 다시 여는 요청만 막는다`() {
+        // 명함 없이는 열 수 없게 되기 전에 만들어졌거나 직접 넣은 행.
+        fixture.activeMember(1, card = false)
+        fixture.activeMember(2, card = false)
+        fixture.insertSetting(1, CURRENT_COHORT, open = true, lines = 2)
+        fixture.insertSetting(2, CURRENT_COHORT, open = true, lines = 1)
+        val memberId = MemberId(1)
+
+        // 열림을 건드리지 않는 시간 교체는 된다. 열림 값은 그대로 남는다.
+        val replaced = commandService.replaceAvailableTimes(memberId, listOf(SATURDAY_MORNING), isOpen = null)
+        assertThat(replaced.isOpen).isTrue()
+        assertThat(replaced.autoClosed).isFalse()
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+
+        // 이미 열려 있어도 열기를 요청하면 명함이 필요하다.
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD, "다시 켜기") {
+            commandService.changeOpen(memberId, true)
+        }
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITHOUT_BUSINESS_CARD, "교체와 함께 켜기") {
+            commandService.replaceAvailableTimes(memberId, listOf(MONDAY_EVENING, SATURDAY_MORNING), isOpen = true)
+        }
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(1)
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isTrue()
+
+        // 마지막 가능한 시간을 지우면 자동으로 닫힌다.
+        val cleared = commandService.replaceAvailableTimes(memberId, emptyList(), isOpen = null)
+        assertThat(cleared.autoClosed).isTrue()
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isFalse()
+
+        // 닫기도 된다.
+        assertThat(commandService.changeOpen(MemberId(2), false).isOpen).isFalse()
+        assertThat(isOpenInDb(2, CURRENT_COHORT)).isFalse()
+        assertThat(fixture.availableTimeCount(2)).isEqualTo(1)
+        assertThat(fixture.openWithoutAvailableTime()).isZero()
     }
 
     @Test
