@@ -167,7 +167,7 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
 
         assertThat(memberExists(TARGET)).isTrue()
         assertKept(TARGET, "남아야 하는 소개", listOf("백엔드", "커피"))
-        assertThat(queries.getBusinessCard(MemberId(TARGET)).interests).containsExactly("백엔드", "커피")
+        assertThat(queries.getBusinessCard(MemberId(TARGET), MemberId(TARGET)).interests).containsExactly("백엔드", "커피")
     }
 
     @Test
@@ -225,7 +225,7 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
         assertThat(activityStatus(TARGET)).isEqualTo("SUSPENDED")
         assertKept(TARGET, "정지 직전 저장", listOf("백엔드"))
         // 정지된 회원의 명함 행은 남지만 조회 대상 기준에서 빠진다.
-        assertCode(runCatching { queries.getBusinessCard(MemberId(TARGET)) }, "MEMBER-404-04")
+        assertCode(runCatching { queries.getBusinessCard(MemberId(TARGET), MemberId(TARGET)) }, "MEMBER-404-04")
         assertCode(runCatching { save(TARGET, "정지 뒤", emptyList()) }, "MEMBER-404-04")
     }
 

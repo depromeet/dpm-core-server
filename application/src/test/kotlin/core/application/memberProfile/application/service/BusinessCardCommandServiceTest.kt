@@ -251,6 +251,48 @@ class BusinessCardCommandServiceTest {
         assertThat(fixture.cards.all()).isEmpty()
     }
 
+    @Test
+    fun `비공개로 둔 명함의 내용을 다시 저장해도 비공개가 유지된다`() {
+        assertThat(service.saveMyBusinessCard(me, request(introduction = "처음")).isPublic).isTrue()
+
+        assertThat(service.changeMyVisibility(me, isPublic = false).isPublic).isFalse()
+        val saved = service.saveMyBusinessCard(me, request(introduction = "수정"))
+
+        assertThat(saved.isPublic).isFalse()
+        assertThat(saved.introduction).isEqualTo("수정")
+        assertThat(service.changeMyVisibility(me, isPublic = false).isPublic).isFalse()
+        assertThat(service.changeMyVisibility(me, isPublic = true).introduction).isEqualTo("수정")
+    }
+
+    @Test
+    fun `공개 여부 변경도 회원 행을 잠근 뒤에 자격을 확인한다`() {
+        service.saveMyBusinessCard(me, request(introduction = "소개"))
+        fixture.calls.clear()
+
+        service.changeMyVisibility(me, isPublic = false)
+
+        assertThat(fixture.calls).containsExactly("lock:1", "eligibility:1")
+    }
+
+    @Test
+    fun `명함이 없거나 자격이 없으면 공개 여부를 바꿀 수 없다`() {
+        assertVisibilityRejected(me, BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND.code)
+        service.saveMyBusinessCard(me, request(introduction = "소개"))
+        fixture.loseEligibility(me)
+        assertVisibilityRejected(me, MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code)
+        assertVisibilityRejected(MemberId(99), MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND.code)
+
+        assertThat(fixture.cards.all().single().isPublic).isTrue()
+    }
+
+    private fun assertVisibilityRejected(
+        memberId: MemberId,
+        code: String,
+    ) {
+        assertThatThrownBy { service.changeMyVisibility(memberId, isPublic = false) }
+            .isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode().getCode()).isEqualTo(code) }
+    }
+
     private fun assertNotFound(memberId: MemberId) {
         assertThatThrownBy { service.saveMyBusinessCard(memberId, request(introduction = "소개")) }
             .isInstanceOfSatisfying(BusinessException::class.java) {

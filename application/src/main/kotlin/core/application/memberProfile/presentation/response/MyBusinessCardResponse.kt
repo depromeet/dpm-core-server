@@ -1,5 +1,6 @@
 package core.application.memberProfile.presentation.response
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import core.application.member.presentation.response.MemberProfileCardResponse
 import core.domain.member.enums.MemberPart
 import core.domain.memberProfile.businessCard.aggregate.BusinessCard
@@ -15,6 +16,10 @@ import io.swagger.v3.oas.annotations.media.Schema
 data class MyBusinessCardResponse(
     @field:Schema(description = "명함 등록 여부. 한 번이라도 저장했으면 true(모든 항목을 비워 저장해도 true)")
     val registered: Boolean,
+    // is 로 시작하는 Boolean 은 OpenAPI 스키마에서 public 으로 바뀌어 실제 응답과 어긋나므로 이름을 고정한다.
+    @get:JsonProperty("isPublic")
+    @field:Schema(description = "명함 공개 여부. 처음 등록하면 true 다. 아직 등록하지 않았으면 null", nullable = true)
+    val isPublic: Boolean?,
     val memberId: Long,
     @field:Schema(description = "실명(수정 불가)")
     val name: String,
@@ -44,6 +49,7 @@ data class MyBusinessCardResponse(
         ): MyBusinessCardResponse =
             MyBusinessCardResponse(
                 registered = card != null,
+                isPublic = card?.isPublic,
                 memberId = profile.memberId,
                 name = profile.name,
                 cohort = profile.cohort,
