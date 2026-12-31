@@ -387,7 +387,7 @@ class CoffeeChatBannerContractControllerTest {
         assertThat(ref(paths[MANAGEMENT]["get"], "200")).endsWith("/CustomResponseCoffeeChatBannerManagementListResponse")
         assertThat(ref(paths[BANNERS]["post"], "201")).endsWith("/CustomResponseCoffeeChatBannerManagementResponse")
         assertThat(ref(paths[BANNERS]["post"], "400")).endsWith("/CustomResponseVoid")
-        assertThat(paths[BANNERS]["get"]["description"].asText()).contains("12개까지만 확인")
+        assertThat(paths[BANNERS]["get"]["description"].asText()).contains("12개까지만 확인", "권한 검사에서 걸리면 403")
         // 외부인 토큰의 403 은 네 API 모두에 적혀 있다
         listOf(paths[BANNERS]["get"], paths[MANAGEMENT]["get"], paths[BANNERS]["post"], paths["$BANNERS/{bannerId}"]["put"]).forEach {
             assertThat(it["responses"]["403"]["description"].asText()).contains("JWT-403-1")
