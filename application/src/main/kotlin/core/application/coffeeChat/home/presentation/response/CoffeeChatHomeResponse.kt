@@ -143,7 +143,9 @@ data class CoffeeChatHomeCounterpartResponse(
     @field:Schema(description = "파트. 없으면 null(미배정)", nullable = true)
     val part: MemberPart?,
     @field:Schema(
-        description = "현재 기수 팀 번호. 팀 미배정이거나 상대가 현재 기수 활동 회원이 아니면 null",
+        description =
+            "현재 기수 팀 번호. 팀 미배정이거나 상대가 현재 기수 활동 회원이 아니면 null. " +
+                "활성 기수가 없는 동안은 번호가 가장 큰 기수를 기준으로 한다",
         example = "3",
         nullable = true,
     )
