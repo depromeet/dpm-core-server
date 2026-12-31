@@ -28,6 +28,8 @@ import java.time.temporal.ChronoUnit
  * - [confirmedStartAt] 은 확정된 약속의 시작 시각이다. 확정되기 전에는 없다.
  * - 오픈채팅 링크는 일정이 확정된 동안 두 당사자에게만 보여 준다([openChatUrlFor]).
  * - 거절 사유는 이 객체에 싣지 않는다. 저장만 하는 값이라 다시 읽을 일이 없다.
+ * - [requesterIsTestAccount] 는 신청할 때 신청자가 QA 계정이었는지다. 통계에서 QA 계정의 신청을 빼는 데만 쓰고 응답에는 넣지 않는다.
+ *   탈퇴하면 가입 이메일이 익명 주소로 바뀌어 나중에는 알 수 없으므로 신청할 때 남기고, 그 뒤로는 바꾸지 않는다.
  *
  * 로그에 이야기와 링크가 남지 않도록 [toString] 은 식별에 필요한 값만 내보낸다.
  */
@@ -35,6 +37,7 @@ class CoffeeChatRequest private constructor(
     val id: CoffeeChatRequestId?,
     val cohortId: CohortId,
     val requesterId: MemberId,
+    val requesterIsTestAccount: Boolean,
     val receiverId: MemberId,
     val status: CoffeeChatRequestStatus,
     val statusChangedAt: Instant,
@@ -175,6 +178,7 @@ class CoffeeChatRequest private constructor(
             id = id,
             cohortId = cohortId,
             requesterId = requesterId,
+            requesterIsTestAccount = requesterIsTestAccount,
             receiverId = receiverId,
             status = status,
             statusChangedAt = statusChangedAt,
@@ -205,6 +209,7 @@ class CoffeeChatRequest private constructor(
         fun submit(
             cohortId: CohortId,
             requesterId: MemberId,
+            requesterIsTestAccount: Boolean,
             content: CoffeeChatRequestContent,
             requestKey: CoffeeChatRequestKey?,
             now: Instant,
@@ -225,6 +230,7 @@ class CoffeeChatRequest private constructor(
                 id = null,
                 cohortId = cohortId,
                 requesterId = requesterId,
+                requesterIsTestAccount = requesterIsTestAccount,
                 receiverId = content.receiverId,
                 status = CoffeeChatRequestStatus.PENDING,
                 statusChangedAt = requestedAt,
@@ -250,6 +256,7 @@ class CoffeeChatRequest private constructor(
             id: CoffeeChatRequestId,
             cohortId: CohortId,
             requesterId: MemberId,
+            requesterIsTestAccount: Boolean,
             receiverId: MemberId,
             status: CoffeeChatRequestStatus,
             statusChangedAt: Instant,
@@ -270,6 +277,7 @@ class CoffeeChatRequest private constructor(
                 id = id,
                 cohortId = cohortId,
                 requesterId = requesterId,
+                requesterIsTestAccount = requesterIsTestAccount,
                 receiverId = receiverId,
                 status = status,
                 statusChangedAt = statusChangedAt,

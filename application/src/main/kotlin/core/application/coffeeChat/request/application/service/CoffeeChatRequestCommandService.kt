@@ -160,6 +160,8 @@ class CoffeeChatRequestCommandService(
                 CoffeeChatRequest.submit(
                     cohortId = cohortId,
                     requesterId = requesterId,
+                    // 위에서 잠근 신청자 회원 행의 가입 이메일로 판정한 값이다. 재전송은 여기까지 오지 않아 처음 값이 남는다.
+                    requesterIsTestAccount = requester.isTestAccount,
                     content = content,
                     requestKey = requestKey,
                     now = now,

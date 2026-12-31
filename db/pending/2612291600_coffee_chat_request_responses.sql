@@ -230,7 +230,7 @@ FROM information_schema.COLUMNS
 WHERE TABLE_SCHEMA = DATABASE()
   AND TABLE_NAME   = 'coffee_chat_requests';
 
--- 기대값: 21 (기존 17개 + 4개)
+-- 기대값: 22 (기존 18개 + 4개)
 
 SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS index_columns
 FROM information_schema.STATISTICS

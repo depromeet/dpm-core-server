@@ -1,5 +1,6 @@
 package core.persistence.member.repository
 
+import core.domain.member.constant.TestAccountEmails
 import core.domain.member.enums.MemberPart
 import core.domain.member.enums.MemberStatus
 import core.domain.member.enums.OAuthProvider
@@ -33,6 +34,7 @@ class MemberProfileRepository(private val dsl: DSLContext) : MemberProfilePersis
             status = MemberStatus.valueOf(requireNotNull(record.status)),
             deletedAt = record.deletedAt?.toInstant(ZoneOffset.UTC),
             completedAt = record.profileCompletedAt?.toInstant(ZoneOffset.UTC),
+            isTestAccount = TestAccountEmails.matches(record.signupEmail),
         )
     }
 
