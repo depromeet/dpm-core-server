@@ -13,6 +13,7 @@ import core.application.security.oauth.token.JwtTokenProvider
 import core.application.security.resolver.CurrentMemberIdArgumentResolver
 import core.application.support.CoffeeChatStatsTestFixture
 import core.application.support.CoffeeChatStatsTestFixture.Companion.NOW
+import core.domain.auth.vo.SubjectType
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewType
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springdoc.core.configuration.SpringDocConfiguration
 import org.springdoc.core.properties.SpringDocConfigProperties
 import org.springdoc.webmvc.core.configuration.SpringDocWebMvcConfiguration
@@ -121,6 +123,14 @@ class CoffeeChatStatsContractControllerTest {
         listOf(get(stats(2)), get(card(2))).forEach {
             mvc.perform(it).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("GLOBAL-401-01"))
         }
+        assertThat(fixture.stats.calls).isEmpty()
+    }
+
+    @Test
+    fun `롤링페이퍼 외부인 토큰으로 부르면 read_member 권한이 있어도 403 JWT-403-1 이다`() {
+        mvc.perform(authenticated(get(stats(2)), READ_MEMBER, credentials = EXTERNAL_TOKEN))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("JWT-403-1"))
         assertThat(fixture.stats.calls).isEmpty()
     }
 
@@ -360,11 +370,12 @@ class CoffeeChatStatsContractControllerTest {
         request: MockHttpServletRequestBuilder,
         vararg authorities: String,
         actorMemberId: Long = 1,
+        credentials: String? = null,
     ): MockHttpServletRequestBuilder =
         request.requestAttr(
             RequestAttributeSecurityContextRepository.DEFAULT_REQUEST_ATTR_NAME,
             SecurityContextImpl(
-                UsernamePasswordAuthenticationToken(actorMemberId.toString(), null, authorities.map(::SimpleGrantedAuthority)),
+                UsernamePasswordAuthenticationToken(actorMemberId.toString(), credentials, authorities.map(::SimpleGrantedAuthority)),
             ),
         )
 
@@ -402,6 +413,12 @@ class CoffeeChatStatsContractControllerTest {
     )
     @ImportAutoConfiguration(JacksonAutoConfiguration::class)
     class Config : WebMvcConfigurer {
+        // EXTERNAL_TOKEN 만 롤링페이퍼 외부인으로 알려 주는 대역이다.
+        private val jwtTokenProvider: JwtTokenProvider =
+            mock(JwtTokenProvider::class.java).also {
+                `when`(it.getSubjectType(EXTERNAL_TOKEN)).thenReturn(SubjectType.EXTERNAL_MEMBER)
+            }
+
         @Bean
         fun coffeeChatStatsTestFixture(): CoffeeChatStatsTestFixture = CoffeeChatStatsTestFixture()
 
@@ -412,7 +429,7 @@ class CoffeeChatStatsContractControllerTest {
         fun businessCardQueryService(fixture: CoffeeChatStatsTestFixture): BusinessCardQueryService = fixture.cards.queryService
 
         override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
-            resolvers.add(CurrentMemberIdArgumentResolver(mock(JwtTokenProvider::class.java)))
+            resolvers.add(CurrentMemberIdArgumentResolver(jwtTokenProvider))
         }
 
         @Bean
@@ -426,6 +443,7 @@ class CoffeeChatStatsContractControllerTest {
     private companion object {
         const val STATS_PATH = "/v1/members/{memberId}/profile/business-card/coffee-chat-stats"
         const val READ_MEMBER = "read:member"
+        const val EXTERNAL_TOKEN = "external-member-token"
         const val COMMENT = "포트폴리오 이야기가 큰 도움이 됐어요"
     }
 }
