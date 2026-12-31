@@ -7,12 +7,14 @@ import core.application.coffeeChat.review.application.service.CoffeeChatReviewCo
 import core.application.coffeeChat.stats.application.service.CoffeeChatStatsQueryService
 import core.application.coffeeChat.stats.presentation.response.CoffeeChatStatsResponse
 import core.application.common.exception.BusinessException
+import core.application.memberProfile.application.service.BusinessCardQueryService
 import core.application.support.CoffeeChatReviewTestFixture.Companion.met
 import core.application.support.CoffeeChatReviewTestFixture.Companion.noShow
 import core.application.support.MutableClock
 import core.domain.coffeeChat.request.enums.CoffeeChatRejectReason
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestStatus
 import core.domain.coffeeChat.request.vo.CoffeeChatRequestId
+import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.CLEAR_EXPLANATION
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.COMFORTABLE
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.INDUSTRY_INSIGHT
@@ -21,6 +23,7 @@ import core.domain.coffeeChat.review.enums.CoffeeChatReviewKeyword.WELL_PREPARED
 import core.domain.coffeeChat.review.enums.CoffeeChatReviewType
 import core.domain.coffeeChat.review.vo.CoffeeChatReviewPeriod
 import core.domain.coffeeChat.stats.port.outbound.CoffeeChatStatsPersistencePort
+import core.domain.coffeeChat.stats.port.outbound.query.CoffeeChatReviewAggregationCriteria
 import core.domain.coffeeChat.stats.service.CoffeeChatReviewAggregationRule
 import core.domain.member.vo.MemberId
 import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
@@ -41,6 +44,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.aop.framework.ProxyFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
@@ -48,10 +52,16 @@ import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource
+import org.springframework.transaction.interceptor.TransactionInterceptor
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * 명함의 커피챗 지표(응답 통계, 받은 후기 키워드 집계, 요약 모수)를 실제 MySQL 에서 검증한다.
@@ -75,6 +85,8 @@ class CoffeeChatStatsMySqlIntegrationTest {
     @Autowired lateinit var service: CoffeeChatStatsQueryService
 
     @Autowired lateinit var statsPort: CoffeeChatStatsPersistencePort
+
+    @Autowired lateinit var businessCards: BusinessCardQueryService
 
     @Autowired lateinit var responseService: CoffeeChatRequestResponseService
 
@@ -584,7 +596,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
         deepers.join(30, CURRENT_COHORT)
         deepers.member(31, part = "SERVER")
         deepers.join(31, PREVIOUS_COHORT)
-        // 같은 상태의 QA 계정은 그대로 빠진다.
+        // 삭제 표시만 되고 가입 이메일이 남은 QA 계정은 그대로 빠진다. 스스로 탈퇴하면 이메일이 익명 주소로 바뀌어 여기에 들지 않는다.
         deepers.member(32, part = "SERVER", status = "WITHDRAWN", deleted = true, signupEmail = "qa32@dpm.test")
         deepers.join(32, PREVIOUS_COHORT)
         request(30, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
@@ -624,6 +636,61 @@ class CoffeeChatStatsMySqlIntegrationTest {
         assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
         assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword }).containsExactly(COMFORTABLE)
         assertThat(stats.summarySource.commentCount).isZero()
+    }
+
+    // ---------- 집계 범위와 스냅샷 ----------
+
+    @Test
+    fun `이전 기수에 받은 신청과 후기도 현재 기수의 것과 함께 누적한다`() {
+        // 받은 신청: 현재 기수의 거절 1건, 이전 기수의 거절·기한 지난 대기·확정 1건씩
+        request(2, ME, "REJECTED", respondedAfter = Duration.ofHours(1))
+        request(3, ME, "REJECTED", respondedAfter = Duration.ofHours(3), cohortId = PREVIOUS_COHORT)
+        request(4, ME, "PENDING", cohortId = PREVIOUS_COHORT)
+        val receivedBefore = fixture.appointment(5, ME, cohortId = PREVIOUS_COHORT)
+        // 받은 후기: 이전 기수에서 내가 받은 신청과 보낸 신청의 약속, 현재 기수의 약속
+        fixture.review(receivedBefore, writerId = 5, keywords = listOf("COMFORTABLE"), comment = "이전 기수 후기")
+        fixture.review(fixture.appointment(ME, 6, cohortId = PREVIOUS_COHORT), writerId = 6, keywords = listOf("WELL_PREPARED"))
+        fixture.review(fixture.appointment(ME, 2), writerId = 2, keywords = listOf("COMFORTABLE"))
+
+        val stats = get(ME)
+
+        assertThat(stats.response.settledRequestCount).isEqualTo(4)
+        assertThat(stats.response.respondedInTimeCount).isEqualTo(3)
+        assertThat(stats.response.responseRate).isEqualTo(75)
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(3)
+        assertThat(stats.reviewKeywords.writerCount).isEqualTo(3)
+        assertThat(stats.reviewKeywords.keywords.filter { it.count > 0 }.map { it.keyword to it.count })
+            .containsExactly(COMFORTABLE to 2L, WELL_PREPARED to 1L)
+        assertThat(stats.summarySource.commentCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `집계 도중 다른 연결이 후기를 커밋해도 한 응답의 후기 수와 키워드 건수는 같은 스냅샷에서 나온다`() {
+        fixture.review(fixture.appointment(2, ME), writerId = 2, keywords = listOf("COMFORTABLE"))
+        val late = fixture.appointment(3, ME)
+        val isolations = mutableListOf<Int?>()
+        // 후기 수를 읽은 뒤 키워드를 읽기 직전에, 이 트랜잭션과 다른 연결로 후기 한 건을 커밋한다.
+        val interfered =
+            object : CoffeeChatStatsPersistencePort by statsPort {
+                override fun countReceivedReviewKeywords(
+                    targetId: MemberId,
+                    criteria: CoffeeChatReviewAggregationCriteria,
+                ): Map<CoffeeChatReviewKeyword, Long> {
+                    isolations += TransactionSynchronizationManager.getCurrentTransactionIsolationLevel()
+                    CompletableFuture
+                        .runAsync { fixture.review(late, writerId = 3, keywords = listOf("COMFORTABLE")) }
+                        .get(10, TimeUnit.SECONDS)
+                    return statsPort.countReceivedReviewKeywords(targetId, criteria)
+                }
+            }
+
+        val stats = transactional(CoffeeChatStatsQueryService(businessCards, interfered, clock)).getStats(MemberId(ME))
+
+        // 서버 기본값에 기대지 않고 서비스가 직접 선언한 격리 수준이다.
+        assertThat(isolations).containsExactly(TransactionDefinition.ISOLATION_REPEATABLE_READ)
+        assertThat(stats.reviewKeywords.reviewCount).isEqualTo(1)
+        assertThat(stats.reviewKeywords.keywords.first().let { it.keyword to it.count }).isEqualTo(COMFORTABLE to 1L)
+        assertThat(get(ME).reviewKeywords.reviewCount).isEqualTo(2)
     }
 
     // ---------- 접근 규칙 ----------
@@ -778,6 +845,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
         respondedAfter: Duration = Duration.ZERO,
         requestedAt: Instant = OLD,
         responseDueAt: Instant = requestedAt.plus(Duration.ofDays(7)),
+        cohortId: Long = CURRENT_COHORT,
     ): Long {
         check(status in CoffeeChatRequestStatus.entries.map { it.name })
         return fixture.requests.request(
@@ -787,6 +855,7 @@ class CoffeeChatStatsMySqlIntegrationTest {
             requestedAt = requestedAt,
             statusChangedAt = requestedAt.plus(respondedAfter),
             responseDueAt = responseDueAt,
+            cohortId = cohortId,
         )
     }
 
@@ -800,6 +869,14 @@ class CoffeeChatStatsMySqlIntegrationTest {
         deepers.join(memberId, CURRENT_COHORT)
         deepers.card(memberId)
     }
+
+    /** 직접 조립한 서비스에 운영과 같은 방식으로 @Transactional 선언을 적용한다. */
+    private fun transactional(target: CoffeeChatStatsQueryService): CoffeeChatStatsQueryService =
+        ProxyFactory(target)
+            .apply {
+                isProxyTargetClass = true
+                addAdvice(TransactionInterceptor(transactionManager, AnnotationTransactionAttributeSource()))
+            }.proxy as CoffeeChatStatsQueryService
 
     private fun get(memberId: Long): CoffeeChatStatsResponse = service.getStats(MemberId(memberId))
 

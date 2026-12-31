@@ -1,5 +1,6 @@
 package core.it.coffeeChat.review
 
+import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture
 import core.it.support.DeploymentSqlSchema
 import org.springframework.jdbc.core.JdbcTemplate
@@ -50,8 +51,10 @@ internal class CoffeeChatReviewMySqlFixture(
         receiverId: Long,
         status: String = "CONFIRMED",
         meetingAt: Instant = MEETING_AT,
+        cohortId: Long = CoffeeChatDeeperMySqlFixture.CURRENT_COHORT,
     ): Long =
         requests.request(
+            cohortId = cohortId,
             requesterId = requesterId,
             receiverId = receiverId,
             status = status,

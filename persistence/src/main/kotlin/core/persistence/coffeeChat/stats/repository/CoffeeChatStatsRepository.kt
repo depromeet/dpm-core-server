@@ -181,6 +181,8 @@ class CoffeeChatStatsRepository(
      *
      * LEFT JOIN 이라 회원 행은 거르는 데 쓰지 않는다. 탈퇴·삭제 표시된 회원이나 기수가 바뀐 회원의 것은 그대로 남고,
      * 회원 행을 찾지 못해도 가입 이메일이 NULL 로 읽혀 조건을 통과한다. 행 수도 늘지 않는다.
+     *
+     * 스스로 탈퇴한 회원은 가입 이메일이 익명 주소로 바뀐다. QA 계정도 탈퇴하면 QA 였는지 알 수 없어 그 뒤로는 집계에 들어간다.
      */
     private fun SelectJoinStep<out Record>.leftJoinCounterpart(
         counterpartId: Field<Long?>,
