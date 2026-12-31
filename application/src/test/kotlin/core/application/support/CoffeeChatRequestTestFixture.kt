@@ -145,6 +145,7 @@ class CoffeeChatRequestTestFixture {
         status: MemberStatus = MemberStatus.ACTIVE,
         deletedAt: Instant? = null,
         part: MemberPart? = MemberPart.SERVER,
+        testAccount: Boolean = false,
     ): MemberId {
         members.profiles[memberId] =
             MemberProfile(
@@ -154,6 +155,7 @@ class CoffeeChatRequestTestFixture {
                 status = status,
                 deletedAt = deletedAt,
                 completedAt = Instant.parse("2026-01-01T00:00:00Z"),
+                isTestAccount = testAccount,
             )
         return MemberId(memberId)
     }
@@ -477,6 +479,7 @@ class FakeCoffeeChatRequestPersistencePort(
                 id = CoffeeChatRequestId(id),
                 cohortId = cohortId,
                 requesterId = requesterId,
+                requesterIsTestAccount = false,
                 receiverId = receiverId,
                 status = status,
                 statusChangedAt = statusChangedAt,
@@ -541,6 +544,7 @@ class FakeCoffeeChatRequestPersistencePort(
             id = requireId(),
             cohortId = cohortId,
             requesterId = requesterId,
+            requesterIsTestAccount = requesterIsTestAccount,
             receiverId = receiverId,
             status = status,
             statusChangedAt = statusChangedAt,
