@@ -19,8 +19,8 @@
 --   inbox_push_delivery_devices.status
 --     SENDING            요청 직전. 이 상태로 남은 행은 응답을 기록하지 못한 것이다
 --     RETRY_WAITING      공급자가 받지 않았다(연결 실패, 429, 5xx, 속도 제한 티켓). 다음 시도에서 다시 보낸다
---     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했거나, 받은 티켓을 믿을 수 없다(티켓 ID 가 없거나 한 응답에서
---                        겹침, 알 수 없는 상태 값). 자동으로 다시 보내지 않는다
+--     UNCERTAIN          요청은 나갔을 수 있는데 응답을 받지 못했거나, 받은 티켓을 쓸 수 없다(티켓 ID 가 없거나 한 응답에서
+--                        겹치거나 100자를 넘음, 알 수 없는 상태 값). 자동으로 다시 보내지 않는다
 --     TICKETED           공급자 접수(티켓 ok). 영수증 확인 대기
 --     PROVIDER_ACCEPTED  영수증 ok. FCM/APNs 가 받았다(단말 수신 보장은 아님)
 --     PROVIDER_REJECTED  영수증 error
