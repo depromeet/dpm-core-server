@@ -141,15 +141,17 @@ internal class CoffeeChatDeeperMySqlFixture(
         affiliationType: String? = "EMPLOYED",
         affiliationName: String? = "회사$memberId",
         interests: List<String> = listOf("커피"),
+        isPublic: Boolean = true,
     ) {
         jdbc.update(
             "insert into business_cards " +
-                "(member_id, affiliation_type, affiliation_name, introduction, created_at, updated_at) " +
-                "values (?, ?, ?, ?, now(6), now(6))",
+                "(member_id, affiliation_type, affiliation_name, introduction, is_public, created_at, updated_at) " +
+                "values (?, ?, ?, ?, ?, now(6), now(6))",
             memberId,
             affiliationType,
             affiliationName,
             "소개$memberId",
+            isPublic,
         )
         val cardId =
             jdbc.queryForObject(
