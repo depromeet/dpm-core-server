@@ -269,7 +269,7 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         assertThat(ids(VIEWER, part = MemberPart.SERVER)).containsExactly(2L, 9L, 17L, 25L)
         // 같은 회원의 명함도 part 를 null 로 준다.
         listOf(50L, 51L).forEach { memberId ->
-            assertThat(businessCards.getBusinessCard(MemberId(memberId)).part).describedAs("memberId=$memberId").isNull()
+            assertThat(businessCards.getBusinessCard(MemberId(VIEWER), MemberId(memberId)).part).describedAs("memberId=$memberId").isNull()
             assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(memberId)).businessCard.part).isNull()
         }
     }
@@ -425,7 +425,7 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         listed.forEach { memberId ->
             val card = service.getDeeperCard(MemberId(VIEWER), MemberId(memberId))
             assertThat(card.businessCard.memberId).isEqualTo(memberId)
-            assertThat(card.businessCard).isEqualTo(businessCards.getBusinessCard(MemberId(memberId)))
+            assertThat(card.businessCard).isEqualTo(businessCards.getBusinessCard(MemberId(VIEWER), MemberId(memberId)))
             assertThat(card.availableTimes).isNotEmpty()
             assertThat(card.requestEligibility.requestable).describedAs("memberId=$memberId").isTrue()
             assertThat(card.requestEligibility.blockReason).isNull()
@@ -483,7 +483,7 @@ class CoffeeChatDeeperMySqlIntegrationTest {
 
         // 상세: 명함과 가능한 시간은 그대로 보이고 신청만 막힌다. 닫아 둔 상대의 화면에서도 같은 사유다.
         val open = service.getDeeperCard(MemberId(viewer), MemberId(8))
-        assertThat(open.businessCard).isEqualTo(businessCards.getBusinessCard(MemberId(8)))
+        assertThat(open.businessCard).isEqualTo(businessCards.getBusinessCard(MemberId(viewer), MemberId(8)))
         assertThat(open.availableTimes).isNotEmpty()
         assertThat(open.requestEligibility.requestable).isFalse()
         assertThat(open.requestEligibility.blockReason)
@@ -533,6 +533,29 @@ class CoffeeChatDeeperMySqlIntegrationTest {
         assertThat(ids(VIEWER)).containsExactly(101L)
         assertThat(service.getDeeperCard(MemberId(VIEWER), MemberId(101)).requestEligibility.requestable).isTrue()
         assertThat(eligibilityChecker.check(MemberId(101), MemberId(VIEWER)).isRequestable).isTrue()
+    }
+
+    @Test
+    fun `명함을 비공개로 둔 회원은 열린 설정이 남아 있어도 목록과 전체 수에서 빠지고 상세와 신청 판정도 막힌다`() {
+        fixture.deeper(VIEWER, part = "SERVER")
+        fixture.deeper(120, part = "DESIGN")
+        fixture.deeper(101, part = "DESIGN", card = false)
+        fixture.card(101, isPublic = false)
+
+        listOf(null, MemberPart.DESIGN).forEach { part ->
+            val response = list(VIEWER, part = part)
+            assertThat(response.deepers.map { it.memberId }).describedAs("part=$part").containsExactly(120L)
+            assertThat(response.totalElements).describedAs("part=$part").isEqualTo(1)
+        }
+        assertCode(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND) { service.getDeeperCard(MemberId(VIEWER), MemberId(101)) }
+        assertThat(eligibilityChecker.check(MemberId(VIEWER), MemberId(101)).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        // 본인에게는 그대로 보인다.
+        assertThat(service.getDeeperCard(MemberId(101), MemberId(101)).businessCard.memberId).isEqualTo(101L)
+
+        jdbc.update("update business_cards set is_public = true where member_id = 101")
+        assertThat(ids(VIEWER)).containsExactlyInAnyOrder(101L, 120L)
+        assertThat(eligibilityChecker.check(MemberId(VIEWER), MemberId(101)).isRequestable).isTrue()
     }
 
     @Test

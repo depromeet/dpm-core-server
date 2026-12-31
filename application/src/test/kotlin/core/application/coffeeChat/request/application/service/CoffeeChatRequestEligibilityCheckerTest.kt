@@ -199,6 +199,23 @@ class CoffeeChatRequestEligibilityCheckerTest {
     }
 
     @Test
+    fun `상대가 명함을 비공개로 두었으면 열어 둔 설정이 남아 있어도 자격 미충족이고 이력 판정까지 가지 않는다`() {
+        val history = FakeCoffeeChatRequestHistoryQuery()
+        val withHistory = CoffeeChatDeeperTestFixture(requestHistory = history)
+        val requester = withHistory.deeper(1)
+        val target = withHistory.deeper(2)
+        withHistory.hideCard(target)
+
+        assertThat(withHistory.eligibilityChecker.check(requester, target).blockReason)
+            .isEqualTo(CoffeeChatRequestBlockReason.TARGET_NOT_ELIGIBLE)
+        assertThat(history.calls).isEmpty()
+
+        // 다시 공개하면 그 다음 단계로 넘어간다.
+        withHistory.cards.changeVisibility(target, isPublic = true)
+        assertThat(withHistory.eligibilityChecker.check(requester, target).isRequestable).isTrue()
+    }
+
+    @Test
     fun `명함 없는 신청자와 명함 없는 상대는 이력 판정까지 가지 않는다`() {
         val history = FakeCoffeeChatRequestHistoryQuery()
         val withHistory = CoffeeChatDeeperTestFixture(requestHistory = history)

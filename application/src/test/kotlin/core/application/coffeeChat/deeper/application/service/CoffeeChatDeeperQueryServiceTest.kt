@@ -150,7 +150,7 @@ class CoffeeChatDeeperQueryServiceTest {
             assertThat(affiliationName).isEqualTo("디프만")
             assertThat(interests).containsExactly("커피")
         }
-        assertThat(response.businessCard).isEqualTo(fixture.businessCardQueryService.getBusinessCard(target))
+        assertThat(response.businessCard).isEqualTo(fixture.businessCardQueryService.getBusinessCard(viewer, target))
         assertThat(response.availableTimes.map { Triple(it.daysOfWeek, it.startTime, it.endTime) })
             .containsExactly(
                 Triple(listOf(DayOfWeek.MONDAY), "19:00", "21:00"),
@@ -191,6 +191,16 @@ class CoffeeChatDeeperQueryServiceTest {
     }
 
     @Test
+    fun `내 명함이 비공개여도 내 명함 미리보기는 보이고 다른 디퍼의 상세도 볼 수 있다`() {
+        val me = fixture.deeper(1)
+        val target = fixture.deeper(2)
+        fixture.hideCard(me)
+
+        assertThat(service.getDeeperCard(me, me).businessCard.memberId).isEqualTo(1L)
+        assertThat(service.getDeeperCard(me, target).businessCard.memberId).isEqualTo(2L)
+    }
+
+    @Test
     fun `내가 커피챗을 닫아 두었어도 열어 둔 디퍼에게는 신청할 수 있다`() {
         val viewer = fixture.deeper(1, open = false)
         val target = fixture.deeper(2)
@@ -199,20 +209,23 @@ class CoffeeChatDeeperQueryServiceTest {
     }
 
     @Test
-    fun `조회할 수 없는 디퍼와 명함 미등록 디퍼는 명함 조회와 같은 404 다`() {
+    fun `조회할 수 없는 디퍼와 명함 미등록·비공개 디퍼는 명함 조회와 같은 404 다`() {
         val viewer = fixture.deeper(1)
         val withoutCard = fixture.deeper(2, card = false)
         val suspended = fixture.deeper(3)
         fixture.loseEligibility(suspended)
+        val hidden = fixture.deeper(4)
+        fixture.hideCard(hidden)
 
         mapOf(
             withoutCard to BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND,
+            hidden to BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND,
             suspended to MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND,
             MemberId(999) to MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND,
         ).forEach { (target, code) ->
             assertCode(code) { service.getDeeperCard(viewer, target) }
             // 명함 조회(#854)가 내는 코드와 같아야 한다.
-            assertCode(code) { fixture.businessCardQueryService.getBusinessCard(target) }
+            assertCode(code) { fixture.businessCardQueryService.getBusinessCard(viewer, target) }
         }
     }
 
