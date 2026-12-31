@@ -33,8 +33,8 @@ import core.domain.member.port.outbound.MemberRolePersistencePort
 import core.domain.member.port.outbound.query.MemberProfileCard
 import core.domain.member.vo.MemberId
 import core.domain.member.vo.MemberRoleAssignment
-import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
