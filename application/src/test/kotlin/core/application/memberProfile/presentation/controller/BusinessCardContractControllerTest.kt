@@ -169,6 +169,24 @@ class BusinessCardContractControllerTest {
     }
 
     @Test
+    fun `isPublic 은 JSON boolean 만 받고 숫자·문자열·null·누락은 공개 여부를 바꾸지 못한다`() {
+        mvc.perform(authenticated(json(put(MY_CARD), FULL_BODY), READ_MEMBER)).andExpect(status().isOk)
+        val invalidBodies =
+            listOf("1", "0", "\"true\"", "\"false\"", "\"\"", "1.0", "[true]", "{}", "null").map { """{"isPublic":$it}""" } + "{}"
+
+        // 공개 상태에서는 false 로, 비공개 상태에서는 true 로 바뀔 수 있는 값까지 모두 거절해야 한다.
+        listOf(true, false).forEach { current ->
+            mvc.perform(authenticated(json(patch(MY_VISIBILITY), """{"isPublic":$current}"""), READ_MEMBER)).andExpect(status().isOk)
+            invalidBodies.forEach { body ->
+                val response = mvc.perform(authenticated(json(patch(MY_VISIBILITY), body), READ_MEMBER)).andReturn().response
+                assertThat(response.status).describedAs(body).isEqualTo(400)
+                assertThat(mapper.readTree(response.contentAsString)["code"].asText()).describedAs(body).isEqualTo("GLOBAL-400-01")
+            }
+            mvc.perform(authenticated(get(MY_CARD), READ_MEMBER)).andExpect(jsonPath("$.data.isPublic").value(current))
+        }
+    }
+
+    @Test
     fun `디퍼 명함 조회의 memberId 형식이 틀리면 400 이다`() {
         // 문자, Long 범위 초과, 소수
         listOf("abc", "9223372036854775808", "1.5").forEach { memberId ->

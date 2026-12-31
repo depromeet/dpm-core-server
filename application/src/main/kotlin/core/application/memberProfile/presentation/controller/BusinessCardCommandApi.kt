@@ -78,7 +78,7 @@ interface BusinessCardCommandApi {
             ApiResponse(responseCode = "200", description = "변경 성공", useReturnTypeSchema = true),
             ApiResponse(
                 responseCode = "400",
-                description = "GLOBAL-400-01 isPublic 누락 등 요청 형식 오류",
+                description = "GLOBAL-400-01 isPublic 이 없거나 null 이거나 JSON boolean 이 아님(숫자, 문자열 등)",
                 content = [Content(schema = Schema(ref = "#/components/schemas/CustomResponseVoid"))],
             ),
             ApiResponse(
