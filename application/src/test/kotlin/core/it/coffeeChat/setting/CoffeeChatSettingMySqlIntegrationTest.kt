@@ -7,6 +7,7 @@ import core.application.cohort.application.exception.CohortExceptionCode
 import core.application.common.exception.BusinessException
 import core.application.common.exception.ExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
+import core.application.memberProfile.application.service.BusinessCardCommandService
 import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.cohort.port.outbound.CohortPersistencePort
@@ -56,6 +57,8 @@ import java.time.DayOfWeek
 )
 class CoffeeChatSettingMySqlIntegrationTest {
     @Autowired lateinit var commandService: CoffeeChatSettingCommandService
+
+    @Autowired lateinit var businessCards: BusinessCardCommandService
 
     @Autowired lateinit var queryService: CoffeeChatSettingQueryService
 
@@ -487,6 +490,48 @@ class CoffeeChatSettingMySqlIntegrationTest {
         assertThat(commandService.changeOpen(memberId, false).isOpen).isFalse()
         assertThat(commandService.changeOpen(memberId, true).isOpen).isTrue()
         assertThat(queryService.isOpen(memberId)).isTrue()
+    }
+
+    @Test
+    fun `명함을 비공개로 바꾸면 모든 기수의 열린 설정이 닫히고 가능한 시간은 남으며 다시 공개해도 열리지 않는다`() {
+        fixture.activeMember(1)
+        fixture.activeMember(2)
+        fixture.join(1, PREVIOUS_COHORT)
+        fixture.insertSetting(1, PREVIOUS_COHORT, open = true, lines = 1)
+        val memberId = MemberId(1)
+        listOf(memberId, MemberId(2)).forEach { commandService.replaceAvailableTimes(it, listOf(MONDAY_EVENING), isOpen = true) }
+
+        businessCards.changeMyVisibility(memberId, isPublic = false)
+
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).isFalse()
+        assertThat(isOpenInDb(1, PREVIOUS_COHORT)).isFalse()
+        assertThat(fixture.availableTimeCount(1)).isEqualTo(2)
+        assertThat(isOpenInDb(2, CURRENT_COHORT)).describedAs("다른 회원").isTrue()
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD, "비공개에서 켜기") {
+            commandService.changeOpen(memberId, true)
+        }
+        assertCode(CoffeeChatSettingExceptionCode.CANNOT_OPEN_WITH_PRIVATE_BUSINESS_CARD, "비공개에서 교체와 함께 켜기") {
+            commandService.replaceAvailableTimes(memberId, listOf(SATURDAY_MORNING), isOpen = true)
+        }
+        // 가능한 시간 저장은 비공개에서도 된다.
+        assertThat(commandService.replaceAvailableTimes(memberId, listOf(SATURDAY_MORNING), isOpen = null).isOpen).isFalse()
+
+        businessCards.changeMyVisibility(memberId, isPublic = true)
+        assertThat(isOpenInDb(1, CURRENT_COHORT)).describedAs("다시 공개").isFalse()
+
+        // 커피챗만 닫으면 명함은 공개로 남는다.
+        assertThat(commandService.changeOpen(memberId, true).isOpen).isTrue()
+        commandService.changeOpen(memberId, false)
+        assertThat(fixture.count("select count(*) from business_cards where member_id = 1 and is_public = true")).isOne()
+    }
+
+    @Test
+    fun `커피챗 설정이 없는 회원도 명함을 비공개로 바꿀 수 있고 설정 행은 생기지 않는다`() {
+        fixture.activeMember(1)
+
+        businessCards.changeMyVisibility(MemberId(1), isPublic = false)
+
+        assertThat(fixture.settingCount(1)).isZero()
     }
 
     @Test

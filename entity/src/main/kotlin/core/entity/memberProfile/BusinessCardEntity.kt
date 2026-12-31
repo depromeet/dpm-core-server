@@ -17,6 +17,7 @@ import java.time.Instant
 
 /**
  * 회원 명함(회원당 1행). 관심사는 [BusinessCardInterestEntity] 에 순서와 함께 따로 저장한다.
+ * 공개 여부(is_public)는 처음 저장할 때 정해지고, 내용을 덮어쓰는 [update] 는 건드리지 않는다.
  * updated_at 은 관심사만 바뀐 저장에도 갱신되도록 저장 시각을 직접 넣는다.
  */
 @Entity
@@ -40,6 +41,8 @@ class BusinessCardEntity(
     var affiliationName: String?,
     @Column(name = "introduction", length = 300)
     var introduction: String?,
+    @Column(name = "is_public", nullable = false)
+    var isPublic: Boolean,
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant,
     @Column(name = "updated_at", nullable = false)
@@ -55,6 +58,14 @@ class BusinessCardEntity(
         updatedAt = now
     }
 
+    fun changeVisibility(
+        isPublic: Boolean,
+        now: Instant,
+    ) {
+        this.isPublic = isPublic
+        updatedAt = now
+    }
+
     fun toDomain(interests: List<String>): BusinessCard =
         BusinessCard(
             id = BusinessCardId(this.id),
@@ -63,6 +74,7 @@ class BusinessCardEntity(
             affiliationName = this.affiliationName,
             introduction = this.introduction,
             interests = interests,
+            isPublic = this.isPublic,
         )
 
     companion object {
@@ -75,6 +87,7 @@ class BusinessCardEntity(
                 affiliationType = card.affiliationType,
                 affiliationName = card.affiliationName,
                 introduction = card.introduction,
+                isPublic = card.isPublic,
                 createdAt = now,
                 updatedAt = now,
             )
