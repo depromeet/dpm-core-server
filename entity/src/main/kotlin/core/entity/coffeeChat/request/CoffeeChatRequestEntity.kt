@@ -47,6 +47,8 @@ class CoffeeChatRequestEntity(
     val cohortId: Long,
     @Column(name = "requester_member_id", nullable = false, updatable = false)
     val requesterMemberId: Long,
+    @Column(name = "requester_is_test_account", nullable = false, updatable = false)
+    val requesterIsTestAccount: Boolean,
     @Column(name = "receiver_member_id", nullable = false, updatable = false)
     val receiverMemberId: Long,
     @Column(name = "status", nullable = false, length = 30)

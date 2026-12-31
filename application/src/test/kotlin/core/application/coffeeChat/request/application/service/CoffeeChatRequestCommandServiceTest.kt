@@ -59,6 +59,32 @@ class CoffeeChatRequestCommandServiceTest {
     }
 
     @Test
+    fun `신청자가 QA 계정이면 신청에 남기고 상대가 QA 계정인 것은 남기지 않는다`() {
+        fixture.memberRow(1, testAccount = true)
+        service.create(requester, body())
+        service.create(target, body(receiverMemberId = 1))
+
+        val (fromTestAccount, toTestAccount) = fixture.requests.all()
+        assertThat(fromTestAccount.requesterIsTestAccount).isTrue()
+        assertThat(toTestAccount.requesterIsTestAccount).isFalse()
+        // 로그에 남을 수 있는 문자열에는 QA 여부가 없다.
+        assertThat(fromTestAccount.toString()).doesNotContainIgnoringCase("testAccount")
+    }
+
+    @Test
+    fun `재전송은 신청할 때 남긴 QA 여부를 바꾸지 않는다`() {
+        fixture.memberRow(1, testAccount = true)
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        fixture.memberRow(1, testAccount = false)
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(created.response)
+        assertThat(fixture.requests.all().single().requesterIsTestAccount).isTrue()
+    }
+
+    @Test
     fun `응답에는 신청 완료 화면에 필요한 값이 담긴다`() {
         val response = service.create(requester, body()).response
 

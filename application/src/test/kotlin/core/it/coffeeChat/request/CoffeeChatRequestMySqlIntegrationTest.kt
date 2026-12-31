@@ -176,6 +176,7 @@ class CoffeeChatRequestMySqlIntegrationTest {
                             type.isDateTime -> "datetime(${type.precision()})"
                             type.type == Long::class.javaObjectType -> "bigint"
                             type.type == Int::class.javaObjectType -> "int"
+                            type.type == Boolean::class.javaObjectType -> "bit(1)"
                             else -> error("예상하지 못한 컬럼 타입: ${field.name} $type")
                         }
                     field.name.lowercase() to "$columnType ${if (type.nullable()) "NULL" else "NOT NULL"}"
@@ -192,7 +193,7 @@ class CoffeeChatRequestMySqlIntegrationTest {
 
             assertThat(fromDeploymentSql).describedAs(table.name).containsExactlyInAnyOrderEntriesOf(fromEntity)
         }
-        assertThat(requests.fields()).hasSize(17)
+        assertThat(requests.fields()).hasSize(18)
         assertThat(rounds.fields()).hasSize(9)
     }
 
@@ -266,6 +267,57 @@ class CoffeeChatRequestMySqlIntegrationTest {
         assertThat(response.responseDueAt).isEqualTo(NOW.plus(Duration.ofDays(7)))
         assertThat(response.receiver.memberId).isEqualTo(2L)
         assertThat(response.receiver.name).isEqualTo("디퍼2")
+    }
+
+    @Test
+    fun `신청자의 QA 여부는 신청할 때의 가입 이메일로 저장되고 표시용 이메일과 상대의 QA 여부는 보지 않는다`() {
+        // 1번은 가입 이메일만 QA 주소(대문자), 3번은 표시용 이메일만 QA 주소다.
+        jdbc.update("update members set signup_email = 'QA1@DPM.TEST', email = 'one@example.com' where member_id = 1")
+        jdbc.update("update members set signup_email = 'three@example.com', email = 'qa3@dpm.test' where member_id = 3")
+
+        val fromTestAccount = service.create(requester, body(receiverMemberId = 4))
+        val fromMember = service.create(MemberId(3), body(receiverMemberId = 4))
+        jdbc.update("update members set signup_email = 'qa4@dpm.test' where member_id = 4")
+        val toTestAccount = service.create(MemberId(5), body(receiverMemberId = 4))
+
+        assertThat(requesterIsTestAccount(fromTestAccount.response.requestId)).isTrue()
+        assertThat(requesterIsTestAccount(fromMember.response.requestId)).isFalse()
+        assertThat(requesterIsTestAccount(toTestAccount.response.requestId)).isFalse()
+        assertThat(mapper.writeValueAsString(fromTestAccount)).doesNotContainIgnoringCase("testAccount", "dpm.test")
+    }
+
+    @Test
+    fun `가입 이메일이 바뀐 뒤 같은 요청 키로 다시 보내도 신청할 때의 QA 여부가 그대로 남는다`() {
+        jdbc.update("update members set signup_email = 'qa1@dpm.test' where member_id = 1")
+        val created = service.create(requester, body(requestKey = REQUEST_KEY))
+        jdbc.update("update members set signup_email = 'one@example.com' where member_id = 1")
+
+        val replayed = service.create(requester, body(requestKey = REQUEST_KEY))
+
+        assertThat(replayed.created).isFalse()
+        assertThat(replayed.response).isEqualTo(created.response)
+        assertThat(requesterIsTestAccount(created.response.requestId)).isTrue()
+    }
+
+    @Test
+    fun `QA 여부를 정하지 않은 신청은 일반 회원의 신청으로 저장되지 않고 실패한다`() {
+        val requestId = fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW)
+        val columns =
+            jdbc.queryForList(
+                "select COLUMN_NAME from information_schema.COLUMNS where TABLE_SCHEMA = database() " +
+                    "and TABLE_NAME = 'coffee_chat_requests' " +
+                    "and COLUMN_NAME not in ('coffee_chat_request_id', 'requester_is_test_account')",
+                String::class.java,
+            ).joinToString()
+
+        assertThatThrownBy {
+            jdbc.update(
+                "insert into coffee_chat_requests ($columns) " +
+                    "select $columns from coffee_chat_requests where coffee_chat_request_id = ?",
+                requestId,
+            )
+        }.isInstanceOf(DataAccessException::class.java).hasMessageContaining("requester_is_test_account")
+        assertThat(fixture.requestCount()).isEqualTo(1)
     }
 
     @Test
@@ -936,6 +988,15 @@ class CoffeeChatRequestMySqlIntegrationTest {
      * 회원 2 가 알림, 명함과 관심사, 커피챗 설정과 가능한 시간, 보낸 신청(2 → 3, 거절된 2 → 4, 이전 기수의 2 → 5),
      * 받은 신청(1 → 2, 만료된 3 → 2)을 모두 갖게 한다. 회원 2 와 무관한 신청(1 → 3)도 하나 둔다.
      */
+    private fun requesterIsTestAccount(requestId: Long): Boolean =
+        requireNotNull(
+            jdbc.queryForObject(
+                "select requester_is_test_account from coffee_chat_requests where coffee_chat_request_id = ?",
+                Boolean::class.javaObjectType,
+                requestId,
+            ),
+        )
+
     private fun seedEverythingForMember2() {
         service.create(requester, body())
         service.create(target, body(receiverMemberId = 3))
