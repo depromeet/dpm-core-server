@@ -1,6 +1,7 @@
 package core.application.coffeeChat.setting.presentation.request
 
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import core.application.common.converter.StrictBooleanDeserializer
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotNull
 
