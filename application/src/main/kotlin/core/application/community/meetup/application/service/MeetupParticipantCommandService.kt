@@ -29,7 +29,7 @@ import java.time.LocalDateTime
  * - DB UNIQUE 제약 + DataIntegrityViolation 포획으로 동일 멤버 중복 insert 를 차단한다.
  * - 재참여 허용: canceled_at IS NULL 부분 유니크로 이전 취소 이력이 있어도 신규 참여 가능.
  * - 참여 정원 동시 경쟁에 대한 비관적 락은 후속 PR 에서 추가한다.
- * - 알림(첫 참여, 참여자 취소)은 stub 호출 지점만 둔다. 실제 발송은 후속 PR.
+ * - 알림(첫 참여, 참여자 취소)은 이벤트로 발행되고 커밋 후 리스너가 발송한다.
  */
 @Service
 @Transactional

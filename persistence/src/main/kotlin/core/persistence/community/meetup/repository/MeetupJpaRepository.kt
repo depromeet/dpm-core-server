@@ -8,6 +8,8 @@ import org.springframework.data.repository.query.Param
 interface MeetupJpaRepository : JpaRepository<MeetupEntity, Long> {
     fun findByIdAndDeletedAtIsNull(id: Long): MeetupEntity?
 
+    fun findAllByIdInAndDeletedAtIsNull(ids: Collection<Long>): List<MeetupEntity>
+
     /** 메인 목록: deletedAt IS NULL AND status IN :statuses [AND category = :category]. 정렬 meet_at ASC. */
     @Query(
         """

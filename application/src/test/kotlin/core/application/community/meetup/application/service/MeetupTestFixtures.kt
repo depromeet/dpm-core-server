@@ -14,6 +14,9 @@ import core.domain.image.enums.ImageContentType
 import core.domain.image.port.outbound.ImagePersistencePort
 import core.domain.image.vo.ImageId
 import core.domain.member.vo.MemberId
+import core.domain.notification.inbox.aggregate.InboxNotificationDraft
+import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
+import core.domain.notification.push.vo.InboxPushOptions
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -54,6 +57,11 @@ class FakeMeetupPersistencePort : MeetupPersistencePort {
     }
 
     override fun findById(meetupId: MeetupId): Meetup? = store[meetupId.value]?.takeIf { it.deletedAt == null }
+
+    override fun findAllById(meetupIds: Collection<MeetupId>): List<Meetup> {
+        val set = meetupIds.toSet()
+        return store.values.filter { it.id in set && it.deletedAt == null }
+    }
 
     override fun findActive(
         category: MeetupCategory?,
@@ -182,6 +190,43 @@ class FakeMeetupParticipantPersistencePort : MeetupParticipantPersistencePort {
                 registered?.store?.values?.any {
                     it.meetupId == meetupId && it.memberId == memberId && it.canceledAt == null
                 } == true
+    }
+}
+
+/**
+ * 테스트용 알림함·푸시 발송 수집기. 공통 모듈 호출을 기록만 하고 실제 발송은 하지 않는다.
+ */
+class FakeInboxNotificationPushCommandUseCase : InboxNotificationPushCommandUseCase {
+    data class Recorded(
+        val recipientIds: List<MemberId>,
+        val notification: InboxNotificationDraft,
+        val push: InboxPushOptions,
+    )
+
+    val records: MutableList<Recorded> = mutableListOf()
+
+    override fun recordWithPush(
+        recipientId: MemberId,
+        notification: InboxNotificationDraft,
+        push: InboxPushOptions,
+    ) {
+        records += Recorded(listOf(recipientId), notification, push)
+    }
+
+    override fun recordAllWithPush(
+        recipientIds: Collection<MemberId>,
+        notification: InboxNotificationDraft,
+        push: InboxPushOptions,
+    ) {
+        records += Recorded(recipientIds.toList(), notification, push)
+    }
+
+    fun single(typeCode: String): Recorded = records.single { it.notification.type == typeCode }
+
+    fun allOf(typeCode: String): List<Recorded> = records.filter { it.notification.type == typeCode }
+
+    fun clear() {
+        records.clear()
     }
 }
 

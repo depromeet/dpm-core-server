@@ -10,6 +10,7 @@ import core.application.support.MutableClock
 import core.domain.community.meetup.aggregate.MeetupParticipant
 import core.domain.community.meetup.enums.MeetupCategory
 import core.domain.community.meetup.enums.MeetupStatus
+import core.domain.community.meetup.notification.GatheringNotificationType
 import core.domain.community.meetup.vo.MeetupId
 import core.domain.member.vo.MemberId
 import org.assertj.core.api.Assertions.assertThat
@@ -30,9 +31,10 @@ class MeetupCommandServiceTest {
         val participants = FakeMeetupParticipantPersistencePort()
         val images = FakeImagePersistencePort()
         val clock = MutableClock(now)
-        val dispatcher = MeetupNotificationDispatcher()
+        val pushCommand = FakeInboxNotificationPushCommandUseCase()
+        val dispatcher = MeetupNotificationDispatcher(pushCommand, clock)
         val service = MeetupCommandService(meetups, participants, images, dispatcher, clock)
-        return Fixture(meetups, participants, images, clock, service)
+        return Fixture(meetups, participants, images, clock, service, pushCommand)
     }
 
     @Test
@@ -109,7 +111,7 @@ class MeetupCommandServiceTest {
     }
 
     @Test
-    fun `모임 수정 시 일정 변경하면 meetAt 이 갱신된다`() {
+    fun `모임 수정 시 일정 변경하면 ScheduleChanged 이벤트가 발행된다`() {
         val f = fixture()
         val created = f.service.create(hostId, validCreateRequest())
         val mid = MeetupId(created.meetupId)
@@ -120,6 +122,54 @@ class MeetupCommandServiceTest {
         val updated = f.service.update(mid, hostId, MeetupUpdateRequest(meetAt = newMeetAt))
 
         assertThat(updated.meetAt).isEqualTo(newMeetAt)
+        val recorded =
+            f.pushCommand.allOf(GatheringNotificationType.GATHERING_SCHEDULE_CHANGED.code).singleOrNull()
+        assertThat(recorded).isNotNull
+        assertThat(recorded?.recipientIds).containsExactly(otherId)
+    }
+
+    @Test
+    fun `모임 전체 취소 시 Canceled 이벤트가 발행되고 수신자에 개설자는 제외된다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+
+        f.service.cancel(mid, hostId)
+
+        val recorded = f.pushCommand.allOf(GatheringNotificationType.GATHERING_CANCELED.code).singleOrNull()
+        assertThat(recorded).isNotNull
+        assertThat(recorded?.recipientIds).containsExactly(otherId)
+        assertThat(recorded?.notification?.title).isNotBlank
+    }
+
+    @Test
+    fun `오픈채팅 최초 등록 시 OpenChatRegistered 이벤트가 발행된다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/first"))
+
+        val recorded =
+            f.pushCommand.allOf(GatheringNotificationType.GATHERING_OPEN_CHAT_REGISTERED.code).singleOrNull()
+        assertThat(recorded).isNotNull
+        assertThat(recorded?.recipientIds).containsExactly(otherId)
+    }
+
+    @Test
+    fun `오픈채팅 재등록 시 OpenChatRegistered 알림이 다시 발행되지 않는다`() {
+        val f = fixture()
+        val created = f.service.create(hostId, validCreateRequest())
+        val mid = MeetupId(created.meetupId)
+        f.participants.save(MeetupParticipant.create(mid, otherId, LocalDateTime.now()))
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/a"))
+        f.pushCommand.clear()
+
+        f.service.updateOpenChat(mid, hostId, MeetupOpenChatUpdateRequest("https://open.kakao.com/o/b"))
+
+        assertThat(f.pushCommand.allOf(GatheringNotificationType.GATHERING_OPEN_CHAT_REGISTERED.code)).isEmpty()
     }
 
     @Test
@@ -255,6 +305,7 @@ class MeetupCommandServiceTest {
         val images: FakeImagePersistencePort,
         val clock: MutableClock,
         val service: MeetupCommandService,
+        val pushCommand: FakeInboxNotificationPushCommandUseCase,
     )
 }
 
