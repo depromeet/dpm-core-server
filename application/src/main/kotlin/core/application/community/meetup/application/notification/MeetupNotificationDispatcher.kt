@@ -117,7 +117,28 @@ class MeetupNotificationDispatcher(
         )
     }
 
-    /** 참여자 취소. 개설자에게 현재 인원 안내. */
+    /** 시작 1시간 전 리마인드. 현재 참여자 전원(개설자 포함). */
+    fun notifyUpcomingReminder(
+        meetup: Meetup,
+        recipientMemberIds: Collection<MemberId>,
+    ) {
+        if (recipientMemberIds.isEmpty()) return
+        pushCommand.recordAllWithPush(
+            recipientIds = recipientMemberIds,
+            notification =
+                draft(
+                    meetup = meetup,
+                    type = GatheringNotificationType.GATHERING_UPCOMING_REMINDER,
+                    category = InboxNotificationCategory.REMINDER,
+                    title = "곧 모임이 시작돼요",
+                    body = "1시간 뒤 '${meetup.title}' 모임이 시작돼요.",
+                    dedupKey = "meetup:${meetupIdValue(meetup)}:reminder",
+                ),
+            push = immediate(meetup),
+        )
+    }
+
+    /** 참여자 취소. 개설자에게 "N/CAP 명 남음" 안내. */
     fun notifyParticipantCanceled(
         meetup: Meetup,
         cancelerName: String,
@@ -146,11 +167,12 @@ class MeetupNotificationDispatcher(
         title: String,
         body: String,
         dedupKey: String,
+        category: InboxNotificationCategory = InboxNotificationCategory.RECEIVED,
         occurredAt: Instant = Instant.now(clock),
     ): InboxNotificationDraft =
         InboxNotificationDraft.of(
             type = type,
-            category = InboxNotificationCategory.RECEIVED,
+            category = category,
             target = InboxNotificationTarget(GatheringNotificationType.TARGET_TYPE, meetupIdValue(meetup)),
             title = title,
             body = body,

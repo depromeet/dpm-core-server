@@ -18,6 +18,7 @@ import core.domain.notification.inbox.aggregate.InboxNotificationDraft
 import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
 import core.domain.notification.push.vo.InboxPushOptions
 import java.time.Instant
+import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -28,6 +29,14 @@ import java.util.concurrent.atomic.AtomicLong
 class FakeMeetupPersistencePort : MeetupPersistencePort {
     private val idSeq = AtomicLong(0)
     val store: MutableMap<Long, Meetup> = ConcurrentHashMap()
+
+    /** 비관적 락 조회가 몇 번 호출됐는지 — 테스트에서 락 경로가 실제로 사용되는지 검증용. */
+    var findByIdForUpdateCalls: Int = 0
+        private set
+
+    /** 조건부 UPDATE 로 세팅된 리마인더 플래그 성공 횟수 (멱등성 검증용). */
+    var tryMarkReminderSentCalls: Int = 0
+        private set
 
     override fun save(meetup: Meetup): Meetup {
         val id = meetup.id?.value ?: idSeq.incrementAndGet()
@@ -47,6 +56,7 @@ class FakeMeetupPersistencePort : MeetupPersistencePort {
                 openChatRegisteredAt = meetup.openChatRegisteredAt,
                 status = meetup.status,
                 firstJoinNotifiedAt = meetup.firstJoinNotifiedAt,
+                reminderSentAt = meetup.reminderSentAt,
                 createdAt = meetup.createdAt,
                 updatedAt = meetup.updatedAt,
                 canceledAt = meetup.canceledAt,
@@ -61,6 +71,24 @@ class FakeMeetupPersistencePort : MeetupPersistencePort {
     override fun findAllById(meetupIds: Collection<MeetupId>): List<Meetup> {
         val set = meetupIds.toSet()
         return store.values.filter { it.id in set && it.deletedAt == null }
+    }
+
+    override fun findByIdForUpdate(meetupId: MeetupId): Meetup? {
+        findByIdForUpdateCalls += 1
+        return findById(meetupId)
+    }
+
+    override fun tryMarkReminderSent(
+        meetupId: MeetupId,
+        now: LocalDateTime,
+    ): Boolean {
+        val meetup = store[meetupId.value] ?: return false
+        if (meetup.deletedAt != null) return false
+        if (meetup.reminderSentAt != null) return false
+        meetup.markReminderSent(now)
+        store[meetupId.value] = meetup
+        tryMarkReminderSentCalls += 1
+        return true
     }
 
     override fun findActive(
@@ -111,6 +139,24 @@ class FakeMeetupPersistencePort : MeetupPersistencePort {
                         )
                 },
         )
+
+    override fun findDueForClose(
+        now: LocalDateTime,
+        liveStatuses: Set<MeetupStatus>,
+    ): List<Meetup> = store.values.filter { it.deletedAt == null && it.status in liveStatuses && it.meetAt <= now }
+
+    override fun findDueForReminder(
+        from: LocalDateTime,
+        to: LocalDateTime,
+        liveStatuses: Set<MeetupStatus>,
+    ): List<Meetup> =
+        store.values.filter {
+            it.deletedAt == null &&
+                it.status in liveStatuses &&
+                !it.meetAt.isBefore(from) &&
+                !it.meetAt.isAfter(to) &&
+                it.reminderSentAt == null
+        }
 }
 
 class FakeMeetupParticipantPersistencePort : MeetupParticipantPersistencePort {

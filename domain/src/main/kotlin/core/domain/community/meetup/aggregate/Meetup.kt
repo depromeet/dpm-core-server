@@ -16,8 +16,8 @@ import java.time.LocalDateTime
  * - 상태 전이는 [MeetupStatus] 참조.
  * - 개설자는 생성 시 자동으로 participant 1건이 생성된다(application 레이어에서 트랜잭션 보장).
  * - soft delete 는 [deletedAt] 로 표기. 전체 취소는 [canceledAt] + status=CANCELED.
- * - 중복 알림 방지 플래그: [firstJoinNotifiedAt] (첫 참여), [openChatRegisteredAt] (오픈채팅 최초 등록).
- *   시작 1시간 전 리마인드 플래그는 후속 PR 에서 추가한다.
+ * - 중복 알림 방지 플래그: [firstJoinNotifiedAt] (첫 참여), [openChatRegisteredAt] (오픈채팅 최초 등록),
+ *   [reminderSentAt] (시작 1시간 전 리마인드).
  */
 class Meetup(
     val id: MeetupId? = null,
@@ -34,6 +34,7 @@ class Meetup(
     openChatRegisteredAt: LocalDateTime? = null,
     status: MeetupStatus = MeetupStatus.OPEN,
     firstJoinNotifiedAt: LocalDateTime? = null,
+    reminderSentAt: LocalDateTime? = null,
     createdAt: LocalDateTime? = null,
     updatedAt: LocalDateTime? = null,
     canceledAt: LocalDateTime? = null,
@@ -66,6 +67,8 @@ class Meetup(
     var status: MeetupStatus = status
         private set
     var firstJoinNotifiedAt: LocalDateTime? = firstJoinNotifiedAt
+        private set
+    var reminderSentAt: LocalDateTime? = reminderSentAt
         private set
     var canceledAt: LocalDateTime? = canceledAt
         private set
@@ -151,6 +154,12 @@ class Meetup(
         canceledAt = at
     }
 
+    /** 모임 시작 시각이 지나 모임을 종료(CLOSED) 처리. 이미 CLOSED/CANCELED 면 변경하지 않는다. */
+    fun close() {
+        if (status == MeetupStatus.CANCELED || status == MeetupStatus.CLOSED) return
+        status = MeetupStatus.CLOSED
+    }
+
     /**
      * 오픈채팅 링크 등록·수정. [registeredAt] 은 **최초 등록 시점**에만 세팅된다(중복 방지 플래그).
      * 반환값 true ⇒ 최초 등록(알림 발송 트리거). false ⇒ 수정(알림 미발송).
@@ -172,6 +181,11 @@ class Meetup(
 
     /** 첫 참여 알림 발송 가능 여부(최초 참여 & 아직 미발송). */
     fun shouldNotifyFirstJoin(): Boolean = firstJoinNotifiedAt == null
+
+    /** 시작 1시간 전 리마인드 발송 완료 플래그 세팅(중복 방지). */
+    fun markReminderSent(at: LocalDateTime) {
+        if (reminderSentAt == null) reminderSentAt = at
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

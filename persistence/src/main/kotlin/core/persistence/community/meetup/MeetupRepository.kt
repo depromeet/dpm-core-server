@@ -10,6 +10,7 @@ import core.domain.member.vo.MemberId
 import core.persistence.community.meetup.mapper.MeetupEntityMapper
 import core.persistence.community.meetup.repository.MeetupJpaRepository
 import org.springframework.stereotype.Repository
+import java.time.LocalDateTime
 
 @Repository
 class MeetupRepository(
@@ -26,6 +27,14 @@ class MeetupRepository(
         return jpa.findAllByIdInAndDeletedAtIsNull(meetupIds.map { it.value })
             .map { MeetupEntityMapper.toDomain(it) }
     }
+
+    override fun findByIdForUpdate(meetupId: MeetupId): Meetup? =
+        jpa.findByIdAndDeletedAtIsNullForUpdate(meetupId.value)?.let { MeetupEntityMapper.toDomain(it) }
+
+    override fun tryMarkReminderSent(
+        meetupId: MeetupId,
+        now: LocalDateTime,
+    ): Boolean = jpa.markReminderSentIfNull(meetupId.value, now) >= 1
 
     override fun findActive(
         category: MeetupCategory?,
@@ -64,5 +73,24 @@ class MeetupRepository(
                 jpa.countMyMeetups(memberId.value, pastStatuses.map { it.name }).toInt()
             }
         return MyMeetupsCount(upcomingCount = upcoming, pastCount = past)
+    }
+
+    override fun findDueForClose(
+        now: LocalDateTime,
+        liveStatuses: Set<MeetupStatus>,
+    ): List<Meetup> {
+        if (liveStatuses.isEmpty()) return emptyList()
+        return jpa.findDueForClose(now, liveStatuses.map { it.name })
+            .map { MeetupEntityMapper.toDomain(it) }
+    }
+
+    override fun findDueForReminder(
+        from: LocalDateTime,
+        to: LocalDateTime,
+        liveStatuses: Set<MeetupStatus>,
+    ): List<Meetup> {
+        if (liveStatuses.isEmpty()) return emptyList()
+        return jpa.findDueForReminder(from, to, liveStatuses.map { it.name })
+            .map { MeetupEntityMapper.toDomain(it) }
     }
 }

@@ -26,9 +26,9 @@ import java.time.LocalDateTime
  *
  * - 승인 없이 즉시 참여 확정.
  * - 정원 마감(FULL) · 종료(CLOSED) · 취소(CANCELED) 모임 참여는 모두 409.
- * - DB UNIQUE 제약 + DataIntegrityViolation 포획으로 동일 멤버 중복 insert 를 차단한다.
+ * - 동시 참여 경쟁: 비관적 락(findByIdForUpdate)으로 meetup 레코드를 X-lock 걸어 phantom read 방지.
+ *   추가로 DB UNIQUE 제약 + DataIntegrityViolation 포획으로 동일 멤버 중복 insert 를 차단한다.
  * - 재참여 허용: canceled_at IS NULL 부분 유니크로 이전 취소 이력이 있어도 신규 참여 가능.
- * - 참여 정원 동시 경쟁에 대한 비관적 락은 후속 PR 에서 추가한다.
  * - 알림(첫 참여, 참여자 취소)은 이벤트로 발행되고 커밋 후 리스너가 발송한다.
  */
 @Service
@@ -45,7 +45,8 @@ class MeetupParticipantCommandService(
         meetupId: MeetupId,
         memberId: MemberId,
     ): MeetupJoinedResponse {
-        val meetup = loadMeetup(meetupId)
+        // 비관적 락 — countActive → insert 사이 phantom read 를 막는다.
+        val meetup = loadMeetupForUpdate(meetupId)
         validateJoinable(meetup, memberId)
 
         val currentCount = participantPersistencePort.countActive(meetupId)
@@ -114,6 +115,9 @@ class MeetupParticipantCommandService(
 
     private fun loadMeetup(meetupId: MeetupId): Meetup =
         meetupPersistencePort.findById(meetupId) ?: throw MeetupNotFoundException()
+
+    private fun loadMeetupForUpdate(meetupId: MeetupId): Meetup =
+        meetupPersistencePort.findByIdForUpdate(meetupId) ?: throw MeetupNotFoundException()
 
     private fun validateJoinable(
         meetup: Meetup,
