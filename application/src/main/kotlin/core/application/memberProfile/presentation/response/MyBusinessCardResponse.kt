@@ -16,9 +16,9 @@ import io.swagger.v3.oas.annotations.media.Schema
 data class MyBusinessCardResponse(
     @field:Schema(description = "명함 등록 여부. 한 번이라도 저장했으면 true(모든 항목을 비워 저장해도 true)")
     val registered: Boolean,
-    // is 로 시작하는 Boolean 은 OpenAPI 스키마에서 public 으로 바뀌어 실제 응답과 어긋나므로 이름을 고정한다.
+    // is 로 시작하는 Boolean 은 필드에 붙인 문서 설명이 OpenAPI 스키마에 실리지 않는다. 이름과 설명을 getter 에 직접 붙인다.
     @get:JsonProperty("isPublic")
-    @field:Schema(description = "명함 공개 여부. 처음 등록하면 true 다. 아직 등록하지 않았으면 null", nullable = true)
+    @get:Schema(description = "명함 공개 여부. 처음 등록하면 true 다. 아직 등록하지 않았으면 null", nullable = true)
     val isPublic: Boolean?,
     val memberId: Long,
     @field:Schema(description = "실명(수정 불가)")
