@@ -242,7 +242,7 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
             var waiting: Future<T>? = null
             readCommitted().executeWithoutResult {
                 first()
-                val holder = jdbc.queryForObject("select connection_id()", Long::class.java)!!
+                val holder = requireNotNull(jdbc.queryForObject("select connection_id()", Long::class.java))
                 waiting = executor.submit(Callable { second() })
                 awaitBlockedBy(holder)
             }
@@ -258,12 +258,14 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
             val waiters =
-                jdbc.queryForObject(
-                    "select count(*) from performance_schema.data_lock_waits w " +
-                        "join performance_schema.threads t on t.thread_id = w.blocking_thread_id where t.processlist_id = ?",
-                    Long::class.java,
-                    holder,
-                )!!
+                requireNotNull(
+                    jdbc.queryForObject(
+                        "select count(*) from performance_schema.data_lock_waits w " +
+                            "join performance_schema.threads t on t.thread_id = w.blocking_thread_id where t.processlist_id = ?",
+                        Long::class.java,
+                        holder,
+                    ),
+                )
             if (waiters > 0) return
             CountDownLatch(1).await(20, TimeUnit.MILLISECONDS)
         }
@@ -332,18 +334,20 @@ class BusinessCardMemberLifecycleMySqlIntegrationTest {
         assertThat(cause).isInstanceOfSatisfying(BusinessException::class.java) { assertThat(it.getCode().getCode()).isEqualTo(code) }
     }
 
-    private fun count(table: String): Int = jdbc.queryForObject("select count(*) from $table", Int::class.java)!!
+    private fun count(table: String): Int = requireNotNull(jdbc.queryForObject("select count(*) from $table", Int::class.java))
 
-    private fun cardCount(memberId: Long): Int = jdbc.queryForObject("select count(*) from business_cards where member_id = ?", Int::class.java, memberId)!!
+    private fun cardCount(memberId: Long): Int = requireNotNull(jdbc.queryForObject("select count(*) from business_cards where member_id = ?", Int::class.java, memberId))
 
-    private fun memberExists(memberId: Long): Boolean = jdbc.queryForObject("select count(*) from members where member_id = ?", Int::class.java, memberId)!! > 0
+    private fun memberExists(memberId: Long): Boolean = requireNotNull(jdbc.queryForObject("select count(*) from members where member_id = ?", Int::class.java, memberId)) > 0
 
     private fun activityStatus(memberId: Long): String =
-        jdbc.queryForObject(
-            "select status from member_cohort_activities where member_id = ? and cohort_id = $CURRENT",
-            String::class.java,
-            memberId,
-        )!!
+        requireNotNull(
+            jdbc.queryForObject(
+                "select status from member_cohort_activities where member_id = ? and cohort_id = $CURRENT",
+                String::class.java,
+                memberId,
+            ),
+        )
 
     companion object {
         private const val CURRENT = 19L
