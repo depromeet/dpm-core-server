@@ -5,7 +5,8 @@ import io.swagger.v3.oas.annotations.media.Schema
 
 @Schema(description = "커피챗 가능한 시간 교체 결과")
 data class CoffeeChatAvailableTimesReplaceResponse(
-    @field:Schema(description = "교체한 뒤의 열어두기 값")
+    // is 로 시작하는 Boolean 은 필드에 붙인 문서 설명이 OpenAPI 스키마에 실리지 않아 getter 에 붙인다.
+    @get:Schema(description = "교체한 뒤의 열어두기 값")
     val isOpen: Boolean,
     @field:Schema(
         description =
