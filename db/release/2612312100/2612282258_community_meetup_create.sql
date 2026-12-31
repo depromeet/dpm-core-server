@@ -71,8 +71,8 @@ CREATE TABLE IF NOT EXISTS community_meetup_participants (
     member_id                       BIGINT       NOT NULL,
     joined_at                       DATETIME(6)  NOT NULL,
     canceled_at                     DATETIME(6)  NULL,
-    canceled_at_bucket              DATETIME(6)  NOT NULL
-                                    GENERATED ALWAYS AS (IFNULL(canceled_at, '1970-01-01 00:00:00.000000')) STORED,
+    canceled_at_bucket              DATETIME(6)
+                                    GENERATED ALWAYS AS (IFNULL(canceled_at, '1970-01-01 00:00:00.000000')) STORED NOT NULL,
     PRIMARY KEY (community_meetup_participant_id),
     UNIQUE KEY uk_meetup_participant_active (community_meetup_id, member_id, canceled_at_bucket),
     INDEX idx_participant_meetup (community_meetup_id, canceled_at),
