@@ -69,6 +69,7 @@ internal class CoffeeChatRequestMySqlFixture(
      * 서비스를 거치지 않고 신청과 1회차를 직접 넣는다. 과거의 거절·만료, 이전 기수의 신청, 기한이 지난 대기 신청처럼
      * 서비스로는 만들 수 없는 이력을 만들 때 쓴다. 후보 일시의 기본값은 2027-01-04(월) 19:00, 20:00 KST 다.
      * 확정 상태로 넣으면 첫 후보가 확정 일시가 된다(확정된 신청에는 확정 일시가 있어야 한다).
+     * 신청자의 QA 여부는 서비스와 같이 넣는 시점의 가입 이메일로 정한다.
      */
     fun request(
         requesterId: Long,
@@ -87,9 +88,10 @@ internal class CoffeeChatRequestMySqlFixture(
             "insert into coffee_chat_requests (cohort_id, requester_member_id, receiver_member_id, status, " +
                 "status_changed_at, story, place_name, place_address, place_map_url, open_chat_url, " +
                 "current_round_no, response_due_at, request_key, requested_at, created_at, updated_at, " +
-                "confirmed_start_at) " +
+                "confirmed_start_at, requester_is_test_account) " +
                 "values (?, ?, ?, ?, ?, '$SEED_STORY', '카페', '서울', 'https://naver.me/seed', " +
-                "'$SEED_OPEN_CHAT_URL', 1, ?, ?, ?, ?, ?, ?)"
+                "'$SEED_OPEN_CHAT_URL', 1, ?, ?, ?, ?, ?, ?, " +
+                "(select lower(signup_email) like '%@dpm.test' from members where member_id = ?))"
         val arguments =
             listOf(
                 cohortId,
@@ -103,6 +105,7 @@ internal class CoffeeChatRequestMySqlFixture(
                 utc(requestedAt),
                 utc(statusChangedAt),
                 confirmedStartAt?.let(::utc),
+                requesterId,
             )
         // 풀에서 받는 연결이 호출마다 다를 수 있어 last_insert_id() 대신 생성 키를 같은 문에서 받는다.
         val keyHolder = GeneratedKeyHolder()

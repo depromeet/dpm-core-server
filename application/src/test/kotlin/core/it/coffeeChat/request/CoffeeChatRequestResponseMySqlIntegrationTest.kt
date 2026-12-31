@@ -140,7 +140,7 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
                 "reject_reason_detail varchar(300) YES",
                 "status varchar(30) NO",
             )
-        assertThat(results[1].single()["column_count"].toString()).isEqualTo("21")
+        assertThat(results[1].single()["column_count"].toString()).isEqualTo("22")
         assertThat(results[2].map { "${it["INDEX_NAME"]} ${it["NON_UNIQUE"]} ${it["index_columns"]}" })
             .containsExactly(
                 "idx_coffee_chat_requests_receiver_confirmed_start 1 receiver_member_id,confirmed_start_at",
@@ -176,7 +176,7 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
     fun `응답 스크립트는 신청 생성까지만 배포된 구조에 적용되고 기존 행을 바꾸지 않으며 확정 행이 있으면 CHECK 추가에서 멈춘다`() {
         try {
             fixture.recreateRequestTablesWithoutResponseColumns()
-            assertThat(columnCount()).isEqualTo(17)
+            assertThat(columnCount()).isEqualTo(18)
             val pendingId = insertBeforeResponseColumns(requesterId = 1, receiverId = 2, status = "PENDING")
             insertBeforeResponseColumns(requesterId = 1, receiverId = 3, status = "REJECTED")
             val confirmedId = insertBeforeResponseColumns(requesterId = 2, receiverId = 3, status = "CONFIRMED")
@@ -188,7 +188,7 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             assertThat(sqlErrorOf(thrown).errorCode).isEqualTo(ER_CHECK_CONSTRAINT_VIOLATED)
             assertThat(sqlErrorOf(thrown).message).contains("chk_coffee_chat_requests_confirmed_start")
             // 앞 단계(컬럼과 인덱스)까지는 적용됐고 행은 그대로다.
-            assertThat(columnCount()).isEqualTo(21)
+            assertThat(columnCount()).isEqualTo(22)
             assertThat(fixture.requestCount()).isEqualTo(3)
 
             // 확정 일시를 채운 뒤 다시 실행하면 이미 있는 컬럼·인덱스는 건너뛰고 끝까지 적용된다.
@@ -1072,9 +1072,10 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
         status: String,
     ): Long {
         jdbc.update(
-            "insert into coffee_chat_requests (cohort_id, requester_member_id, receiver_member_id, status, status_changed_at, story, " +
+            "insert into coffee_chat_requests (cohort_id, requester_member_id, requester_is_test_account, receiver_member_id, " +
+                "status, status_changed_at, story, " +
                 "place_name, place_address, place_map_url, open_chat_url, current_round_no, response_due_at, requested_at, " +
-                "created_at, updated_at) values ($CURRENT_COHORT, ?, ?, ?, '2026-12-29 02:00:00', '$SEED_STORY', '카페', '서울', " +
+                "created_at, updated_at) values ($CURRENT_COHORT, ?, false, ?, ?, '2026-12-29 02:00:00', '$SEED_STORY', '카페', '서울', " +
                 "'https://naver.me/seed', '$SEED_OPEN_CHAT_URL', 1, '2027-01-05 02:00:00', '2026-12-29 02:00:00', " +
                 "'2026-12-29 02:00:00', '2026-12-29 02:00:00')",
             requesterId,
