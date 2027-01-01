@@ -86,6 +86,40 @@ class CoffeeChatRequestHistoryPolicyTest {
         assertThat(judge(confirmed, rejectedByOther).isRequestable).isTrue()
     }
 
+    @Test
+    fun `철회한 신청은 대기 한도와 같은 상대 대기와 재신청 제한 어디에도 들어가지 않는다`() {
+        val withdrawn = closed(CoffeeChatRequestStatus.WITHDRAWN, changedAt = now.minusSeconds(1))
+
+        assertThat(judge(withdrawn).isRequestable).isTrue()
+        // 철회 3건이 있어도 대기 한도에 걸리지 않는다.
+        val toOthers =
+            (3L..5L).map {
+                CoffeeChatSentRequest(MemberId(it), CoffeeChatRequestStatus.WITHDRAWN, now, now.plus(Duration.ofDays(3)))
+            }
+        assertThat(judge(withdrawn, *toOthers.toTypedArray()).isRequestable).isTrue()
+        // 응답 기한이 지난 뒤에도 철회는 만료로 세지 않는다.
+        val longAgo = closed(CoffeeChatRequestStatus.WITHDRAWN, changedAt = now.minusSeconds(10), dueAt = now.minusSeconds(1))
+        assertThat(judge(longAgo).isRequestable).isTrue()
+        assertThat(longAgo.closedAt(now)).isNull()
+    }
+
+    @Test
+    fun `신청 한 건의 재신청 가능 시각은 거절과 만료에서만 나오고 지난 시각도 그대로 준다`() {
+        val sevenDays = Duration.ofDays(7)
+        val rejectedAt = now.minus(Duration.ofDays(30))
+        val reapplyAt = { sent: CoffeeChatSentRequest -> CoffeeChatRequestHistoryPolicy.reapplyAvailableAt(sent, now) }
+
+        assertThat(reapplyAt(closed(CoffeeChatRequestStatus.REJECTED, changedAt = rejectedAt)))
+            .isEqualTo(rejectedAt.plus(sevenDays))
+        assertThat(reapplyAt(closed(CoffeeChatRequestStatus.EXPIRED, changedAt = now, dueAt = now.minusSeconds(5))))
+            .isEqualTo(now.minusSeconds(5).plus(sevenDays))
+        // 응답 기한이 지난 대기 신청은 만료와 같다. 기한이 남았으면 값이 없다.
+        assertThat(reapplyAt(pending(2, dueAt = now))).isEqualTo(now.plus(sevenDays))
+        assertThat(reapplyAt(pending(2, dueAt = now.plusSeconds(1)))).isNull()
+        assertThat(reapplyAt(closed(CoffeeChatRequestStatus.CONFIRMED, changedAt = now))).isNull()
+        assertThat(reapplyAt(closed(CoffeeChatRequestStatus.WITHDRAWN, changedAt = now))).isNull()
+    }
+
     private fun judge(vararg sent: CoffeeChatSentRequest): CoffeeChatRequestEligibility = CoffeeChatRequestHistoryPolicy.judge(sent.toList(), target, now)
 
     private fun pending(

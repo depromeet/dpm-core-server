@@ -17,6 +17,9 @@ import java.time.Instant
  * 레포 관례대로 연관 매핑 없이 ID 컬럼만 둔다. 운영 DB 에는 신청자·상대 컬럼에 members 외래키가 걸려 있지만
  * ON DELETE CASCADE 는 아니다. 회원을 영구 삭제할 때는 애플리케이션이 그 회원의 신청과 회차를 먼저 지운다.
  * 일정 제안은 [CoffeeChatRequestRoundEntity] 에 회차별로 쌓고, 여기에는 지금 응답을 기다리는 회차의 번호와 기한만 둔다.
+ *
+ * 응답 결과도 이 행에 남긴다. 받은 회원의 최초 열람 시각, 확정된 약속의 시작 시각, 거절 사유다.
+ * 거절 사유 두 컬럼은 저장만 하고 애플리케이션이 다시 읽지 않는다.
  */
 @Entity
 @Table(
@@ -35,6 +38,14 @@ import java.time.Instant
         Index(
             name = "idx_coffee_chat_requests_receiver_cohort_status",
             columnList = "receiver_member_id, cohort_id, status",
+        ),
+        Index(
+            name = "idx_coffee_chat_requests_requester_confirmed_start",
+            columnList = "requester_member_id, confirmed_start_at",
+        ),
+        Index(
+            name = "idx_coffee_chat_requests_receiver_confirmed_start",
+            columnList = "receiver_member_id, confirmed_start_at",
         ),
     ],
 )
@@ -77,4 +88,12 @@ class CoffeeChatRequestEntity(
     val createdAt: Instant,
     @Column(name = "updated_at", nullable = false)
     val updatedAt: Instant,
+    @Column(name = "first_viewed_at", nullable = true)
+    val firstViewedAt: Instant? = null,
+    @Column(name = "confirmed_start_at", nullable = true)
+    val confirmedStartAt: Instant? = null,
+    @Column(name = "reject_reason", nullable = true, length = 30)
+    val rejectReason: String? = null,
+    @Column(name = "reject_reason_detail", nullable = true, length = 300)
+    val rejectReasonDetail: String? = null,
 )

@@ -25,13 +25,15 @@ data class CoffeeChatSentRequest(
     /**
      * 재신청 제한을 세기 시작하는 시각. 거절은 거절된 시각, 만료는 응답 기한이다.
      * 만료를 응답 기한으로 세는 것은 상태를 바꾸는 배치가 늦게 돌아도 제한 기간이 늘어나지 않게 하기 위해서다.
-     * 대기 중이거나 확정된 신청은 재신청 제한의 대상이 아니므로 null 이다.
+     * 대기 중이거나 확정된 신청, 신청자가 거둔 신청은 재신청 제한의 대상이 아니므로 null 이다.
      */
     fun closedAt(now: Instant): Instant? =
         when (status) {
             CoffeeChatRequestStatus.REJECTED -> statusChangedAt
             CoffeeChatRequestStatus.EXPIRED -> responseDueAt
             CoffeeChatRequestStatus.PENDING -> responseDueAt.takeUnless { now.isBefore(it) }
-            CoffeeChatRequestStatus.CONFIRMED -> null
+            CoffeeChatRequestStatus.CONFIRMED,
+            CoffeeChatRequestStatus.WITHDRAWN,
+            -> null
         }
 }
