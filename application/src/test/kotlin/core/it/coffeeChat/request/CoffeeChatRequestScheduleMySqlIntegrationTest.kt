@@ -693,6 +693,26 @@ class CoffeeChatRequestScheduleMySqlIntegrationTest {
     }
 
     @Test
+    fun `약속 10분 전에 뒤늦게 보낸 당일 리마인드도 약속 일시를 적고 알림함과 공급자로 나간 푸시의 문구가 같다`() {
+        registerDevices(1, 2)
+        val id = fixture.request(requesterId = 1, receiverId = 2, status = "CONFIRMED", requestedAt = NOW)
+        clock.now = FIRST_PROPOSED_AT.minus(Duration.ofMinutes(10))
+
+        assertThat(schedule.remindMeeting()).isEqualTo(1)
+        assertThat(schedule.remindMeeting()).isZero()
+        assertThat(recovery.processDue()).isEqualTo(2)
+        assertThat(recovery.processDue()).isZero()
+
+        val title = "커피챗 약속을 확인해 주세요"
+        val body = "1월 4일 오후 7시에 커피챗이 예정되어 있어요."
+        assertThat(
+            jdbc.queryForList("select concat(recipient_member_id, '|', title, '|', body) from inbox_notifications where target_id = ? order by 1", String::class.java, id),
+        ).containsExactly("1|$title|$body", "2|$title|$body")
+        assertThat(provider.sendRequests.flatten().map { "${it.token}|${it.title}|${it.body}" })
+            .containsExactlyInAnyOrder("device-1|$title|$body", "device-2|$title|$body")
+    }
+
+    @Test
     fun `서버가 멈췄다 켜지면 아직 의미 있는 알림만 뒤늦게 한 번씩 보낸다`() {
         // 주기 작업이 한 번도 돌지 못한 채 시간이 흐른 상황.
         val waiting = fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW.minus(Duration.ofDays(4)))
