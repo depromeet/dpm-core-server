@@ -7,6 +7,7 @@ import core.application.member.presentation.response.MemberProfileCardResponse
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
 import core.application.memberProfile.presentation.request.BusinessCardSaveRequest
 import core.application.memberProfile.presentation.response.MyBusinessCardResponse
+import core.domain.coffeeChat.setting.port.outbound.CoffeeChatSettingPersistencePort
 import core.domain.member.port.outbound.MemberProfilePersistencePort
 import core.domain.member.vo.MemberId
 import core.domain.memberProfile.businessCard.aggregate.BusinessCard
@@ -31,6 +32,7 @@ class BusinessCardCommandService(
     private val socialBadgePersistencePort: SocialBadgePersistencePort,
     private val memberProfilePersistencePort: MemberProfilePersistencePort,
     private val memberProfileCardQueryService: MemberProfileCardQueryService,
+    private val coffeeChatSettingPersistencePort: CoffeeChatSettingPersistencePort,
 ) {
     /**
      * 내 명함을 요청 내용으로 저장한다. 처음이면 만들고, 있으면 소속·소개를 덮어쓰고 관심사를 전부 교체한다.
@@ -84,6 +86,10 @@ class BusinessCardCommandService(
     /**
      * 내 명함의 공개 여부를 바꾼다. 같은 값을 다시 보내도 결과가 같다.
      * 자격과 잠금 순서는 [saveMyBusinessCard] 와 같다(회원 행 잠금 → 자격 확인 → 변경). 명함이 없으면 BUSINESS_CARD-404-01.
+     *
+     * 비공개로 바꾸면 열어 둔 커피챗도 같은 트랜잭션에서 닫는다. 커피챗 열기도 같은 회원 행을 먼저 잠그고 명함을 확인하므로,
+     * 두 요청이 겹쳐도 비공개인데 커피챗이 열린 상태는 남지 않는다. 이미 받은 신청과 확정된 약속은 바꾸지 않는다.
+     * 다시 공개해도 커피챗은 열지 않는다. 커피챗을 닫는 것은 명함의 공개 여부를 바꾸지 않는다.
      */
     fun changeMyVisibility(
         memberId: MemberId,
@@ -93,6 +99,7 @@ class BusinessCardCommandService(
         val card =
             businessCardPersistencePort.changeVisibility(memberId, isPublic)
                 ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        if (!isPublic) coffeeChatSettingPersistencePort.closeAll(memberId)
         return MyBusinessCardResponse.of(
             profile = profile,
             card = card,
