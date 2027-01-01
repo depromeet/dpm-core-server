@@ -101,6 +101,36 @@ class CoffeeChatReviewPeriodTest {
         assertThat(period.closesAt).isEqualTo(kst("2027-01-03T00:00:00"))
     }
 
+    @Test
+    fun `작성 기간이 끝난 약속의 시작 시각 경계는 판정 시각의 KST 날짜에서 이틀 전 0시다`() {
+        // 2027-01-07 00:00 KST 정각에는 2027-01-04 의 약속까지 기간이 끝났다.
+        assertThat(CoffeeChatReviewPeriod.closedStartCutoffAt(kst("2027-01-07T00:00:00"))).isEqualTo(kst("2027-01-05T00:00:00"))
+        // 같은 KST 날짜 안에서는 경계가 움직이지 않는다.
+        assertThat(CoffeeChatReviewPeriod.closedStartCutoffAt(kst("2027-01-07T23:59:59"))).isEqualTo(kst("2027-01-05T00:00:00"))
+        // 직전 마이크로초는 전날이라 경계도 하루 앞이다.
+        assertThat(CoffeeChatReviewPeriod.closedStartCutoffAt(kst("2027-01-07T00:00:00").minus(1, ChronoUnit.MICROS)))
+            .isEqualTo(kst("2027-01-04T00:00:00"))
+        // UTC 날짜가 아니라 KST 날짜로 센다. 2027-01-06 15:00 UTC 는 2027-01-07 00:00 KST 다.
+        assertThat(CoffeeChatReviewPeriod.closedStartCutoffAt(Instant.parse("2027-01-06T15:00:00Z")))
+            .isEqualTo(Instant.parse("2027-01-04T15:00:00Z"))
+    }
+
+    @Test
+    fun `시작 시각이 경계보다 앞인 약속만 작성 기간이 끝났다`() {
+        val now = kst("2027-01-07T00:00:00")
+        val cutoff = CoffeeChatReviewPeriod.closedStartCutoffAt(now)
+        val lastClosed = cutoff.minus(1, ChronoUnit.MICROS)
+
+        assertThat(CoffeeChatReviewPeriod.of(lastClosed).hasClosedAt(now)).isTrue()
+        assertThat(CoffeeChatReviewPeriod.of(cutoff).hasClosedAt(now)).isFalse()
+        // 월말과 연말을 넘겨도 같다.
+        val newYear = kst("2027-01-02T10:00:00")
+        val newYearCutoff = CoffeeChatReviewPeriod.closedStartCutoffAt(newYear)
+        assertThat(newYearCutoff).isEqualTo(kst("2026-12-31T00:00:00"))
+        assertThat(CoffeeChatReviewPeriod.of(newYearCutoff.minus(1, ChronoUnit.MICROS)).hasClosedAt(newYear)).isTrue()
+        assertThat(CoffeeChatReviewPeriod.of(newYearCutoff).hasClosedAt(newYear)).isFalse()
+    }
+
     /** KST 벽시계 시각의 순간. */
     private fun kst(localDateTime: String): Instant = Instant.parse("$localDateTime+09:00")
 }

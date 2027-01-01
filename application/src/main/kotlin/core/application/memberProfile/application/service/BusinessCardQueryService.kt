@@ -4,12 +4,14 @@ import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.member.application.exception.MemberExceptionCode
 import core.application.member.application.service.MemberProfileCardQueryService
+import core.application.member.presentation.response.MemberProfileCardResponse
 import core.application.memberProfile.application.exception.BusinessCardExceptionCode
 import core.application.memberProfile.presentation.response.BusinessCardResponse
 import core.application.memberProfile.presentation.response.MyBusinessCardResponse
 import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.vo.MemberId
+import core.domain.memberProfile.businessCard.aggregate.BusinessCard
 import core.domain.memberProfile.businessCard.port.outbound.BusinessCardPersistencePort
 import core.domain.memberProfile.socialBadge.port.outbound.SocialBadgePersistencePort
 import org.springframework.stereotype.Service
@@ -60,16 +62,35 @@ class BusinessCardQueryService(
         viewerId: MemberId,
         targetId: MemberId,
     ): BusinessCardResponse {
-        if (viewerId != targetId) requireSameActiveCohort(viewerId, targetId)
-        val profile = memberProfileCardQueryService.getProfile(targetId)
-        val card =
-            businessCardPersistencePort.findByMemberId(targetId)?.takeIf { it.isVisibleTo(viewerId) }
-                ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        val (profile, card) = visibleBusinessCard(viewerId, targetId)
         return BusinessCardResponse.of(
             profile = profile,
             card = card,
             socialBadges = socialBadgePersistencePort.findAllByMemberId(targetId),
         )
+    }
+
+    /**
+     * [viewerId] 가 [targetId] 의 명함을 볼 수 있는지만 확인한다. 판정과 오류는 [getBusinessCard] 와 같다.
+     * 명함에 딸린 조회(커피챗 지표)가 명함과 같은 접근 규칙을 쓰도록 연다.
+     */
+    fun requireVisibleBusinessCard(
+        viewerId: MemberId,
+        targetId: MemberId,
+    ) {
+        visibleBusinessCard(viewerId, targetId)
+    }
+
+    private fun visibleBusinessCard(
+        viewerId: MemberId,
+        targetId: MemberId,
+    ): Pair<MemberProfileCardResponse, BusinessCard> {
+        if (viewerId != targetId) requireSameActiveCohort(viewerId, targetId)
+        val profile = memberProfileCardQueryService.getProfile(targetId)
+        val card =
+            businessCardPersistencePort.findByMemberId(targetId)?.takeIf { it.isVisibleTo(viewerId) }
+                ?: throw BusinessException(BusinessCardExceptionCode.BUSINESS_CARD_NOT_FOUND)
+        return profile to card
     }
 
     /** 조회하는 회원의 자격을 먼저 본다. 자격 없는 회원에게는 대상이 어떤 상태인지 알려 주지 않는다. */
