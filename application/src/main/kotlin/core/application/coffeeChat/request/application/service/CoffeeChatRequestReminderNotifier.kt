@@ -2,6 +2,7 @@ package core.application.coffeeChat.request.application.service
 
 import core.domain.coffeeChat.notification.CoffeeChatNotificationType
 import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
+import core.domain.coffeeChat.request.service.CoffeeChatReminderPolicy
 import core.domain.member.vo.MemberId
 import core.domain.notification.inbox.aggregate.InboxNotificationDraft
 import core.domain.notification.inbox.enums.InboxNotificationCategory
@@ -16,7 +17,7 @@ import java.time.Instant
  * 만료·무응답 안내·콕 찌르기·리마인드 알림을 알림함에 기록한다. 호출한 쪽의 트랜잭션(두 회원 행을 잠근 상태)에서 실행되고,
  * 그 트랜잭션이 롤백되면 알림과 푸시 발송 작업도 함께 사라진다.
  *
- * - 제목·본문은 고정 문구다. 이야기, 오픈채팅 링크, 거절 사유는 어디에도 넣지 않는다. 부가 값은 상대 회원 ID 하나뿐이다.
+ * - 제목·본문은 고정 문구다. 당일 만남 리마인드의 본문에만 확정된 약속 일시가 들어간다. 이야기, 오픈채팅 링크, 거절 사유는 어디에도 넣지 않는다. 부가 값은 상대 회원 ID 하나뿐이다.
  * - 수신자 ID 오름차순으로 기록한다.
  * - [push] 를 주면 OS 푸시 발송 작업도 함께 만든다. 같은 중복 방지 키의 첫 기록이 푸시 여부를 정하므로,
  *   한 사건은 언제나 같은 방식(푸시 있음 또는 없음)으로만 기록한다.
@@ -44,7 +45,7 @@ class CoffeeChatRequestReminderNotifier(
                         category = message.category,
                         target = target,
                         title = message.title,
-                        body = message.body,
+                        body = message.bodyOf(request),
                         occurredAt = occurredAt,
                         dedupKey = message.dedupKey(requestId, request.currentRoundNo),
                         pushRequested = push != null,
@@ -63,6 +64,9 @@ class CoffeeChatRequestReminderNotifier(
     }
 }
 
+/** [CoffeeChatReminderMessage] 본문에서 확정된 약속 일시로 바꿀 자리. */
+private const val APPOINTMENT_AT = "{appointmentAt}"
+
 /**
  * 주기 작업과 콕 찌르기가 남기는 알림의 유형·분류·문구·중복 방지 키. 문구는 기획 확정 전의 임시 문구다.
  *
@@ -73,7 +77,7 @@ enum class CoffeeChatReminderMessage(
     val type: CoffeeChatNotificationType,
     val category: InboxNotificationCategory,
     val title: String,
-    val body: String,
+    private val body: String,
     private val event: String,
     private val perRound: Boolean = true,
 ) {
@@ -113,14 +117,24 @@ enum class CoffeeChatReminderMessage(
         body = "약속 일시와 장소를 확인해 주세요.",
         event = "meeting-eve",
     ),
+
+    /**
+     * 제때 보내지 못했으면 약속 시작 직전에도 나가므로 "2시간 전"처럼 남은 시간을 적지 않고 약속 일시를 적는다.
+     */
     MEETING_DAY(
         type = CoffeeChatNotificationType.MEETING_DAY_REMINDER,
         category = InboxNotificationCategory.REMINDER,
-        title = "곧 커피챗 약속이 있어요",
-        body = "약속 시작 2시간 전이에요.",
+        title = "커피챗 약속을 확인해 주세요",
+        body = "${APPOINTMENT_AT}에 커피챗이 예정되어 있어요.",
         event = "meeting-day",
     ),
     ;
+
+    fun bodyOf(request: CoffeeChatRequest): String {
+        if (APPOINTMENT_AT !in body) return body
+        val startAt = requireNotNull(request.confirmedStartAt) { "no confirmed appointment: ${request.requireId()}" }
+        return body.replace(APPOINTMENT_AT, appointmentText(startAt))
+    }
 
     fun dedupKey(
         requestId: Long,
@@ -132,3 +146,14 @@ enum class CoffeeChatReminderMessage(
             "coffee-chat:request:$requestId:$event"
         }
 }
+
+/** 약속 시작 시각을 KST 로 적는다. 예: "1월 3일 오후 2시", "1월 3일 오후 2시 30분". 자정은 오전 12시, 정오는 오후 12시다. */
+private fun appointmentText(startAt: Instant): String {
+    val at = startAt.atZone(CoffeeChatReminderPolicy.ZONE)
+    val meridiem = if (at.hour < HOURS_IN_HALF_DAY) "오전" else "오후"
+    val hour = (at.hour + HOURS_IN_HALF_DAY - 1) % HOURS_IN_HALF_DAY + 1
+    val minute = if (at.minute == 0) "" else " ${at.minute}분"
+    return "${at.monthValue}월 ${at.dayOfMonth}일 $meridiem ${hour}시$minute"
+}
+
+private const val HOURS_IN_HALF_DAY = 12

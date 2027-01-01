@@ -5,6 +5,7 @@ import core.application.coffeeChat.request.application.exception.CoffeeChatReque
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestAcceptRequest
 import core.application.coffeeChat.request.presentation.request.CoffeeChatRequestRejectRequest
 import core.application.coffeeChat.request.presentation.response.CoffeeChatRequestStateResponse
+import core.application.cohort.application.exception.CohortNotFoundException
 import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
@@ -72,6 +73,7 @@ import java.time.temporal.ChronoUnit
  * 열림 여부와 가능한 시간
  * 수락할 때 상대가 지금 커피챗을 열어 두었는지와 가능한 시간은 다시 보지 않는다. 닫거나 시간을 바꿔도 이미 받은 신청은
  * 그대로 진행한다. 두 참여자가 현재 기수 활동 회원인지와 확정 일정 충돌만 다시 본다.
+ * 수락은 실제 활성 기수가 있을 때만 된다. 거절과 철회는 활성 기수를 보지 않는다.
  *
  * 아직 없는 기능과 붙일 자리
  * - 다른 시간 제안(역제안): 새 회차를 한 행 더하고 신청의 현재 회차 번호·기한을 바꾸는 동작이다. 이 서비스의 판정은
@@ -140,7 +142,7 @@ class CoffeeChatRequestResponseService(
      * 다른 후보로 다시 보내면 이미 처리된 신청이라 409-08 이다.
      *
      * 상세 응답과 알림함의 행동 목록([CoffeeChatRequest.availableActionsFor])에 수락이 있어도 여기서 거절될 수 있다.
-     * 행동 목록은 신청의 상태·회차·후보 일시만 보고, 두 당사자의 활동 자격(409-11, MEMBER-404-04)과
+     * 행동 목록은 신청의 상태·회차·후보 일시만 보고, 활성 기수(COHORT-404-1), 두 당사자의 활동 자격(409-11, MEMBER-404-04)과
      * 일정 충돌(409-12)은 수락할 때에만 다시 확인한다.
      */
     fun accept(
@@ -315,12 +317,15 @@ class CoffeeChatRequestResponseService(
     /**
      * 두 참여자가 모두 현재 기수 활동 회원이어야 확정한다. 신청 생성과 같은 자격 판정(디퍼 프로필 카드 조회 기준)이다.
      * 응답하는 본인이 자격이 없으면 다른 커피챗 API 와 같이 MEMBER-404-04, 상대가 자격이 없으면 409-11 이다.
+     *
+     * 활성 기수는 신청 생성과 같이 대체 없이 읽는다([CohortQueryUseCase.findActiveCohortId]). 활성 기수가 없으면
+     * 두 사람의 이전 기수 자격이 남아 있어도 확정하지 않고 COHORT-404-1 로 끝낸다.
      */
     private fun requireBothEligible(
         request: CoffeeChatRequest,
         responderId: MemberId,
     ) {
-        val cohortId = cohortQueryUseCase.getActiveCohortId()
+        val cohortId = cohortQueryUseCase.findActiveCohortId() ?: throw CohortNotFoundException()
         memberProfileCardPersistencePort.findCurrentCohortProfile(responderId, cohortId)
             ?: throw BusinessException(MemberExceptionCode.MEMBER_PROFILE_NOT_FOUND)
         memberProfileCardPersistencePort.findCurrentCohortProfile(request.counterpartOf(responderId), cohortId)

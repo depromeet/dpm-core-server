@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 
 /**
@@ -541,6 +542,50 @@ class CoffeeChatRequestScheduleServiceTest {
     }
 
     @Test
+    fun `당일 리마인드는 제때 보내든 늦게 보내든 남은 시간 대신 약속 일시를 KST 로 적고 한 번만 보낸다`() {
+        val sendAts =
+            mapOf(
+                "정확히 2시간 전" to DAY_AT,
+                "30분 지연" to DAY_AT.plus(Duration.ofMinutes(30)),
+                "약속 10분 전 복구" to START_AT.minus(Duration.ofMinutes(10)),
+                "약속 시작 직전" to START_AT.minus(MICRO),
+            )
+        sendAts.forEach { (description, sendAt) ->
+            val request = confirmed()
+            fixture.clock.now = sendAt
+
+            assertThat(service.remindMeeting()).describedAs(description).isEqualTo(1)
+            assertThat(service.remindMeeting()).describedAs(description).isZero()
+
+            assertDayReminder(request, "1월 4일 오후 7시에 커피챗이 예정되어 있어요.")
+        }
+    }
+
+    @Test
+    fun `당일 리마인드의 약속 일시는 날짜가 바뀌는 경계에서도 약속 날짜를 따르고 분이 있으면 분까지 적는다`() {
+        val cases =
+            mapOf(
+                "2027-01-04T23:30:00+09:00" to "1월 4일 오후 11시 30분",
+                // 보내는 날은 1월 4일이고 약속은 1월 5일 0시, 0시 30분이다.
+                "2027-01-05T00:00:00+09:00" to "1월 5일 오전 12시",
+                "2027-01-05T00:30:00+09:00" to "1월 5일 오전 12시 30분",
+                "2027-01-05T09:00:00+09:00" to "1월 5일 오전 9시",
+                "2027-01-05T12:00:00+09:00" to "1월 5일 오후 12시",
+                // UTC 로는 2월 28일이다.
+                "2027-03-01T01:00:00+09:00" to "3월 1일 오전 1시",
+            )
+        cases.forEach { (startAt, text) ->
+            val start = OffsetDateTime.parse(startAt).toInstant()
+            val request = confirmed(startAt = start)
+            fixture.clock.now = start.minus(Duration.ofHours(2))
+
+            assertThat(service.remindMeeting()).describedAs(startAt).isEqualTo(1)
+
+            assertDayReminder(request, "${text}에 커피챗이 예정되어 있어요.")
+        }
+    }
+
+    @Test
     fun `약속이 이미 시작됐으면 놓친 리마인드를 보내지 않는다`() {
         confirmed()
         fixture.clock.now = START_AT
@@ -694,14 +739,32 @@ class CoffeeChatRequestScheduleServiceTest {
     private fun pending(): CoffeeChatRequest = fixture.existingRequest(requesterId = 1, receiverId = 2, requestedAt = NOW)
 
     /** 2027-01-04(월) 19:00 KST 약속. 기본은 신청한 날([NOW]) 확정했다. */
-    private fun confirmed(confirmedAt: Instant = NOW): CoffeeChatRequest =
+    private fun confirmed(
+        confirmedAt: Instant = NOW,
+        startAt: Instant = START_AT,
+    ): CoffeeChatRequest =
         fixture.existingRequest(
             requesterId = 1,
             receiverId = 2,
             status = CoffeeChatRequestStatus.CONFIRMED,
             requestedAt = NOW.minusSeconds(3600),
             statusChangedAt = confirmedAt,
+            firstProposedAt = startAt,
         )
+
+    /** [request] 의 두 당사자에게 당일 리마인드가 한 건씩만 있고, 알림함과 OS 푸시의 문구가 같은지 본다. */
+    private fun assertDayReminder(
+        request: CoffeeChatRequest,
+        body: String,
+    ) {
+        val dedupKey = "coffee-chat:request:${request.requireId().value}:round:1:meeting-day"
+        val inbox = fixture.inbox.all().filter { it.type == "MEETING_DAY_REMINDER" && it.target.id == request.requireId().value }
+        assertThat(inbox.map { it.recipientId }).containsExactlyInAnyOrder(requester, receiver)
+        assertThat(inbox.map { it.title to it.body }.distinct()).containsExactly("커피챗 약속을 확인해 주세요" to body)
+        val pushes = fixture.pushCalls.filter { it.draft.dedupKey == dedupKey }
+        assertThat(pushes.map { it.recipientId }).containsExactlyInAnyOrder(requester, receiver)
+        assertThat(pushes.map { it.draft.title to it.draft.body }.distinct()).containsExactly("커피챗 약속을 확인해 주세요" to body)
+    }
 
     private fun stored(request: CoffeeChatRequest): CoffeeChatRequest = fixture.requests.get(request.requireId())
 
