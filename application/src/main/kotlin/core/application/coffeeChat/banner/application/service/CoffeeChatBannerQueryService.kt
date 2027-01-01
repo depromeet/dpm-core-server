@@ -13,11 +13,14 @@ import core.domain.cohort.port.inbound.CohortQueryUseCase
 import core.domain.member.vo.MemberId
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 
 /**
- * 배너 조회. 읽기 URL 발급은 저장소를 호출할 수 있어 이 서비스에는 DB 트랜잭션을 걸지 않는다.
- * 홈 노출 배너의 자격 확인과 후보 조회는 [CoffeeChatVisibleBannerReader] 가 한 트랜잭션에서 한다.
+ * 배너 조회. 홈 노출 배너는 읽기 URL 을 발급하느라 저장소를 호출할 수 있어 DB 트랜잭션을 걸지 않고,
+ * 자격 확인과 후보 조회만 [CoffeeChatVisibleBannerReader] 가 한 트랜잭션에서 한다.
+ * 관리 목록은 저장소를 호출하지 않아 조회 전체가 한 트랜잭션이다.
  */
 @Service
 class CoffeeChatBannerQueryService(
@@ -61,7 +64,11 @@ class CoffeeChatBannerQueryService(
     /**
      * 운영진 관리 목록. 현재 활성 기수의 배너를 노출 전·종료된 것까지 모두 준다.
      * 요청 권한을 계산한 뒤 활성 기수가 바뀌었을 수 있어, 여기서 읽은 활성 기수로 관리 권한을 다시 확인한다.
+     *
+     * 활성 기수, 관리 권한, 배너를 모두 같은 시점의 값으로 읽는다. 따로 읽으면 권한을 확인한 뒤 권한이 회수되고
+     * 새 배너가 등록됐을 때, 이미 권한을 잃은 회원에게 공개 전 배너가 나간다.
      */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun getManagementBanners(memberId: MemberId): CoffeeChatBannerManagementListResponse {
         val activeCohortId = cohortQueryUseCase.findActiveCohortId() ?: throw CohortNotFoundException()
         managerVerifier.requireManager(memberId, activeCohortId)
