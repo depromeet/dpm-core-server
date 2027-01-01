@@ -422,6 +422,46 @@ class CoffeeChatRequestResponseServiceTest {
     }
 
     @Test
+    fun `활성 기수가 없으면 이전 기수 자격이 남아 있어도 수락은 COHORT-404-1 이고 확정과 알림이 생기지 않는다`() {
+        val request = pending()
+        // 기수 행과 두 회원의 그 기수 활동 자격은 그대로 남아 있고 활성 기수만 없다.
+        fixture.deepers.deactivateAllCohorts()
+        fixture.deepers.cohortQueries.clear()
+
+        assertThat(codeOf { service.accept(receiver, request.requireId(), accept()) }).isEqualTo("COHORT-404-1")
+
+        // 대체가 있는 조회(cohort-fallback)는 부르지 않는다.
+        assertThat(fixture.deepers.cohortQueries).containsExactly("cohort")
+        assertUntouched(request)
+    }
+
+    @Test
+    fun `이미 확정된 신청에 같은 후보로 다시 보내면 활성 기수가 없어졌어도 활성 기수를 읽지 않고 확정 상태를 돌려준다`() {
+        val request = pending()
+        val first = service.accept(receiver, request.requireId(), accept(MONDAY_19))
+        fixture.deepers.deactivateAllCohorts()
+        fixture.deepers.cohortQueries.clear()
+
+        assertThat(service.accept(receiver, request.requireId(), accept(MONDAY_19))).isEqualTo(first)
+
+        assertThat(fixture.deepers.cohortQueries).isEmpty()
+        assertThat(fixture.notificationCalls).hasSize(2)
+    }
+
+    @Test
+    fun `활성 기수가 없어도 거절과 철회는 활성 기수를 읽지 않고 처리한다`() {
+        val rejected = pending()
+        val withdrawn = pending()
+        fixture.deepers.deactivateAllCohorts()
+        fixture.deepers.cohortQueries.clear()
+
+        assertThat(service.reject(receiver, rejected.requireId(), reject()).status).isEqualTo(CoffeeChatRequestStatus.REJECTED)
+        assertThat(service.withdraw(requester, withdrawn.requireId()).status).isEqualTo(CoffeeChatRequestStatus.WITHDRAWN)
+
+        assertThat(fixture.deepers.cohortQueries).isEmpty()
+    }
+
+    @Test
     fun `두 당사자가 커피챗을 닫거나 가능한 시간을 비워도 이미 받은 신청은 수락할 수 있다`() {
         val closed = fixture.deeper(4, open = false, availableTimes = emptyList())
         val neverSaved = fixture.deeper(5, open = null)
