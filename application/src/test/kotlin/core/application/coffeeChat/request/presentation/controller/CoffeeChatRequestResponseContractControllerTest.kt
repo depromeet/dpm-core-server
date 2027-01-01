@@ -498,7 +498,7 @@ class CoffeeChatRequestResponseContractControllerTest {
         assertThat(detail["direction"]["enum"].map { it.asText() }).containsExactly("SENT", "RECEIVED")
         assertThat(detail["currentResponder"]["type"].asText()).isEqualTo("boolean")
         assertThat(detail["availableActions"]["type"].asText()).isEqualTo("array")
-        assertThat(detail["availableActions"]["items"]["enum"].map { it.asText() }).containsExactly("ACCEPT", "REJECT", "WITHDRAW")
+        assertThat(detail["availableActions"]["items"]["enum"].map { it.asText() }).containsExactly("ACCEPT", "REJECT", "WITHDRAW", "NUDGE")
         assertThat(detail["currentRound"]["\$ref"].asText()).endsWith("/CoffeeChatRequestRoundResponse")
         assertThat(detail["counterpart"]["\$ref"].asText()).endsWith("/CoffeeChatRequestCounterpartResponse")
         assertThat(detail["place"]["\$ref"].asText()).endsWith("/CoffeeChatRequestPlaceResponse")

@@ -9,6 +9,7 @@ import core.application.common.exception.BusinessException
 import core.application.common.exception.GlobalExceptionCode
 import core.application.member.application.exception.MemberExceptionCode
 import core.domain.coffeeChat.notification.CoffeeChatNotificationType
+import core.domain.coffeeChat.notification.CoffeeChatPushPolicy
 import core.domain.coffeeChat.request.aggregate.CoffeeChatRequest
 import core.domain.coffeeChat.request.enums.CoffeeChatRequestBlockReason
 import core.domain.coffeeChat.request.exception.InvalidCoffeeChatRequestException
@@ -28,6 +29,8 @@ import core.domain.notification.inbox.aggregate.InboxNotificationDraft
 import core.domain.notification.inbox.enums.InboxNotificationCategory
 import core.domain.notification.inbox.port.inbound.InboxNotificationCommandUseCase
 import core.domain.notification.inbox.vo.InboxNotificationTarget
+import core.domain.notification.push.port.inbound.InboxNotificationPushCommandUseCase
+import core.domain.notification.push.vo.InboxPushOptions
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -96,6 +99,7 @@ class CoffeeChatRequestCommandService(
     private val coffeeChatSettingQueryUseCase: CoffeeChatSettingQueryUseCase,
     private val cohortQueryUseCase: CohortQueryUseCase,
     private val inboxNotificationCommandUseCase: InboxNotificationCommandUseCase,
+    private val inboxNotificationPushCommandUseCase: InboxNotificationPushCommandUseCase,
     private val clock: Clock,
 ) {
     fun create(
@@ -205,8 +209,8 @@ class CoffeeChatRequestCommandService(
      * - 제목·본문·부가 값에는 이야기 원문과 오픈채팅 링크를 넣지 않는다. 고정 문구와 상대 회원 ID 만 담는다.
      * - 중복 방지 키는 신청 ID 로 만든다. 같은 신청으로 다시 기록해도 수신자마다 한 건만 남는다.
      * - 두 수신자의 회원 행은 이미 이 트랜잭션이 배타 잠금으로 잡고 있다. 기록 순서는 수신자 ID 오름차순으로 고정한다.
-     * - OS 푸시는 보내지 않는다(pushRequested = false). 푸시 채널 배정이 정해지면 #853 의 발송 처리와
-     *   연결할 자리가 여기다. "신청 도착"의 pushRequested 를 켜는 것으로 시작한다.
+     * - "신청 도착"은 OS 푸시도 함께 요청한다. 발송 작업이 이 트랜잭션에서 함께 만들어지고 커밋된 뒤에 전송된다.
+     *   응답 기한이 지나면 보내지 않는다([CoffeeChatPushPolicy.receivedValidUntil]). "신청 완료"는 알림함에만 남긴다.
      */
     private fun recordNotifications(request: CoffeeChatRequest) {
         val requestId = request.requireId().value
@@ -221,7 +225,7 @@ class CoffeeChatRequestCommandService(
                 body = RECEIVED_BODY,
                 occurredAt = request.requestedAt,
                 dedupKey = dedupKey,
-                pushRequested = false,
+                pushRequested = true,
                 payload =
                     mapOf(CoffeeChatNotificationType.COUNTERPART_PAYLOAD_KEY to request.requesterId.toString()),
             )
@@ -240,7 +244,17 @@ class CoffeeChatRequestCommandService(
             )
         listOf(request.receiverId to received, request.requesterId to sent)
             .sortedBy { (recipientId, _) -> recipientId.value }
-            .forEach { (recipientId, draft) -> inboxNotificationCommandUseCase.record(recipientId, draft) }
+            .forEach { (recipientId, draft) ->
+                if (draft.pushRequested) {
+                    inboxNotificationPushCommandUseCase.recordWithPush(
+                        recipientId,
+                        draft,
+                        InboxPushOptions.immediate(CoffeeChatPushPolicy.receivedValidUntil(request)),
+                    )
+                } else {
+                    inboxNotificationCommandUseCase.record(recipientId, draft)
+                }
+            }
     }
 
     private fun toContent(request: CoffeeChatRequestCreateRequest): CoffeeChatRequestContent {

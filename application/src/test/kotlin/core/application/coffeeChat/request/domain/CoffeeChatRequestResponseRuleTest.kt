@@ -59,7 +59,7 @@ class CoffeeChatRequestResponseRuleTest {
         assertThat(request.availableActionsFor(requester, NOW)).containsExactly(CoffeeChatRequestAction.WITHDRAW)
         assertThat(request.availableActionsFor(stranger, NOW)).isEmpty()
         // 역제안과 확정 취소는 아직 없는 기능이라 행동 목록에도 없다.
-        assertThat(CoffeeChatRequestAction.entries.map { it.name }).containsExactly("ACCEPT", "REJECT", "WITHDRAW")
+        assertThat(CoffeeChatRequestAction.entries.map { it.name }).containsExactly("ACCEPT", "REJECT", "WITHDRAW", "NUDGE")
     }
 
     @Test

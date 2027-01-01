@@ -1224,7 +1224,8 @@ class CoffeeChatRequestCommandServiceTest {
             assertThat(it.target.type).isEqualTo("COFFEE_CHAT_REQUEST")
             assertThat(it.target.id).isEqualTo(response.requestId)
             assertThat(it.occurredAt).isEqualTo(NOW)
-            assertThat(it.pushRequested).isFalse()
+            // OS 푸시는 "신청 도착"에만 붙는다.
+            assertThat(it.pushRequested).isEqualTo(it.type == "REQUEST_RECEIVED")
             assertThat(it.readAt).isNull()
         }
     }

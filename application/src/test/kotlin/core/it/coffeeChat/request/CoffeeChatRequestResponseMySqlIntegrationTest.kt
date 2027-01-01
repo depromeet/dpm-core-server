@@ -31,6 +31,7 @@ import core.it.attendance.AttendanceConcurrencyMySqlIntegrationTest
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.CURRENT_COHORT
 import core.it.coffeeChat.deeper.CoffeeChatDeeperMySqlFixture.Companion.PREVIOUS_COHORT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.FIRST_PROPOSED_AT
+import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.REMINDER_SQL
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.RESPONSE_SQL
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SECOND_PROPOSED_AT
 import core.it.coffeeChat.request.CoffeeChatRequestMySqlFixture.Companion.SEED_OPEN_CHAT_URL
@@ -211,6 +212,8 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             jdbc.execute("delete from coffee_chat_requests")
             fixture.recreateRequestTablesWithoutResponseColumns()
             DeploymentSqlSchema.apply(jdbc, RESPONSE_SQL)
+            // 신청 테이블을 다시 만들면서 지워진 처리 기록 테이블과 주기 작업용 인덱스도 되돌린다.
+            DeploymentSqlSchema.apply(jdbc, REMINDER_SQL)
         }
     }
 
@@ -602,7 +605,8 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
             assertThat(notification["target_id"]).isEqualTo(id.value)
             assertThat(notification["dedup_key"]).isEqualTo("coffee-chat:request:${id.value}:confirmed")
             assertThat(notification["occurred"]).isEqualTo("2026-12-29 04:00:00.987654")
-            assertThat(notification["push_requested"]).isEqualTo(false)
+            // 확정 알림은 OS 푸시도 함께 보낸다.
+            assertThat(notification["push_requested"]).isEqualTo(true)
             assertThat(notification.values.joinToString("\n")).doesNotContain("open.kakao", "://", STORY, "이야기 나누고")
         }
         assertThat(rows.map { mapper.readTree(it["payload"].toString())["counterpartMemberId"].asText() }).containsExactly("2", "1")

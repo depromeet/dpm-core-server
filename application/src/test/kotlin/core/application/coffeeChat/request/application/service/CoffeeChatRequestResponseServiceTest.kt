@@ -233,7 +233,7 @@ class CoffeeChatRequestResponseServiceTest {
             assertThat(it.target.type).isEqualTo("COFFEE_CHAT_REQUEST")
             assertThat(it.target.id).isEqualTo(request.requireId().value)
             assertThat(it.occurredAt).isEqualTo(NOW)
-            assertThat(it.pushRequested).isFalse()
+            assertThat(it.pushRequested).isTrue()
         }
         assertThat(fixture.notificationCalls.map { it.second.dedupKey }).containsOnly("coffee-chat:request:1:confirmed")
     }
@@ -668,7 +668,7 @@ class CoffeeChatRequestResponseServiceTest {
         assertThat(notification.type).isEqualTo("REQUEST_REJECTED")
         assertThat(notification.category).isEqualTo(InboxNotificationCategory.SENT)
         assertThat(notification.payload).containsExactlyEntriesOf(mapOf("counterpartMemberId" to "2"))
-        assertThat(notification.pushRequested).isFalse()
+        assertThat(notification.pushRequested).isTrue()
         assertThat(fixture.notificationCalls.single().second.dedupKey).isEqualTo("coffee-chat:request:1:rejected")
     }
 

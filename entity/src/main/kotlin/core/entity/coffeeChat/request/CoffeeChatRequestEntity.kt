@@ -47,6 +47,14 @@ import java.time.Instant
             name = "idx_coffee_chat_requests_receiver_confirmed_start",
             columnList = "receiver_member_id, confirmed_start_at",
         ),
+        Index(
+            name = "idx_coffee_chat_requests_status_response_due",
+            columnList = "status, response_due_at",
+        ),
+        Index(
+            name = "idx_coffee_chat_requests_status_confirmed_start",
+            columnList = "status, confirmed_start_at",
+        ),
     ],
 )
 class CoffeeChatRequestEntity(
