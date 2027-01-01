@@ -1,5 +1,6 @@
 package core.persistence.coffeeChat.request.repository
 
+import core.persistence.coffeeChat.review.repository.deleteCoffeeChatReviewsOfRequests
 import org.jooq.DSLContext
 import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUESTS
 import org.jooq.dsl.tables.references.COFFEE_CHAT_REQUEST_ROUNDS
@@ -31,6 +32,8 @@ internal fun DSLContext.deleteCoffeeChatRequestsOfMember(memberId: Long) {
     deleteFrom(COFFEE_CHAT_REQUEST_ROUNDS)
         .where(COFFEE_CHAT_REQUEST_ROUNDS.COFFEE_CHAT_REQUEST_ID.`in`(requestIds))
         .execute()
+    // 후기는 신청을 외래키로 가리킨다(CASCADE 아님). 두 참여자가 남긴 후기와 키워드를 신청보다 먼저 지운다.
+    deleteCoffeeChatReviewsOfRequests(requestIds)
     deleteFrom(COFFEE_CHAT_REQUESTS)
         .where(COFFEE_CHAT_REQUESTS.COFFEE_CHAT_REQUEST_ID.`in`(requestIds))
         .execute()
