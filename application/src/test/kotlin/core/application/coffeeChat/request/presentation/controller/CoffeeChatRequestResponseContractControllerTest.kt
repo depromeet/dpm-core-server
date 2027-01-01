@@ -279,6 +279,11 @@ class CoffeeChatRequestResponseContractControllerTest {
         expect(accept(acceptBody(), REQUESTER), 403, "COFFEE_CHAT_REQUEST-403-01")
         assertUntouched(id)
 
+        // 활성 기수가 없으면 COHORT-404-1.
+        fixture.deepers.deactivateAllCohorts()
+        expect(accept(acceptBody(), RECEIVER), 404, "COHORT-404-1")
+        fixture.deepers.cohorts.activeCohortId = CoffeeChatRequestTestFixture.COHORT
+
         // 상대가 현재 기수 활동 회원이 아니면 409-11, 응답하는 본인이 아니면 MEMBER-404-04.
         fixture.deepers.loseEligibility(fixture.requests.all().single().requesterId)
         expect(accept(acceptBody(), RECEIVER), 409, "COFFEE_CHAT_REQUEST-409-11")
@@ -457,6 +462,9 @@ class CoffeeChatRequestResponseContractControllerTest {
             assertThat(ref(operation, "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatRequestStateResponse")
             assertThat(ref(operation, "409")).isEqualTo("#/components/schemas/CustomResponseVoid")
         }
+        // 활성 기수를 보는 것은 수락뿐이다.
+        val readsCohort = operations.filterValues { it["responses"]["404"]["description"].asText().contains("COHORT-404-1") }.keys
+        assertThat(readsCohort).containsExactly("accept")
         assertThat(ref(operations.getValue("detail"), "200")).isEqualTo("#/components/schemas/CustomResponseCoffeeChatRequestDetailResponse")
         assertThat(operations.getValue("view")["responses"]["204"].path("content").isMissingNode)
             .`as`("204 응답에는 본문 스키마가 없다")

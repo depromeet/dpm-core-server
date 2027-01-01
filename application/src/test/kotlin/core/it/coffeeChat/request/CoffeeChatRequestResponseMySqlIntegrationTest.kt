@@ -685,6 +685,35 @@ class CoffeeChatRequestResponseMySqlIntegrationTest {
     }
 
     @Test
+    fun `활성 기수가 없으면 이전 기수의 활동과 역할이 남아 있어도 수락되지 않고 확정과 알림과 오픈채팅 공개가 생기지 않는다`() {
+        val id = CoffeeChatRequestId(fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW.minusSeconds(60)))
+        val confirmed = CoffeeChatRequestId(fixture.request(requesterId = 3, receiverId = 4, requestedAt = NOW.minusSeconds(60)))
+        val first = service.accept(MemberId(4), confirmed, accept(MONDAY_19))
+        clearNotifications()
+        val before = fixture.requestRow(id.value)
+        // 기수 행과 두 회원의 19기 활동·역할은 그대로 두고 활성 기수만 없앤다. 번호가 가장 큰 기수도 19기다.
+        jdbc.update("update cohorts set is_active = false")
+
+        assertCode("COHORT-404-1") { service.accept(receiver, id, accept(MONDAY_19)) }
+
+        assertThat(fixture.requestRow(id.value)).isEqualTo(before)
+        assertThat(fixture.notificationCount()).isZero()
+        listOf(requester, receiver).forEach { memberId ->
+            val detail = queries.getDetail(memberId, id)
+            assertThat(detail.status).isEqualTo(CoffeeChatRequestStatus.PENDING)
+            assertThat(detail.openChatUrl).isNull()
+        }
+        // 이미 확정된 신청의 같은 재전송은 그대로 성공하고 알림이 더 생기지 않는다.
+        assertThat(service.accept(MemberId(4), confirmed, accept(MONDAY_19))).isEqualTo(first)
+        assertThat(fixture.notificationCount()).isZero()
+
+        // 활성 기수가 생기면 같은 신청을 수락할 수 있다.
+        fixture.deepers.activateCohort(CURRENT_COHORT)
+        assertThat(service.accept(receiver, id, accept(MONDAY_19)).status).isEqualTo(CoffeeChatRequestStatus.CONFIRMED)
+        assertThat(fixture.notificationCount()).isEqualTo(2)
+    }
+
+    @Test
     fun `후보가 아닌 일시와 지난 후보와 차례가 아닌 회원의 수락은 아무것도 바꾸지 않는다`() {
         val id = CoffeeChatRequestId(fixture.request(requesterId = 1, receiverId = 2, requestedAt = NOW.minusSeconds(60), responseDueAt = SECOND_PROPOSED_AT.plusSeconds(3600)))
         val before = fixture.requestRow(id.value)
