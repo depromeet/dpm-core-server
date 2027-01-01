@@ -75,7 +75,7 @@ object CoffeeChatReminderPolicy {
 
     /**
      * 당사자 [memberId] 가 [now] 에 할 수 있는 행동. [CoffeeChatRequest.availableActionsFor] 에 콕 찌르기를 더한 목록이다.
-     * 신청 객체는 찌른 기록을 들고 있지 않아 [alreadyNudged] 로 받는다. 상세 응답과 알림함이 이 목록을 쓴다.
+     * 신청 객체는 찌른 기록을 들고 있지 않아 [alreadyNudged] 로 받는다. 상세 응답과 신청함 목록, 알림함이 이 목록을 쓴다.
      */
     fun availableActions(
         request: CoffeeChatRequest,
