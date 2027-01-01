@@ -6,6 +6,7 @@ enum class Resource {
     BILL,
     COHORT,
     GATHERING,
+    MEETUP,
     MEMBER,
     SESSION,
     TEAM,
