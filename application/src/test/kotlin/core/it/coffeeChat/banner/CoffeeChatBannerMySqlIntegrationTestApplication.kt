@@ -14,6 +14,7 @@ import core.application.image.application.service.ImageQueryService
 import core.application.member.application.service.MemberActivityService
 import core.application.member.application.service.role.CurrentCohortRoleResolver
 import core.application.support.MutableClock
+import core.domain.authorization.port.outbound.RolePersistencePort
 import core.domain.cohort.vo.CohortId
 import core.domain.member.port.outbound.MemberProfileCardPersistencePort
 import core.domain.member.port.outbound.query.MemberProfileCard
@@ -83,6 +84,11 @@ class CoffeeChatBannerMySqlIntegrationTestApplication {
     fun probedMemberProfileCards(repository: MemberProfileCardRepository): ProbedMemberProfileCards =
         ProbedMemberProfileCards(repository)
 
+    /** 관리 권한 확인에는 이 포트가 주입된다. 권한은 실제 저장소([RoleRepository])가 읽는다. */
+    @Bean
+    @Primary
+    fun probedRoles(repository: RoleRepository): ProbedRoles = ProbedRoles(repository)
+
     @Bean
     fun imageStoragePort(): FakeImageStoragePort = FakeImageStoragePort()
 
@@ -100,6 +106,19 @@ class ProbedMemberProfileCards(
         memberId: MemberId,
         cohortId: CohortId,
     ): MemberProfileCard? = delegate.findCurrentCohortProfile(memberId, cohortId).also { afterRead?.invoke() }
+}
+
+/** 관리 권한을 읽은 직후에 테스트가 끼어들 수 있게 한 포트. 권한 확인과 관리 목록 조회 사이에 다른 트랜잭션이 커밋되는 순서를 만든다. */
+class ProbedRoles(
+    private val delegate: RolePersistencePort,
+) : RolePersistencePort by delegate {
+    @Volatile var afterPermissionRead: (() -> Unit)? = null
+
+    override fun findAllPermissionsByMemberIdAndRoleNames(
+        memberId: MemberId,
+        roleNames: List<String>,
+    ): List<String> =
+        delegate.findAllPermissionsByMemberIdAndRoleNames(memberId, roleNames).also { afterPermissionRead?.invoke() }
 }
 
 /**

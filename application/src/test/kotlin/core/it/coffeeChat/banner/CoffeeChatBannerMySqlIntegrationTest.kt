@@ -29,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.aop.support.AopUtils
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.jdbc.core.JdbcTemplate
@@ -70,6 +71,8 @@ class CoffeeChatBannerMySqlIntegrationTest {
 
     @Autowired lateinit var probedProfileCards: ProbedMemberProfileCards
 
+    @Autowired lateinit var probedRoles: ProbedRoles
+
     @Autowired lateinit var banners: CoffeeChatBannerPersistencePort
 
     @Autowired lateinit var commandService: CoffeeChatBannerCommandService
@@ -91,6 +94,7 @@ class CoffeeChatBannerMySqlIntegrationTest {
         clock.now = now
         probedClock.onInstant = null
         probedProfileCards.afterRead = null
+        probedRoles.afterPermissionRead = null
         storage.calls.clear()
         // DDL 은 암묵적으로 커밋되므로 트랜잭션 밖인 여기서 실행한다
         DeploymentSqlSchema.recreate(jdbc, "2612291300_coffee_chat_banners.sql", listOf("coffee_chat_banners"))
@@ -444,6 +448,55 @@ class CoffeeChatBannerMySqlIntegrationTest {
     }
 
     @Test
+    fun `관리 권한을 확인한 직후 권한 회수와 새 배너 등록이 커밋돼도 권한을 잃은 회원에게 새 배너를 주지 않는다`() {
+        val existing = insertBanner(19, displayOrder = 1)
+        var later = 0L
+
+        val managed =
+            managementIdsWithCommitAfterPermissionCheck {
+                jdbc.update("delete from member_roles where member_id = ?", ORGANIZER.value)
+                // 아직 노출 전인 배너
+                later = insertBanner(19, displayOrder = 0, startAt = now.plusSeconds(3600), endAt = now.plusSeconds(7200))
+            }
+
+        assertThat(managed).containsExactly(existing).doesNotContain(later)
+        // 회수가 커밋된 뒤의 조회는 거절된다. 권한이 남은 마스터는 새 배너까지 본다.
+        assertAccessDenied { queryService.getManagementBanners(ORGANIZER) }
+        assertThat(managementIds(MASTER)).containsExactly(later, existing)
+    }
+
+    @Test
+    fun `관리 권한을 확인한 직후 활성 기수가 바뀌고 이전 기수 배너가 등록돼도 그 배너를 주지 않는다`() {
+        val existing = insertBanner(19, displayOrder = 1)
+        var later = 0L
+
+        val managed =
+            managementIdsWithCommitAfterPermissionCheck {
+                activate(18)
+                later = insertBanner(19, displayOrder = 0)
+            }
+
+        assertThat(managed).containsExactly(existing).doesNotContain(later)
+        assertAccessDenied { queryService.getManagementBanners(ORGANIZER) }
+    }
+
+    @Test
+    fun `관리 목록은 프록시를 거쳐 읽기 전용 REPEATABLE READ 트랜잭션 하나에서 읽는다`() {
+        val existing = insertBanner(19, displayOrder = 0)
+        val observed = mutableListOf<String>()
+        probedRoles.afterPermissionRead = {
+            val readOnly = TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+            observed += "${TransactionSynchronizationManager.isActualTransactionActive()} $readOnly ${isolationLevel()}"
+        }
+
+        assertThat(AopUtils.isAopProxy(queryService)).isTrue()
+        assertThat(managementIds(ORGANIZER)).containsExactly(existing)
+
+        assertThat(observed).containsExactly("true true REPEATABLE-READ")
+        assertThat(storage.calls).isEmpty()
+    }
+
+    @Test
     fun `배너가 있는 기수는 삭제되지 않고 배너가 없어지면 삭제된다`() {
         jdbc.update("insert into cohorts (cohort_id, value, is_active, created_at, updated_at) values (20, '20', false, 0, 0)")
         assertThat(cohorts.hasAnyReference(CohortId(20))).isFalse()
@@ -576,6 +629,21 @@ class CoffeeChatBannerMySqlIntegrationTest {
         }
         return visibleIds(DEEPER).also { assertThat(committed).isEqualTo(1) }
     }
+
+    /** 관리 권한을 확인한 직후 [commit] 을 다른 연결의 트랜잭션에서 커밋하고, 그 조회가 돌려준 관리 목록을 본다. */
+    private fun managementIdsWithCommitAfterPermissionCheck(commit: () -> Unit): List<Long> {
+        val otherTransaction =
+            TransactionTemplate(transactionManager).apply { propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW }
+        var committed = 0
+        probedRoles.afterPermissionRead = {
+            probedRoles.afterPermissionRead = null
+            otherTransaction.executeWithoutResult { commit() }
+            committed++
+        }
+        return managementIds(ORGANIZER).also { assertThat(committed).isEqualTo(1) }
+    }
+
+    private fun managementIds(memberId: MemberId): List<Long> = queryService.getManagementBanners(memberId).banners.map { it.bannerId }
 
     /** [action] 을 실행하는 동안 서비스가 시각을 읽는 시점마다, 그 스레드의 트랜잭션 여부와 연결의 격리 수준을 모은다. */
     private fun connectionStateInService(action: () -> Unit): List<String> {
